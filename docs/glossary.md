@@ -104,12 +104,12 @@ defining file(s), not every occurrence.
   modern tier) vs ones that follow the runtime JDK. Providers
   *pin a snapshot* or *bridge the live oracle* (parity tiers).
 - **oracle** — a reference implementation whose answers define truth: the
-  live oracle (running JDK), the patched oracle (the vendored
-  exact-restore JDK build) vs the stock JDK on the jur lane; the pristine
-  oracle (the vendored re2j release tag) and the contract oracle (re2j in
-  hard-gate suites) on the re2j lane. "Probed, not declared": the jur
-  oracle's flavor is detected by behavior (the restart-leak
-  discriminator).
+  live oracle (running JDK), the patched oracle (the vendored JDK build:
+  the exact restore plus the grapheme fixes) vs the stock JDK on the jur
+  lane; the pristine oracle (the vendored re2j release tag) and the
+  contract oracle (re2j in hard-gate suites) on the re2j lane. "Probed,
+  not declared": the jur oracle's flavor is detected by behavior (the
+  restart-leak discriminator).
 - **oracle ladder** — the stacked oracles (re2j → PikeSim → VM → ASM) that
   attribute a divergence to one layer; `LayeredComparator` is its harness.
 - **StartS / plain Start / hasSupplementaryStarts** *(borrowed: JDK

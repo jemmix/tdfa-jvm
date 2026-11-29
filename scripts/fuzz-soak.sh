@@ -33,7 +33,8 @@
 # built on demand; summary.txt names its commit).
 # The jur lane's live java.util.regex oracle is patched by
 # default — the vendored exact-restore build (vendor/jdk-regex-jemmix/,
-# JDK-8381696 dress rehearsal; the fuzzer's leak-family soft classes are
+# JDK-8381696 dress rehearsal, plus three grapheme fixes recorded in
+# docs/jdk-grapheme-bugs.md; the fuzzer's leak-family soft classes are
 # probe-gated and stay off under it). Stock (leaking) jur oracle:
 # append -Pfuzz.pristineJur=true. The patched module needs JDK >= 26.
 #

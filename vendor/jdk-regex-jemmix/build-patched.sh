@@ -5,12 +5,13 @@
 #
 #   vendor/jdk-regex-jemmix/build-patched.sh
 #
-# Compiles the two touched files as a java.base override (javac
-# --patch-module) into openjdk-regex-exact-restore/ — a gitignored build
-# output consumed by --patch-module on the fuzz fork ONLY (never a classpath,
-# never the parity tests). Requires JDK >= 26 (the vendored sources use
-# 26-only APIs). Ends with a semantics probe: the canonical JDK-8381696
-# restart-leak case must come back unset, or the build fails.
+# Compiles the files the patches touch (java/util/regex/Pattern.java,
+# Matcher.java and jdk/internal/util/regex/Grapheme.java) as a java.base
+# override (javac --patch-module) into openjdk-regex-exact-restore/ — a
+# gitignored build output consumed by --patch-module on the fuzz fork ONLY
+# (never a classpath, never the parity tests). Requires JDK >= 26 (the
+# vendored sources use 26-only APIs). Ends with a semantics probe: one
+# canonical case per patch must show its fix in effect, or the build fails.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -55,22 +56,53 @@ for p in patches/*.patch; do
 done
 
 "$jdk_home/bin/javac" --patch-module "java.base=$work/src" -d "$work/classes" \
-  "$work"/src/java.base/share/classes/java/util/regex/*.java
+  "$work"/src/java.base/share/classes/java/util/regex/*.java \
+  "$work"/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
 
-# Semantics probe, not just a compile check: the canonical restart-tag-leak
-# case must come back unset (single-file source launch, nothing written
-# outside the build dir).
+# Semantics probe, not just a compile check: the canonical case of every
+# patch, against the compiled module (single-file source launch, nothing
+# written outside the build dir). On the stock JDK each case shows the bug.
 cat > "$work/Probe.java" <<'EOF'
 public class Probe {
     public static void main(String[] a) {
+        int fixes = 0;
+        // 0001 / JDK-8381696: a capture from an undone attempt is not reported
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("(?:(\\A))*(\\n)").matcher("a\n");
         if (!m.find()) throw new AssertionError("probe: no match");
-        if (m.group(1) != null) {
-            System.out.println("probe: g1 LEAKED — patch not in effect");
-            System.exit(1);
+        if (m.group(1) != null) fail("0001", "g1 leaked from an undone attempt");
+        fixes++;
+        // 0002 / JDK-8396961: \b{g} scans from the previous match's end,
+        // never from the quantifier nodes' matcher.last scratch
+        java.util.regex.Matcher bomb = java.util.regex.Pattern.compile("\\X*\\b{g}9").matcher("a9");
+        boolean found;
+        try {
+            found = bomb.find();
+        } catch (RuntimeException e) {
+            fail("0002", "\\X*\\b{g}9 on \"a9\" threw " + e);
+            return;
         }
-        System.out.println("probe: g1 unset — patched engine active");
+        if (!found || bomb.start() != 0 || bomb.end() != 2) fail("0002", "\\X*\\b{g}9 on \"a9\" did not match [0,2)");
+        java.util.regex.Matcher loop = java.util.regex.Pattern.compile("(?:\\b{g}a)+").matcher("aa");
+        if (!loop.find() || !loop.group().equals("aa")) fail("0002", "(?:\\b{g}a)+ on \"aa\" read the loop's scratch");
+        fixes++;
+        // 0003 / JDK-8394801: U+11720 and U+11721 are Other, not Spacing_Mark
+        // ("a" + U+11720 is two clusters: U+11720 = \uD805\uDF20)
+        if (!java.util.regex.Pattern.compile("\\X\\X").matcher("a\uD805\uDF20").find())
+            fail("0003", "\"a\" + U+11720 joined into one cluster");
+        fixes++;
+        // 0004 / JDK-8394894: a code point cut by the region end is never consumed
+        if (java.util.regex.Pattern.compile("\\X").matcher("\uD83D\uDE00x").region(0, 1).find())
+            fail("0004", "\\X matched past the region end");
+        if (java.util.regex.Pattern.compile("[^x]+").matcher("ab\uD835\uDD04cd").region(2, 3).find())
+            fail("0004", "the greedy loop read a cut high half as one unit");
+        fixes++;
+        System.out.println("probe: " + fixes + " fixes active — patched engine built");
+    }
+
+    static void fail(String patch, String what) {
+        System.out.println("probe: patch " + patch + " not in effect — " + what);
+        System.exit(1);
     }
 }
 EOF

@@ -1,0 +1,34 @@
+diff --git a/src/java.base/share/classes/java/util/regex/Pattern.java b/src/java.base/share/classes/java/util/regex/Pattern.java
+index f266994..5e18c09 100644
+--- a/src/java.base/share/classes/java/util/regex/Pattern.java
++++ b/src/java.base/share/classes/java/util/regex/Pattern.java
+@@ -4252,8 +4252,12 @@ loop:   for(int x=0, offset=0; x<nCodePoints; x++, offset+=len) {
+     static class XGrapheme extends Node {
+         boolean match(Matcher matcher, int i, CharSequence seq) {
+             if (i < matcher.to) {
+-                i = Grapheme.nextBoundary(seq, i, matcher.to);
+-                return next.match(matcher, i, seq);
++                int j = Grapheme.nextBoundary(seq, i, matcher.to);
++                // the cluster's last code point is cut by the region end:
++                // as for every other consuming node, it has to fit
++                if (j <= matcher.to) {
++                    return next.match(matcher, j, seq);
++                }
+             }
+             matcher.hitEnd = true;
+             return false;
+@@ -4522,10 +4526,11 @@ loop:   for(int x=0, offset=0; x<nCodePoints; x++, offset+=len) {
+                 int ch = Character.codePointAt(seq, i);
+                 int len = Character.charCount(ch);
+                 if (i + len > to) {
+-                    // the region cut off the high half of a surrogate pair
++                    // the region cut off the low half of a surrogate pair:
++                    // the whole code point has to fit, exactly as when the
++                    // same property is matched unquantified
+                     matcher.hitEnd = true;
+-                    ch = seq.charAt(i);
+-                    len = 1;
++                    break;
+                 }
+                 if (!predicate.is(ch))
+                     break;

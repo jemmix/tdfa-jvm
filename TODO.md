@@ -18,7 +18,8 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 
 
 - [ ] JUR-compat re-base tail: local soak, README numbers
-- [ ] JDK grapheme bugs: oracle patches, record, report upstream ([triage](docs/fuzz-jur-2026-11-25.md#jdk-bugs-recorded-patched-in-the-vendored-oracle-reported-upstream))
+- [ ] File upstream: JDK grapheme bugs, four issues ([record](docs/jdk-grapheme-bugs.md))
+- [ ] GB11 backport into the oracle, with the classifier port ([triage](docs/fuzz-jur-2026-11-25.md#jdk-bugs-recorded-patched-in-the-vendored-oracle-reported-upstream))
 - [ ] \X atomic: never gives back its cluster tail ([triage](docs/fuzz-jur-2026-11-25.md#f1-the-cluster-atom-is-not-atomic))
 - [ ] Grapheme break classes: replicate the JDK's category reading ([triage](docs/fuzz-jur-2026-11-25.md#f2-two-break-class-readers))
 - [ ] \b{g} regions: rebase gbOrigin, transparentBounds bases ([triage](docs/fuzz-jur-2026-11-25.md#f3-the-grapheme-boundary-under-a-region))

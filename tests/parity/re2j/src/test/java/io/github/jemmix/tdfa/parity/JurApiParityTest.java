@@ -534,12 +534,13 @@ class JurApiParityTest {
         PatternMatcher ol = ours("[^x]+", in, f, 0);
         jl.region(2, 3);
         ol.region(2, 3);
-        // java's Curly quirk: the quantifier's atom reads the LONE high
-        // half as one unit (matcher.last bookkeeping) where the same atom
-        // unquantified reads the full codepoint and dies — a backtracker
-        // artifact the DFA's edges cannot see (the region fuzz axis
-        // counts these cells as backtracker-internals skips).
-        assertThat(jl.find()).as("java's Curly unit-read quirk").isTrue();
+        // A JDK bug, pinned both ways (JDK-8394894, the greedy half): the
+        // greedy loop over a bare property reads the LONE high half as one
+        // unit where the same atom unquantified reads the full codepoint
+        // and dies on the consumption-fits check. The engine serves the
+        // patched reading — the vendored oracle's 0004 gives it to the JDK
+        // too (docs/jdk-grapheme-bugs.md); the stock JDK keeps the bug.
+        assertThat(jl.find()).as("stock JDK: the greedy loop consumes the cut high half").isTrue();
         assertThat(ol.find()).as("our bounded walk stays codepoint-exact").isFalse();
         Matcher jw = jur("\\b", in, 0);
         PatternMatcher ow = ours("\\b", in, f, 0);
@@ -805,13 +806,18 @@ class JurApiParityTest {
         JurOracle.assertSameFind("x\\b{g}y", "xy", f);
         JurOracle.assertSameFind("a\\b{g}", "cafe\u0301", f);
         JurOracle.assertSameFind("\\b{g}a\\b{g}a", "aa", f);
-        // The QUANTIFIED shape diverges by java's own implementation leak:
-        // Curly's greedy loop uses matcher.last as its position scratch, so
-        // under a quantifier java's boundary anchors at the ITERATION
-        // position ((?:\b{g}a)+ on "aa" gives [0,1) where the unrolled
-        // \b{g}a\b{g}a gives [0,2) — probed both). We serve the principled
-        // (unrolled) semantics: the boundary is loop-context-free. Pinned
-        // as our documented answer, the java quirk noted.
+        // The QUANTIFIED shape is a JDK bug, pinned both ways
+        // (JDK-8396961): \b{g} takes its scan origin from matcher.last,
+        // the quantifier nodes' position scratch, so under a quantifier
+        // java's boundary anchors at the ITERATION position ((?:\b{g}a)+
+        // on "aa" gives [0,1) where the unrolled \b{g}a\b{g}a gives
+        // [0,2) — probed both). We serve the stable origin — the end of
+        // the previous match — which the vendored oracle's patch 0002
+        // gives the JDK too (docs/jdk-grapheme-bugs.md); the stock JDK
+        // keeps the bug.
+        Matcher jl = jur("(?:\\b{g}a)+", "aa", 0);
+        assertThat(jl.find()).as("stock JDK: the boundary anchors at the iteration position").isTrue();
+        assertThat(jl.group()).isEqualTo("a");
         PatternMatcher loop = io.github.jemmix.tdfa.Pattern.compile("(?:\\b{g}a)+", 0, f).matcher("aa");
         assertThat(loop.find()).isTrue();
         assertThat(loop.group()).isEqualTo("aa");

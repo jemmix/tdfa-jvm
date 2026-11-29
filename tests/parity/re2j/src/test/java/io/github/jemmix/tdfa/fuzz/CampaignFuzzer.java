@@ -2023,7 +2023,8 @@ public final class CampaignFuzzer {
                 w.println("cases clean: " + counts.cases);
                 w.println("hard findings: " + counts.hard);
                 w.println("jur oracle: " + (DifferentialFuzzer.JUR_LEAKS ? "stock java.util.regex (leak skips on)"
-                    : "exact-restore java.util.regex (JDK-8381696 fixed; leak skips demoted)"));
+                    : "patched java.util.regex (JDK-8381696, JDK-8396961, JDK-8394801, JDK-8394894"
+                        + " fixed; leak skips demoted)"));
                 w.println();
                 w.println("soft/kind counts:");
                 w.print(counts.summaryLines());

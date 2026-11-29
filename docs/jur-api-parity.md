@@ -106,16 +106,19 @@ divergences the cell battery could not see:
   axis compares SPANS only, the battery (the no-region END_FLAG_CELLS
   plus the region'd/failed-anchored cells) owns the flags.
 
-Two java-backtracker SPAN shapes the DFA cannot see are counted skips
-in the fuzz axis, never findings, and pinned both ways in
-`JurApiParityTest`: the Curly cut-pair unit-read quirk (a quantified
-wide atom matches a cut pair's high half as one unit where the
-unquantified atom dies on the consumption-fits check) and stacked
-zero-width heads (`$\A9` — java evaluates the gates in sequence and
-the held-before-failing ones set flags; the mask bit-set has no
-order). A third cell skips by construction: `matches()` over a
-pair-splitting region needs the whole (ENDANCHOR) artifact's region
-walk — the find artifact's leftmost-first determinization prunes paths
+One java-backtracker SPAN shape the DFA cannot see is a counted skip
+in the fuzz axis, never a finding, and pinned in `JurApiParityTest`:
+stacked zero-width heads (`$\A9` — java evaluates the gates in sequence
+and the held-before-failing ones set flags; the mask bit-set has no
+order). Until 2026-11-29 the axis had a second such skip, the Curly
+cut-pair unit read (a quantified wide atom matches a cut pair's high
+half as one unit where the unquantified atom dies on the
+consumption-fits check). That one is JDK-8394894, patched in the
+vendored oracle since: the fuzzer compares it hard, and the battery pins
+it both ways ([record](jdk-grapheme-bugs.md)). A second cell skips by
+construction: `matches()` over a pair-splitting region needs the whole
+(ENDANCHOR) artifact's region walk — the find artifact's leftmost-first
+determinization prunes paths
 java's backtracker explores there (a bare lazy star's consuming path),
 and the whole artifact has no region-bases walk; those regions keep
 F/I/L hard and skip M (`M=-`).
@@ -237,12 +240,14 @@ ninth dimension) with the scan served cold from the carrier's origin
 — its GB9c run state keyed on the InCB properties the rule names,
 since every linker is also `gcb=Extend` and the class alone cannot
 carry the role — and such artifacts route through the machinery like
-`\G`'s. ONE
-documented divergence: under a QUANTIFIER java's Curly loop uses
-`matcher.last` as its position scratch, so `(?:\b{g}a)+` on `"aa"`
-gives `[0,1)` where the unrolled `\b{g}a\b{g}a` gives `[0,2)` — an
-implementation leak, not cluster semantics; we serve the principled
-loop-context-free reading (pinned). The remaining boundary clauses
+`\G`'s. No documented divergence: the shape that was pinned as one —
+under a QUANTIFIER java's Curly loop uses `matcher.last` as its
+position scratch, so `(?:\b{g}a)+` on `"aa"` gives `[0,1)` where the
+unrolled `\b{g}a\b{g}a` gives `[0,2)` — is JDK-8396961, an
+implementation leak patched in the vendored oracle since 2026-11-29. We
+serve the stable origin (the previous match's end), which the patched
+JDK gives too; the battery pins it as a JDK bug
+([record](jdk-grapheme-bugs.md)). The remaining boundary clauses
 `\b{gc=…}` (and `\b{sc=…}`/`\b{scx=…}`, which the oracle JDK itself
 rejects) and every other non-quantifier brace after `\b`/`\B` still
 reject under the jur reading: java reads that brace as its
