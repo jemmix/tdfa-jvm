@@ -215,7 +215,9 @@ import java.util.function.Predicate;
  *
  * <p><b>Grapheme family (generator v5).</b> The fifth fact-gated family
  * draws {@code \X} and {@code \b{g}} constructs over cluster-carrying
- * inputs (combining marks, ZWJ, supplementary) — the JDK-8394894
+ * inputs (combining marks, ZWJ, supplementary — and, one batch in three,
+ * the GB9c conjuncts and other clusters of triage F9,
+ * {@link #FAM_F9_CLUSTERS}) — the JDK-8394894
  * grapheme syntax, which the jur facade answers since {@code \X} and
  * {@code \b{g}} landed (docs/jur-api-parity.md). On the jur lane those
  * shapes compare HARD, and a compile-budget rejection of a quantified
@@ -412,6 +414,24 @@ public final class DifferentialFuzzer {
      *  ordinary non-ASCII input text beside the literal-brace reading. */
     static final String[] FAM_CLUSTERS =
         {"a\u0301", "e\u0301\u0327", "\u0F0B", "a\u200Db", "\uD83D\uDC68\uD83C\uDFFB", "\u0BA8\u0BBF"};
+
+    /** The clusters the 2026-11-25 soak could not draw (triage F9: the
+     *  seeded differential found three defects the run had missed, because
+     *  no input ever carried them): GB9c conjuncts in the shapes that put a
+     *  boundary where a hand cell cannot see one (क्या and विद्यालय run on
+     *  past the first consonant; a nukta or a ZWJ — InCB extend — inside the
+     *  bracket keeps the conjunct, a ZWNJ ends it; a linker with no
+     *  consonant before it is no conjunct at all), a mark after a control
+     *  (GB4/GB5), and a leading jongseong (the {@code T+} tail). BMP-only,
+     *  so the per-index mutations (truncation, one-unit mutation) stay
+     *  codepoint-safe. */
+    static final String[] FAM_F9_CLUSTERS = {"\u0915\u094D\u0915", "\u0915\u094D\u092F\u093E",
+        "\u0935\u093F\u0926\u094D\u092F\u093E\u0932\u092F", "\u0915\u094D\u093C\u0915", "\u0915\u094D\u200C\u0915",
+        "\u0915\u094D\u200D\u0915", "\u094D\u0915", "\u11A8\u11A8", "\t\u0301"};
+
+    /** How many grapheme batches plant a {@link #FAM_F9_CLUSTERS} embed
+     *  instead of a {@link #FAM_CLUSTERS} one: one in three. */
+    static final int FAM_F9_EVERY = 3;
 
     static final int MAX_DEPTH = 4;
 
@@ -2902,14 +2922,19 @@ public final class DifferentialFuzzer {
                 return FamPattern.of("anchored-fast", famBody(r, 1, 3), null);
             default :
                 // GRAPHEME (generator v5, the JDK-8394894 family): \X and
-                // \b{g} constructs — the grapheme syntax the jur reading
-                // rejects loudly (both facades' \X; the boundary clauses on
-                // the jur lane) and the RE2J lane reads literally. Shapes
+                // \b{g} constructs — the grapheme syntax both lanes now
+                // answer: the jur facade compares it against the live
+                // java.util.regex oracle (the patched vendored build by
+                // default), and the RE2J lane reads the boundary clause as
+                // a literal brace and rejects \X on both sides. Shapes
                 // stay group-free and quantifier-carrying atoms are never
                 // nested inside quantified groups (the jur oracle-bomb
                 // guard's family), and \b{g} rides bare (a quantifier on a
                 // boundary clause is not valid java). The needle is the
-                // cluster embed the input transform plants.
+                // cluster embed the input transform plants; one batch in
+                // FAM_F9_EVERY plants a cluster the 2026-11-25 run could
+                // not draw instead (FAM_F9_CLUSTERS) — drawn AFTER the
+                // original pick, so every other batch replays as before.
                 StringBuilder b = new StringBuilder();
                 int atoms = 1 + r.nextInt(3);
                 for (int i = 0; i < atoms; i++) {
@@ -2922,7 +2947,11 @@ public final class DifferentialFuzzer {
                         b.append(famLiteral(r));
                     }
                 }
-                return FamPattern.of("grapheme", b.toString(), FAM_CLUSTERS[r.nextInt(FAM_CLUSTERS.length)]);
+                String cluster = FAM_CLUSTERS[r.nextInt(FAM_CLUSTERS.length)];
+                if (r.nextInt(FAM_F9_EVERY) == 0) {
+                    cluster = FAM_F9_CLUSTERS[r.nextInt(FAM_F9_CLUSTERS.length)];
+                }
+                return FamPattern.of("grapheme", b.toString(), cluster);
         }
     }
 

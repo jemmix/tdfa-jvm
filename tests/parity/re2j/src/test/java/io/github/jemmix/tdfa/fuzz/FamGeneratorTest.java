@@ -2,8 +2,10 @@ package io.github.jemmix.tdfa.fuzz;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -139,5 +141,44 @@ class FamGeneratorTest {
         }
         assertThat(fam).as("family batches over %d (expect ~%d)", total, total / DifferentialFuzzer.FAM_EVERY)
             .isBetween(total / 10, total / 7);
+    }
+
+    /** Triage F9: the 2026-11-25 soak drew no GB9c conjunct, no mark after
+     *  a control and no leading jongseong, and so missed three defects the
+     *  seeded differential found in its first minutes. One grapheme batch in
+     *  {@link DifferentialFuzzer#FAM_F9_EVERY} plants one of
+     *  {@link DifferentialFuzzer#FAM_F9_CLUSTERS} now; the original pick
+     *  runs first, so every other batch keeps its embed. */
+    @Test
+    void graphemeBatchesDrawTheClustersTheRunCouldNot() {
+        Set<String> f9 = Set.of(DifferentialFuzzer.FAM_F9_CLUSTERS);
+        Set<String> base = Set.of(DifferentialFuzzer.FAM_CLUSTERS);
+        assertThat(bmpOnly(f9)).as("F9 clusters are BMP-only (the per-index mutations replace one unit)").isTrue();
+        int grapheme = 0;
+        int drawn = 0;
+        Set<String> seen = new HashSet<>();
+        for (long batch = 0; batch < 200_000; batch++) {
+            DifferentialFuzzer.FamPattern fam = DifferentialFuzzer.genFamily(batch);
+            if (fam == null || !"grapheme".equals(fam.family())) {
+                continue;
+            }
+            grapheme++;
+            String needle = fam.needle();
+            boolean isF9 = f9.contains(needle);
+            assertThat(isF9 || base.contains(needle))
+                .as("needle %s is a known embed", DifferentialFuzzer.escape(needle)).isTrue();
+            if (isF9) {
+                drawn++;
+                seen.add(needle);
+            }
+        }
+        assertThat(seen).as("every F9 cluster is drawn").isEqualTo(f9);
+        assertThat(drawn)
+            .as("grapheme batches planting an F9 cluster (expect ~1 in %d)", DifferentialFuzzer.FAM_F9_EVERY)
+            .isBetween(grapheme / 4, grapheme / 2);
+    }
+
+    private static boolean bmpOnly(Set<String> clusters) {
+        return clusters.stream().allMatch(s -> s.chars().noneMatch(c -> Character.isSurrogate((char) c)));
     }
 }
