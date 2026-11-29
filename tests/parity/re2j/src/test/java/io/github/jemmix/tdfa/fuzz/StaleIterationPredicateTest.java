@@ -128,6 +128,9 @@ class StaleIterationPredicateTest {
         DifferentialFuzzer.Outcome o =
             new DifferentialFuzzer.Outcome(new DifferentialFuzzer.Case(pattern, "", 0, DifferentialFuzzer.Lane.JUR));
         o.oracle = oracle;
+        // the two engine tiers answer alike on these seeds (the quirk is the
+        // stock oracle's); a tier split is never a skip (JurLaneDomainTest)
+        o.asm = vm;
         o.vm = vm;
         assertThat(DifferentialFuzzer.Results.jurLaneDomain(o)).as("the classifier must claim %s", pattern)
             .isEqualTo("groupcurly-stale-write");

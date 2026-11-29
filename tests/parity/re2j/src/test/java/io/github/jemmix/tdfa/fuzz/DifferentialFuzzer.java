@@ -1253,7 +1253,14 @@ public final class DifferentialFuzzer {
             try {
                 jur = computeRegionJur(pr.jurOracle, c.input(), d, vmDoc[0] && asmDoc[0]);
             } catch (RuntimeException | StackOverflowError e) {
-                o.regionOracleThrew = true; // oracle limit — the lane's JUR_ORACLE_THREW family
+                String cls = e.getClass().getSimpleName();
+                if (Results.oracleExceptionDomain("<exception:" + cls + ">", JUR_LEAKS) == null) {
+                    // a JDK bug, not an oracle limit: a finding naming the
+                    // class (the tier leg above already holds any split)
+                    o.region.add("REGION_ORACLE_EXCEPTION draw=" + d + " (" + cls + ") vm[" + vm + "]");
+                } else {
+                    o.regionOracleThrew = true; // oracle limit — the lane's JUR_ORACLE_THREW family
+                }
                 return;
             }
             if (!vm.equals(jur)) {
@@ -3100,8 +3107,10 @@ public final class DifferentialFuzzer {
         /** The documented matches()-rejection fired (counted per tier,
          *  never a finding). */
         int regionDocRejects;
-        /** The region'd oracle blew up (backtracker StackOverflowError —
-         *  the lane's oracle-limit family, counted not failed). */
+        /** The region'd oracle blew up with its one limit (the backtracker's
+         *  StackOverflowError, or the stock JDK's known exception — counted
+         *  not failed). Any other class is a REGION_ORACLE_EXCEPTION
+         *  finding. */
         boolean regionOracleThrew;
         /** A stacked zero-width head — the java-backtracker span shape the
          *  DFA cannot see (counted, never a finding — see regionProbes). */
@@ -3402,14 +3411,19 @@ public final class DifferentialFuzzer {
          * means "outside the compared domain", never a divergence pass:
          * budget rejections and engine findings stay findings (identical
          * treatment to the re2j lane). Null = the divergence is real.
+         * No class below applies when the two engine tiers disagree: a skip
+         * presupposes the engine agrees with itself, and a tier split is
+         * the engine's own finding whatever the oracle did.
          * <ul>
          *   <li><b>oracle-threw</b> — java.util.regex blew up at match time
-         *       (backtracker StackOverflowError): an oracle limit, not a
-         *       divergence (the campaign's JUR_ORACLE_THREW soft). The
-         *       exception that used to fill this class — the
-         *       StringIndexOutOfBoundsException of JDK-8396961 — is
-         *       patched out of the default oracle
-         *       (docs/jdk-grapheme-bugs.md).</li>
+         *       with the backtracker's {@code StackOverflowError}: an oracle
+         *       limit, not a divergence (the campaign's JUR_ORACLE_THREW
+         *       soft). Any other exception class is a JDK bug, never a
+         *       limit: under the patched default oracle it is a finding
+         *       ({@link #oracleExceptionDomain}; the 120 records of this
+         *       class in the 2026-11-25 slice were all JDK-8396961's
+         *       {@code StringIndexOutOfBoundsException}), and under a stock
+         *       JDK that one skips like the other stock-oracle families.</li>
          *   <li><b>v1-ungreedy-scope — RETIRED</b>: the v2 scoped fold
          *       landed — {@code (?U:...)}/nested {@code (?U} spellings
          *       compile under the JUR reading and compare HARD through
@@ -3465,10 +3479,17 @@ public final class DifferentialFuzzer {
          * </ul>
          */
         static String jurLaneDomain(Outcome o) {
-            String p = o.c.pattern();
-            if (o.oracle.startsWith("<exception")) {
-                return "oracle-threw";
+            // Tier equality first — see the class note above. (Before this
+            // guard an oracle-threw skip returned before the tiers were
+            // ever compared: on those cases the engine's answer was
+            // compared with nothing at all.)
+            if (!o.asm.equals(o.vm)) {
+                return null;
             }
+            if (o.oracle.startsWith("<exception")) {
+                return oracleExceptionDomain(o.oracle, JUR_LEAKS);
+            }
+            String p = o.c.pattern();
             // The three GroupCurly-rewrite families are JUR_LEAKS-gated:
             // their predicates attribute a first-writing/stale/leaked span
             // to the ORACLE, which a fixed oracle
@@ -3499,6 +3520,26 @@ public final class DifferentialFuzzer {
             return null;
         }
 
+        /** An exception from the live oracle ({@code <exception:Class>}):
+         *  only the backtracker's {@code StackOverflowError} is an oracle
+         *  limit. Any other class is a JDK bug, never a limit — under the
+         *  patched default oracle it must not happen, so there it is a
+         *  finding ({@code ORACLE_EXCEPTION}). {@code stockJdk} is the
+         *  {@link #JUR_LEAKS} probe: under a stock JDK the one known
+         *  exception, JDK-8396961's
+         *  {@code StringIndexOutOfBoundsException}, skips like the other
+         *  stock-oracle families — and on a JDK that fixed JDK-8381696 but
+         *  not this one it surfaces as the finding it is. */
+        static String oracleExceptionDomain(String oracle, boolean stockJdk) {
+            if (oracle.startsWith("<exception:StackOverflowError>")) {
+                return "oracle-threw";
+            }
+            if (stockJdk && oracle.startsWith("<exception:StringIndexOutOfBoundsException>")) {
+                return "oracle-threw (stock JDK: StringIndexOutOfBoundsException)";
+            }
+            return null;
+        }
+
         static String kindOf(Outcome o) {
             // Budget rejections ("pattern too large: ...") are one class
             // wherever they surface: at compile time ("<reject:...>") or
@@ -3515,6 +3556,15 @@ public final class DifferentialFuzzer {
             }
             if (!o.exceptions.isEmpty()) {
                 return "EXCEPTION";
+            }
+            if (o.c.lane() == Lane.JUR && o.oracle.startsWith("<exception")) {
+                // The oracle threw something that is neither its stack
+                // overflow nor the stock JDK's known exception, so
+                // jurLaneDomain returned null: a JDK bug on record when the
+                // tiers agree, the engine's own finding when they do not.
+                String cls = o.oracle.substring("<exception:".length(), o.oracle.length() - 1);
+                return o.asm.equals(o.vm) ? "ORACLE_EXCEPTION (" + cls + ")"
+                    : "TIER_MISMATCH (oracle threw " + cls + ")";
             }
             if (o.oracle.startsWith("<")) {
                 return "COMPILE_PARITY (re2j rejects, tdfa accepts)";
