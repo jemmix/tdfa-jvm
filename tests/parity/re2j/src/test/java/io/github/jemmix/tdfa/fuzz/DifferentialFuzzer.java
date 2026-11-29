@@ -216,17 +216,20 @@ import java.util.function.Predicate;
  * <p><b>Grapheme family (generator v5).</b> The fifth fact-gated family
  * draws {@code \X} and {@code \b{g}} constructs over cluster-carrying
  * inputs (combining marks, ZWJ, supplementary) — the JDK-8394894
- * grapheme syntax this engine consciously rejects
- * (docs/jur-api-parity.md): on the jur lane those shapes reject at BOTH
- * tdfa compiles while the oracle accepts them, classified as the
- * {@code graphemes-unsupported} domain exclusion (a JURLANE_SKIP,
- * counted like the lane's other exclusions); on the RE2J lane the
- * boundary-clause spellings keep re2j's literal-brace reading and
- * compare HARD (both sides accept; the identical literal walk), and
- * {@code \X} both-rejects. The non-quantifier brace right after
- * {@code \b}/{@code \B} rejects loudly under the jur reading since
- * that landing — before it the parser silently read the RE2 literal
- * there, a divergence this family exists to keep impossible.
+ * grapheme syntax, which the jur facade answers since {@code \X} and
+ * {@code \b{g}} landed (docs/jur-api-parity.md). On the jur lane those
+ * shapes compare HARD, and a compile-budget rejection of a quantified
+ * {@code \X} is the BUDGET_REJECT class like any other — until
+ * 2026-11-29 it was misfiled as a {@code graphemes-unsupported} domain
+ * exclusion, "both tiers reject" being also what a budget reject looks
+ * like. The property clauses ({@code \b{gc=…}}) reject on both sides
+ * there: java reads a non-quantifier brace after {@code \b}/{@code \B}
+ * as a boundary-type clause or an illegal repetition, never a literal.
+ * On the RE2J lane the boundary-clause spellings keep re2j's
+ * literal-brace reading and compare HARD (both sides accept; the
+ * identical literal walk), and {@code \X} both-rejects. Before that
+ * landing the parser silently read the RE2 literal on the jur lane
+ * too, a divergence this family exists to keep impossible.
  *
  * <p>The multi-valued lane (BT22 §3.1, on by default, {@code
  * -Pfuzz.mvt=0} off; 1-in-N sampling via {@code fuzz.mvtEvery} — the lane
@@ -3412,6 +3415,14 @@ public final class DifferentialFuzzer {
          *       compile under the JUR reading and compare HARD through
          *       the u/U letter swap (a lane compile rejection is now a
          *       real finding, never classified here).</li>
+         *   <li><b>graphemes-unsupported — RETIRED</b>: it read "both
+         *       tiers reject a grapheme construct", which a compile-budget
+         *       rejection of a quantified {@code \X} satisfies as well as
+         *       a syntax rejection — every record of the class in the
+         *       2026-11-25 slice was a budget reject. Since {@code \b{g}}
+         *       landed no grapheme construct is rejected by the engine
+         *       and accepted by the oracle, so the class had nothing left
+         *       to classify; budget rejects file as BUDGET_REJECT.</li>
          *   <li><b>group-participation-tail — RETIRED</b>: the family-6
          *       tail slice (the 4d audit's position-carrying ε-write gap)
          *       closed by the unbounded zero-width-exit split (finding 2's
@@ -3457,17 +3468,6 @@ public final class DifferentialFuzzer {
             String p = o.c.pattern();
             if (o.oracle.startsWith("<exception")) {
                 return "oracle-threw";
-            }
-            // The JDK-8394894 grapheme family. \X LANDED (it translates —
-            // its shapes compare hard); the boundary clauses (\b{g}/
-            // \b{gc=...}) are still the syntax this engine consciously
-            // rejects (docs/jur-api-parity.md) while the live oracle
-            // accepts them — a compile-divergence domain exclusion, never
-            // a finding. Shape-gated on BOTH tdfa compiles rejecting the
-            // grapheme construct; a pattern that rejects for any OTHER
-            // reason on the jur lane stays a hard COMPILE_PARITY finding.
-            if (graphemeConstruct(p) && o.asm.startsWith("<reject") && o.vm.startsWith("<reject")) {
-                return "graphemes-unsupported";
             }
             // The three GroupCurly-rewrite families are JUR_LEAKS-gated:
             // their predicates attribute a first-writing/stale/leaked span

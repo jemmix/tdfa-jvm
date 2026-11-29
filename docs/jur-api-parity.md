@@ -258,9 +258,9 @@ literal spelling is `\b\{`). Before the vs-jur fuzz landing the parser
 silently read the RE2 literal on the jur lane — the first finding of
 the region/grapheme axis. The fuzz coverage: a fifth generator family
 draws `\X`/`\b{g}` shapes over cluster-carrying inputs (the jur lane
-now ANSWERS the `\X` shapes and classifies only the boundary clauses
-`graphemes-unsupported`, the RE2J lane compares the literal reading
-hard), pinned cell-for-cell in
+answers them and compares hard — a compile-budget rejection of a
+quantified `\X` is the budget class like any other; the RE2J lane
+compares the literal reading hard), pinned cell-for-cell in
 `JurApiParityTest.graphemeClusterAtomMirrorsTheJdk` and
 `graphemeBoundaryClausesRejectLoudly…`.
 
