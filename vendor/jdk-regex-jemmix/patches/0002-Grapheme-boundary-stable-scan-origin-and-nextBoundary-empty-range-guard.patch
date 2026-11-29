@@ -1,0 +1,78 @@
+diff --git a/src/java.base/share/classes/java/util/regex/Matcher.java b/src/java.base/share/classes/java/util/regex/Matcher.java
+index 8d1dc82..b4809fe 100644
+--- a/src/java.base/share/classes/java/util/regex/Matcher.java
++++ b/src/java.base/share/classes/java/util/regex/Matcher.java
+@@ -162,6 +162,16 @@ public final class Matcher implements MatchResult {
+      */
+     int first = -1, last = 0;
+ 
++    /**
++     * The index \b{g} scans grapheme clusters forward from: the end of
++     * the last successful match, 0 after a reset. This is deliberately
++     * not {@link #last}: the quantifier nodes (Ques, Curly, Loop, ...)
++     * use that field as position scratch while an attempt is in flight
++     * and leave it stale when the attempt fails, so a boundary that
++     * read it would depend on the quantifiers around it.
++     */
++    int graphemeBase = 0;
++
+     /**
+      * The end index of what matched in the last match operation.
+      */
+@@ -464,6 +474,7 @@ public final class Matcher implements MatchResult {
+         first = -1;
+         last = 0;
+         oldLast = -1;
++        graphemeBase = 0;
+         for(int i=0; i<groups.length; i++)
+             groups[i] = -1;
+         for(int i=0; i<locals.length; i++)
+@@ -1859,6 +1870,8 @@ public final class Matcher implements MatchResult {
+         boolean result = parentPattern.root.match(this, from, text);
+         if (!result)
+             this.first = -1;
++        if (result)
++            graphemeBase = last;
+         this.oldLast = this.last;
+         this.modCount++;
+         return result;
+@@ -1887,6 +1900,8 @@ public final class Matcher implements MatchResult {
+         boolean result = parentPattern.matchRoot.match(this, from, text);
+         if (!result)
+             this.first = -1;
++        if (result)
++            graphemeBase = last;
+         this.oldLast = this.last;
+         this.modCount++;
+         return result;
+diff --git a/src/java.base/share/classes/java/util/regex/Pattern.java b/src/java.base/share/classes/java/util/regex/Pattern.java
+index 3a599a3..f266994 100644
+--- a/src/java.base/share/classes/java/util/regex/Pattern.java
++++ b/src/java.base/share/classes/java/util/regex/Pattern.java
+@@ -4283,7 +4283,7 @@ loop:   for(int x=0, offset=0; x<nCodePoints; x++, offset+=len) {
+                 if (Character.isSurrogatePair(seq.charAt(i - 1), seq.charAt(i))) {
+                     return false;
+                 }
+-                if (Grapheme.nextBoundary(seq, matcher.last, endIndex) > i) {
++                if (Grapheme.nextBoundary(seq, matcher.graphemeBase, endIndex) > i) {
+                     return false;
+                 }
+             } else {
+diff --git a/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java b/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
+index 303a76c..9a392c2 100644
+--- a/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
++++ b/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
+@@ -46,6 +46,13 @@ public final class Grapheme {
+     public static int nextBoundary(CharSequence src, int off, int limit) {
+         Objects.checkFromToIndex(off, limit, src.length());
+ 
++        if (off == limit) {
++            // Nothing to scan: the next boundary is the limit itself.
++            // Reading the code point at off would be out of bounds
++            // whenever off is the end of the sequence.
++            return limit;
++        }
++
+         int ch0 = Character.codePointAt(src, off);
+         int ret = off + Character.charCount(ch0);
+         // indicates whether gb11 or gb12 is underway

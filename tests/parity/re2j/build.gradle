@@ -77,25 +77,28 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Patched jur oracle — the JDK-8381696 exact-restore dress rehearsal
+// Patched jur oracle — the vendored OpenJDK with our fixes
 // (vendor/jdk-regex-jemmix/), the same archive + build-script discipline as
 // the re2j oracle above:
 // vanilla OpenJDK 26.0.2-ga sources vendored as one sha256-pinned archive +
 // per-fix patches, built on demand (module dir is a gitignored build output)
 // and mounted with --patch-module on the fuzz fork ONLY. The daemon, workers
 // and every parity test stay on the stock JDK: the leak pins
-// (RestartTagLeakParityTest, GroupCurlyStaleWriteParityTest) assert the stock
-// oracle still leaks ON PURPOSE and must keep doing so. The fuzzer probes the
-// live oracle (DifferentialFuzzer.JUR_LEAKS) and demotes its leak-family soft
-// classes under the fix — with this oracle every jur-lane divergence is a
-// real finding. The oracle needs JDK >= 26 (vendored sources use 26-only
-// APIs); the fork runs the daemon's JVM (no toolchain configured here).
+// (RestartTagLeakParityTest, GroupCurlyStaleWriteParityTest) and the
+// grapheme-bug pins (JurOracleGraphemeBugsTest) assert the stock oracle
+// still carries each bug ON PURPOSE and must keep doing so. The fuzzer
+// probes the live oracle (DifferentialFuzzer.JUR_LEAKS) and demotes its
+// leak-family soft classes under the fix — with this oracle every jur-lane
+// divergence is a real finding. The fixes: the JDK-8381696 exact restore
+// and three grapheme bugs (docs/jdk-grapheme-bugs.md). The oracle needs
+// JDK >= 26 (vendored sources use 26-only APIs); the fork runs the daemon's
+// JVM (no toolchain configured here).
 // -Pfuzz.pristineJur=true / -Pcamp.pristineJur=true restores the stock
 // (leaking) java.util.regex oracle.
 def patchedJurDir = rootProject.file('vendor/jdk-regex-jemmix/openjdk-regex-exact-restore')
 tasks.register('buildPatchedJurOracle', Exec) {
     group = 'build'
-    description = 'Rebuild the patched java.util.regex oracle module (exact restore) from the vendored archive + patches'
+    description = 'Rebuild the patched java.util.regex oracle module (JDK-8381696 + the grapheme fixes) from the vendored archive + patches'
     workingDir rootProject.projectDir
     commandLine './vendor/jdk-regex-jemmix/build-patched.sh'
     inputs.files fileTree(dir: rootProject.projectDir, include: [

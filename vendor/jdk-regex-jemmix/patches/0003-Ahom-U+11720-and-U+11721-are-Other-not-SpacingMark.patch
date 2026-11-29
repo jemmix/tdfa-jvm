@@ -1,0 +1,27 @@
+diff --git a/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java b/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
+index 9a392c2..1a19ab7 100644
+--- a/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
++++ b/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
+@@ -177,7 +177,10 @@ public final class Grapheme {
+                cp == 0x108F ||
+                cp >= 0x109A && cp <= 0x109C ||
+                cp == 0x1A61 || cp == 0x1A63 || cp == 0x1A64 ||
+-               cp == 0xAA7B || cp == 0xAA7D;
++               cp == 0xAA7B || cp == 0xAA7D ||
++               // Ahom vowel signs A and AA: General_Category = Spacing_Mark,
++               // but Grapheme_Cluster_Break = Other since Unicode 14.0
++               cp == 0x11720 || cp == 0x11721;
+     }
+ 
+     @SuppressWarnings("fallthrough")
+@@ -234,10 +237,6 @@ public final class Grapheme {
+         case  Character.COMBINING_SPACING_MARK:
+             if (isExcludedSpacingMark(cp))
+                 return OTHER;
+-            // NOTE:
+-            // 0x11720 and 0x11721 are mentioned in #tr29 as
+-            // OTHER_LETTER but it appears their category has been updated to
+-            // COMBING_SPACING_MARK already (verified in ver.8)
+             return SPACINGMARK;
+         case Character.OTHER_SYMBOL:
+             if (cp >= 0x1F1E6 && cp <= 0x1F1FF)

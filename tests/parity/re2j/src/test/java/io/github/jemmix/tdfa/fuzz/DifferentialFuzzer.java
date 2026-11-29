@@ -208,10 +208,9 @@ import java.util.function.Predicate;
  * scale even after the landing's eight fixed-and-pinned derivations),
  * so the flags stay battery-pinned (JurApiParityTest: the no-region
  * END_FLAG_CELLS plus the region'd/failed-anchored cells) and this
- * axis's domain is the match-semantics surface. Two java-backtracker
- * SPAN shapes the DFA cannot see are counted skips
- * (regionBacktrackerSkips): the Curly cut-pair unit-read quirk and
- * stacked zero-width heads. {@code -Pfuzz.region=0} turns the axis
+ * axis's domain is the match-semantics surface. One java-backtracker SPAN
+ * shape the DFA cannot see is a counted skip (regionBacktrackerSkips): a
+ * stacked zero-width head. {@code -Pfuzz.region=0} turns the axis
  * off.
  *
  * <p><b>Grapheme family (generator v5).</b> The fifth fact-gated family
@@ -1255,36 +1254,19 @@ public final class DifferentialFuzzer {
                 return;
             }
             if (!vm.equals(jur)) {
-                if (backtrackerInternalsCell(c.pattern(), c.input(), d)) {
-                    // Two java-backtracker shapes the DFA cannot see (its
-                    // edges carry no quantifier shapes and no zero-width
-                    // node ORDER — pinned in JurApiParityTest, counted,
-                    // never a finding):
-                    //  - the Curly quirk at a pair CUT by the region end:
-                    //    the quantifier's atom reads the LONE high half as
-                    //    one unit (matcher.last bookkeeping) where the
-                    //    same atom unquantified reads the full codepoint
-                    //    and dies on the consumption-fits check;
-                    //  - a STACKED zero-width head ($\A9: two anchors
-                    //    before the first consuming atom): java evaluates
-                    //    the gates in sequence and the ones that held
-                    //    before a failing one set their flags — the mask
-                    //    bit-set has no order.
+                if (stackedZeroWidthHead(c.pattern())) {
+                    // A java-backtracker SPAN shape the DFA cannot see — its
+                    // edges carry no zero-width node ORDER: with a STACKED
+                    // zero-width head ($\A9: two anchors before the first
+                    // consuming atom) java evaluates the gates in sequence
+                    // and the ones that held before a failing one set their
+                    // flags. Counted (regionBacktrackerSkips), never a finding.
                     o.regionBacktrackerSkip = true;
                     return;
                 }
                 o.region.add("REGION_MISMATCH draw=" + d + " vm[" + vm + "] jur[" + jur + "]");
             }
         }
-    }
-
-    /** Whether the case's shape is one of the two backtracker-internals
-     * cells (see {@link #regionProbes}): java's Curly cut-pair quirk, or
-     * a stacked zero-width head. Pure-function structural scans in the
-     * jurOracleBomb idiom (escapes, classes and
-     * {@code \Q..\E} skipped). */
-    static boolean backtrackerInternalsCell(String pattern, String input, RegionDraw d) {
-        return stackedZeroWidthHead(pattern) || curlyCutPairShape(pattern, input, d);
     }
 
     /** A stacked zero-width head: two or more adjacent anchors
@@ -1311,96 +1293,6 @@ public final class DifferentialFuzzer {
             }
         }
         return anchors >= 2;
-    }
-
-    /** java's Curly cut-pair quirk shape: the draw's region end CUTS a
-     * surrogate pair and the pattern textually carries a WIDE atom under
-     * a variable-width or unbounded quantifier (java's Curly family —
-     * dot, complemented shorthands, bracket classes). */
-    static boolean curlyCutPairShape(String pattern, String input, RegionDraw d) {
-        if (!Alphabet.cutPairAt(input, d.to() - 1, d.to())) {
-            return false;
-        }
-        int i = 0;
-        while (i < pattern.length()) {
-            char c = pattern.charAt(i);
-            if (c == '\\') {
-                if (i + 1 >= pattern.length()) {
-                    return false;
-                }
-                char n = pattern.charAt(i + 1);
-                if (n == 'Q') {
-                    int e = pattern.indexOf("\\E", i + 2);
-                    i = e < 0 ? pattern.length() : e + 2;
-                    continue;
-                }
-                if ((n == 'D' || n == 'W' || n == 'S') && quantifierFollows(pattern, i + 2)) {
-                    return true;
-                }
-                i += 2;
-                continue;
-            }
-            if (c == '[') {
-                int j = i + 1;
-                if (j < pattern.length() && pattern.charAt(j) == '^') {
-                    j++;
-                }
-                if (j < pattern.length() && pattern.charAt(j) == ']') {
-                    j++;
-                }
-                while (j < pattern.length() && pattern.charAt(j) != ']') {
-                    j += pattern.charAt(j) == '\\' && j + 1 < pattern.length() ? 2 : 1;
-                }
-                if (quantifierFollows(pattern, j + 1)) {
-                    return true;
-                }
-                i = j + 1;
-                continue;
-            }
-            if (c == '.' && quantifierFollows(pattern, i + 1)) {
-                return true;
-            }
-            i++;
-        }
-        return false;
-    }
-
-    /** Whether a Curly-family quantifier (variable-width or unbounded)
-     * starts at {@code pos}: {@code *}, {@code +}, {@code {n,}},
-     * {@code {n,m}} with {@code m >= 2}. */
-    private static boolean quantifierFollows(String p, int pos) {
-        if (pos >= p.length()) {
-            return false;
-        }
-        char c = p.charAt(pos);
-        if (c == '*' || c == '+') {
-            return true;
-        }
-        if (c != '{') {
-            return false;
-        }
-        int j = pos + 1;
-        int comma = -1;
-        while (j < p.length() && "0123456789,".indexOf(p.charAt(j)) >= 0) {
-            if (p.charAt(j) == ',') {
-                comma = j;
-            }
-            j++;
-        }
-        if (j >= p.length() || p.charAt(j) != '}' || j == pos + 1) {
-            return false;
-        }
-        if (comma == j - 1) {
-            return true; // {n,} unbounded
-        }
-        if (comma < 0) {
-            return false; // {n} fixed — Ques/GroupCurly of fixed width, not the quirk family
-        }
-        int max = 0;
-        for (int k = comma + 1; k < j; k++) {
-            max = Math.min(2, max * 10 + (p.charAt(k) - '0'));
-        }
-        return max >= 2; // variable width — java's Curly
     }
 
     /** The region'd protocol over one tdfa tier: F (+end flags), I to
@@ -3208,8 +3100,8 @@ public final class DifferentialFuzzer {
         /** The region'd oracle blew up (backtracker StackOverflowError —
          *  the lane's oracle-limit family, counted not failed). */
         boolean regionOracleThrew;
-        /** java's Curly cut-pair quirk cell (counted, never a finding —
-         *  see regionProbes). */
+        /** A stacked zero-width head — the java-backtracker span shape the
+         *  DFA cannot see (counted, never a finding — see regionProbes). */
         boolean regionBacktrackerSkip;
         /** Determinism double-run findings (warm artifact vs itself,
          *  runner-immutability tripwire 2) — non-empty fails the case. */
@@ -3510,7 +3402,11 @@ public final class DifferentialFuzzer {
          * <ul>
          *   <li><b>oracle-threw</b> — java.util.regex blew up at match time
          *       (backtracker StackOverflowError): an oracle limit, not a
-         *       divergence (the campaign's JUR_ORACLE_THREW soft).</li>
+         *       divergence (the campaign's JUR_ORACLE_THREW soft). The
+         *       exception that used to fill this class — the
+         *       StringIndexOutOfBoundsException of JDK-8396961 — is
+         *       patched out of the default oracle
+         *       (docs/jdk-grapheme-bugs.md).</li>
          *   <li><b>v1-ungreedy-scope — RETIRED</b>: the v2 scoped fold
          *       landed — {@code (?U:...)}/nested {@code (?U} spellings
          *       compile under the JUR reading and compare HARD through
@@ -3814,8 +3710,11 @@ public final class DifferentialFuzzer {
                 w.println("masterSeed: " + r.masterSeed);
                 w.println("lane pin: " + System.getProperty("fuzz.lane", "mix") + " (per-batch draw; jur = facade"
                     + " vs live java.util.regex, re2j = re2j surface vs re2j)");
-                w.println("oracle: " + oracleLabel() + " + " + (JUR_LEAKS ? "stock java.util.regex (leak skips on)"
-                    : "exact-restore java.util.regex (JDK-8381696 fixed; leak skips demoted)") + " (jur lane)");
+                w.println("oracle: " + oracleLabel() + " + "
+                    + (JUR_LEAKS ? "stock java.util.regex (leak skips on)"
+                        : "patched java.util.regex (JDK-8381696, JDK-8396961, JDK-8394801, JDK-8394894"
+                            + " fixed; leak skips demoted)")
+                    + " (jur lane)");
                 w.println("cases: " + r.cases + "  failures: " + r.failures + "  bothReject: " + r.bothReject
                     + "  flagged: " + r.flagged + "  hangsEngine: " + r.hangsOurs + "  hangsOracle: " + r.hangsOracle
                     + "  crossRung: " + r.crossRung + "  crossRouting: " + r.crossRouting);
