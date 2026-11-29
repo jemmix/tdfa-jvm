@@ -32,11 +32,15 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] \b{g} artifacts ride the search ladder ([triage](docs/fuzz-jur-2026-11-25.md#f4-grapheme-boundary-scans-are-quadratic))
 - [ ] \X compile cost: 15–40 ms after the atomic fix ([triage](docs/fuzz-jur-2026-11-25.md#f8-quantified-cluster-atoms-and-the-compile-budget))
 - [ ] Required-infix needle-set prefilter: decision record ([SafeRE comparison](docs/safere-comparison.md))
+- [ ] Attribute the ratio drift since September ([BENCHMARKS](BENCHMARKS.md))
+- [ ] Compile cost rises with JVM age: attribute ([BENCHMARKS](BENCHMARKS.md))
 
 ## Benchmarks
 
 - [ ] Hyperscan corpus / Snort rules
 - [ ] Long-input scans across diverse patterns
+- [ ] Anchored suite: enough JMH iterations in the Gradle task ([BENCHMARKS](BENCHMARKS.md))
+- [ ] Website asm page: stale VM-beats-ASM geomean claim ([asm.astro](website/src/pages/asm.astro))
 
 ## Engineering
 

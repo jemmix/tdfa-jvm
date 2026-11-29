@@ -167,7 +167,7 @@ class CaseInsensitiveTest {
     }
 
     /** Plain (?i) folds FULL Unicode simple folding (re2j parity — verified
-     *  against re2j 1.8: (?i)s matches ſ, (?i)k matches K). */
+     *  against re2j: (?i)s matches ſ, (?i)k matches K). */
     @ParameterizedTest
     @MethodSource("factories")
     void plainIFoldMatchesLongS(RegexEngineFactory f) {
@@ -193,9 +193,8 @@ class CaseInsensitiveTest {
     /** Cyrillic historic letters fold with their partners under plain (?i),
      *  both directions — the DEFAULT (JDK-derived, modern) fold universe,
      *  matching java.util.regex on contemporary JDKs. No oracle folds
-     *  them: re2j 1.8's 6.0-era table predates them (stale from the
-     *  partner side, hang from the letters; fork patch 0003 declines the
-     *  asymmetric mappings, making them fold-inert there). Oracle-parity
+     *  them: re2j's 6.0-era table predates them, and upstream #213 declines
+     *  the asymmetric mappings, making them fold-inert there. Oracle-parity
      *  lane: FoldCaseParityTest (bridge folds with the oracle by
      *  construction). */
     @ParameterizedTest

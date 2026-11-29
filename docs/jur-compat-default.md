@@ -79,7 +79,7 @@ a trailing terminator (only `0..0` on `"a\n"`, nothing at 2); `$` without
 ### Family 6 mechanics (the `GroupCurly`/`Loop` split)
 
 Provisional research pinned the rule with one battery run against a live
-JDK, stock re2j 1.8, and this engine (0 diffs between re2j and the engine —
+JDK, stock re2j, and this engine (0 diffs between re2j and the engine —
 the RE2 side is what the soak already pins). java compiles a quantified
 capture TWO ways, decided by `study()` determinism of the body:
 

@@ -75,7 +75,7 @@ import java.util.Map;
  */
 public final class Parser {
     /** re2j's repeat-count cap: {n,m} with n or m over 1000 is "invalid
-     *  repeat count" (verified against re2j 1.8). Also the parse-time bound
+     *  repeat count" (verified against re2j). Also the parse-time bound
      *  on Tnfa's eager {n,m} desugaring — without it, a{500000000} OOMs the
      *  Builder before any determinization budget can fire. */
     private static final int MAX_REPEAT_COUNT = 1000;
@@ -902,7 +902,7 @@ public final class Parser {
      * into the enclosing group.
      *
      * <p>Flags are scoped to the enclosing group (re2j semantics, verified
-     * against re2j 1.8: `((?i)a)b` does NOT fold `b` — every ')' restores
+     * against re2j: `((?i)a)b` does NOT fold `b` — every ')' restores
      * the flag state saved at its '('). Flag-ONLY groups `(?i)` are the
      * exception: they apply until the end of the ENCLOSING group, so they
      * never save/restore. unicodeShorthand and unicodeCase restore too:
@@ -1633,7 +1633,7 @@ public final class Parser {
         }
         // The java.util.regex-only escapes (ESCAPES_RE2 unset); under the
         // axis the letters fall to the default reject below — re2j's
-        // alphabet ("invalid escape sequence", verified against re2j 1.8).
+        // alphabet ("invalid escape sequence", verified against re2j).
         boolean jur = options.escapes() == EscapeAlphabet.JDK;
         switch (c) {
             case 'n' :
@@ -2282,7 +2282,7 @@ public final class Parser {
 
     /** Parse {@code {n}}, {@code {n,}}, {@code {n,m}}; null when the text is
      *  not a quantifier (caller treats the '{' as a literal). re2j parity
-     *  (verified against re2j 1.8): ASCII digits only (a{٥} is a literal —
+     *  (verified against re2j): ASCII digits only (a{٥} is a literal —
      *  Character.isDigit would silently accept Arabic-Indic digits and
      *  misparse), counts capped at 1000 with "invalid repeat count" (an
      *  uncapped count is a Builder OOM / int-overflow before any compile
@@ -2422,7 +2422,7 @@ public final class Parser {
 
     /** Read a group name between '<' and '>' (caller has consumed '<').
      *  re2j validity: word characters only ([A-Za-z0-9_], digits-first allowed
-     *  — verified against re2j 1.8: (?<1a>x) compiles, (?<a b>)/(?<a-b>) are
+     *  — verified against re2j: (?<1a>x) compiles, (?<a b>)/(?<a-b>) are
      *  "invalid named capture"). Group names are API-visible via
      *  namedGroups(), so garbage must not slip through. */
     private String readGroupName() {

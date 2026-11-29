@@ -128,8 +128,8 @@ class MatcherApiParityTest {
         // (re2j's contract: "the end of the last match, or else the
         // beginning of the input") — after an exhausted iteration that is
         // the first match again. #205 made the oracle live up to its own
-        // contract; the released 1.8 build kept scanning from the stale
-        // last match's end, so probe which one is running.
+        // contract (before it, re2j kept scanning from the stale last
+        // match's end).
         var r = re2jM("\\d+", "a1b2c3");
         var t = tdfaM("\\d+", "a1b2c3", factory);
         boolean found;
@@ -137,9 +137,6 @@ class MatcherApiParityTest {
             found = r.find();
             assertThat(t.find()).isEqualTo(found);
         } while (found);
-        if (Re2jOracle.releasedOracle()) {
-            return; // stale state: the oracle keeps scanning from the last match's end
-        }
         assertThat(t.find()).as("find() with no match state").isEqualTo(r.find());
         assertThat(t.group()).isEqualTo(r.group());
         assertThat(t.group()).isEqualTo("1");

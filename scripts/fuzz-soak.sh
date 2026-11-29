@@ -29,12 +29,9 @@
 # via -Pfuzz.one=<caseSeed>). A nonzero fuzzer exit (findings found) is logged
 # and does NOT stop the soak.
 #
-# The re2j oracle is the vendored pristine upstream snapshot by default
-# (vendor/re2j-oracle/, built on demand; summary.txt names its commit). To
-# soak against the previous release, re2j 1.8, instead: append
-# -Pfuzz.releasedOracle=true
-#   scripts/fuzz-soak.sh 480 1 build/fuzz '' -Pfuzz.releasedOracle=true
-# The jur lane's live java.util.regex oracle is patched the same way by
+# The re2j oracle is the vendored pristine upstream snapshot (vendor/re2j-oracle/,
+# built on demand; summary.txt names its commit).
+# The jur lane's live java.util.regex oracle is patched by
 # default — the vendored exact-restore build (vendor/jdk-regex-jemmix/,
 # JDK-8381696 dress rehearsal; the fuzzer's leak-family soft classes are
 # probe-gated and stay off under it). Stock (leaking) jur oracle:

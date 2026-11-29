@@ -1,83 +1,86 @@
 # SafeRE head-to-head — SafeRe*Bench (JMH, 5 engines, same-run ratios)
-# Run: 2026-11-08, JDK 26.0.2, macOS arm64 (M-series), SafeRE 1.1.0 (default
-# provider), re2j 1.8. Anchored/find: SingleShotTime ns/op per call (OPI 1M/2M);
-# scan: AverageTime us/op per full 64 KB pass; compile: SingleShotTime us/op.
+# Run: 2026-11-27, JDK 26.0.2, macOS arm64 (M-series), SafeRE 1.1.0 (default
+# provider), re2j 1.9 — the re-baseline on the current engine. Gradle jmh task
+# defaults: 1 fork, 2 warmup + 2 measurement iterations. Anchored/find:
+# SingleShotTime ns/op per call (OPI 1M/2M); scan: AverageTime us/op per full
+# 64 KB pass; compile: SingleShotTime us/op.
 # Every cell count-/presence-verified against java.util.regex at trial setup.
-# Two full scan passes (default + -PsafereVector): all cells within ±5%.
 # Within-run engine ratios are the durable claims (BENCHMARKS.md header).
 # slugs mirror ParameterizedShortInputBench/ShortFindBench shapes; the 64 KB
 # corpus is a deterministic LCG word soup + dd/mm/yyyy dates + one "Twain"
 # needle (no '@'), with a Cyrillic twin for the ru rows. Design and strategy
-# attribution: docs/safere-comparison.md.
+# attribution: docs/safere-comparison.md. Previous committed run: 2026-11-08.
 
 == SafeReAnchoredBench — anchored matches(), ns/op ==
-slug              jur     re2j  safere      vm     asm  asm/sr
-alt             104.4   224.6    48.0    75.7    25.1   0.52x
-ip               60.9   365.2    75.1   116.4    35.8   0.48x
-two              49.4   432.3    68.6   133.9    57.3   0.84x
-lit              35.1    84.4    17.9    27.1    27.3   1.53x
-redos          1564.4   833.9    18.0   149.0    27.3   1.52x
-# geomean: jur 111.6  re2j 301.6  safere 38.0  vm 86.2  asm 32.9
-# asm/safere 0.87x  vm/safere 2.27x  safere/jur 0.34x  asm/jur 0.29x
+slug                 jur    re2j  safere      vm     asm   asm/sr
+alt                103.2   217.7    46.0    77.9    15.6    0.34x
+ip                  59.5   356.9    84.8   136.4    35.7    0.42x
+two                 51.2   428.1    67.8   128.6    55.1    0.81x
+lit                 30.3    84.9    17.7    40.0    39.9    2.25x
+redos             1888.5   841.5    20.0   208.3    42.9    2.15x
+# geomean: jur 112.5  re2j 298.7  safere 39.3  vm 102.6  asm 35.0
+# asm/safere 0.89x  vm/safere 2.61x  safere/jur 0.35x  asm/jur 0.31x
 
 == SafeReFindBench — short-input find(), ns/op ==
-slug              jur     re2j  safere      vm     asm  asm/sr
-alternation     124.1   418.4    87.7    78.4    57.5   0.66x
-boundedSpan      39.6   444.6    84.5    90.6    52.7   0.62x
-caseiLit         32.4   276.2    44.3    61.3    39.7   0.90x
-emailNoMatch    359.0  1602.8    43.4  1112.3   934.5  21.55x
-ipExtract       142.0  1181.7   115.4   154.3    75.7   0.66x
-lettersRu        55.6   249.6    98.6    76.2    22.5   0.23x
-litFind          74.9   172.8    55.2    30.8    31.7   0.57x
-litNoMatch       39.2    36.8    44.7    26.3    25.9   0.58x
-wordB           169.3   459.4    73.8    53.5    59.0   0.80x
-wordUnicodeCls   32.0   272.0    85.6    66.9    64.6   0.75x
-# geomean: jur 76.8  re2j 337.7  safere 69.2  vm 83.5  asm 60.0
-# asm/safere 0.87x  vm/safere 1.21x  safere/jur 0.90x  asm/jur 0.78x
+slug                 jur    re2j  safere      vm     asm   asm/sr
+alternation        132.6   413.0   103.5    78.3    55.4    0.54x
+boundedSpan         38.5   451.6   103.4    88.9    48.9    0.47x
+caseiLit            31.7   282.6    67.5    65.1    34.1    0.51x
+emailNoMatch       346.0  1561.6    36.8  1081.6   924.7   25.16x
+ipExtract          131.9  1192.3   119.2   181.5    87.4    0.73x
+lettersRu           53.8   254.7   104.8    79.5    19.7    0.19x
+litFind             73.0   181.6    51.0    30.7    30.6    0.60x
+litNoMatch          35.4    33.7    45.0    25.9    26.0    0.58x
+wordB              164.4   471.4    82.4    78.1    77.5    0.94x
+wordUnicodeCls      33.9   276.0    96.3    65.0    64.3    0.67x
+# geomean: jur 75.1  re2j 338.7  safere 75.5  vm 88.2  asm 59.8
+# asm/safere 0.79x  vm/safere 1.17x  safere/jur 1.01x  asm/jur 0.80x
 
-== SafeReScanBench — 64 KB scans, us/pass (run 2 of 2; run 1 within ±5%) ==
-slug              jur     re2j  safere      vm     asm  asm/sr   matches
-caseiLit        196.2  1352.8    42.9   867.1   839.7  19.56x        1
-datesAll        204.4  1399.9    24.6    28.5    17.7   0.72x      278
-emailNoMatch    490.9  1951.1     3.3  1555.9  1512.5 452.06x        0
-litHit           84.4    30.9    30.5    33.0    30.9   1.01x        1
-litNoMatch       67.1    25.6    25.5    25.3    25.2   0.99x        0
-luNoMatch       145.4  1270.0   139.8  1227.2  1219.9   8.73x        0
-pLAll           197.7  2430.8   745.5  1201.9  1180.9   1.58x    10306
-ruAll           561.5  2517.4   786.8  1597.3  1595.8   2.03x     8507
-wordsAll        180.9  2533.1   620.7  1473.3  1540.5   2.48x     7636
-# geomean: jur 190.2  re2j 728.2  safere 80.4  vm 363.8  asm 340.8
-# asm/safere 4.24x (2.36x excl. emailNoMatch)  safere/jur 0.42x  asm/jur 1.79x
+== SafeReScanBench — 64 KB scans, us/pass (default provider) ==
+slug                 jur    re2j  safere      vm     asm   asm/sr   matches
+caseiLit           193.2  1300.0    41.4   790.1   691.5   16.69x        1
+datesAll           205.9  1375.0    28.1    30.0    17.5    0.62x      278
+emailNoMatch       461.2  1928.5     3.0  1473.9  1495.6  496.01x        0
+litHit              80.8    30.2    29.5    29.6    28.6    0.97x        1
+litNoMatch          63.5    24.6    24.3    24.0    24.7    1.02x        0
+luNoMatch          116.9  1276.6   140.1  1222.9  1214.6    8.67x        0
+pLAll              206.4  2427.1   732.9  1289.0  1292.1    1.76x    10306
+ruAll              499.9  2630.4   787.0  1557.2  1665.2    2.12x     8507
+wordsAll           172.9  2549.2   622.6  1474.4  1531.7    2.46x     7636
+# geomean: jur 179.8  re2j 722.0  safere 79.5  vm 355.1  asm 333.7
+# asm/safere 4.20x (2.31x excl. emailNoMatch)  safere/jur 0.44x  asm/jur 1.86x
 
 == SafeReCaptureScanBench — same find-alls READING group(1), us/pass ==
-slug              jur     re2j  safere      vm     asm   asm/sr  delta-vs-counting
-wordsCaps       276.2  5927.3   890.6  1656.2  1708.3   1.92x   sr 1.43x  asm 1.11x
-datesCaps       352.9  1809.3    35.9    41.7    22.4   0.62x   sr 1.46x  asm 1.26x
-ruCaps          654.5  6147.4  1334.8  1949.5  2009.6   1.51x   sr 1.70x  asm 1.26x
-# jur deltas 1.53/1.73/1.17 — jur WINS dense find-all+capture (wordsCaps row);
-# lazy NFA is ideal there; both automaton engines pay restart/match overhead.
+slug                 jur    re2j  safere      vm     asm   asm/sr  delta-vs-counting
+wordsCaps          269.3  5365.9   963.1  1744.7  1771.5    1.84x   sr 1.55x  asm 1.16x  jur 1.56x
+datesCaps          313.7  1813.9    40.3    42.0    22.0    0.54x   sr 1.44x  asm 1.25x  jur 1.52x
+ruCaps             669.7  5993.2  1506.2  1937.9  1900.1    1.26x   sr 1.91x  asm 1.14x  jur 1.34x
+# jur deltas 1.56/1.52/1.34 — jur WINS dense find-all+capture (wordsCaps row: jur 269 vs safere 963 vs asm 1,771);
+# both automaton engines pay restart/match overhead.
 
 == SafeReCompileBench — Pattern.compile, us/pattern ==
-slug              jur     re2j  safere      vm     asm
-alt              18.6    35.9   273.0  1385.6  2478.2
-caseiLit         17.5    33.3   268.5  1401.1  2680.8
-dates            19.0    47.2   399.1  1399.7  2808.2
-ip               54.1    73.7   491.0  1620.0  3172.9
-two              15.9    43.5   354.9  1598.9  3209.8
+slug                 jur    re2j  safere      vm     asm
+alt                 20.2    42.2   272.6  1505.6  3400.2
+caseiLit            12.5    42.0   271.0  1509.0  2114.1
+dates               20.0    53.5   386.6  1467.1  2116.8
+ip                  32.7    73.0   482.1  1794.6  2478.4
+two                 16.8    50.8   376.3  1706.5  3537.0
+# geomean: jur 19.4  re2j 51.2  safere 349.1  vm 1591.4  asm 2660.9
 
-== SafeRE strategy attribution (SafeReMatchDiagnostics, observed) ==
+== SafeRE strategy attribution (SafeReMatchDiagnostics, observed 2026-11-08; carried over — ==
+== pattern-determined, not a timing): ==
 # anchored alt/two/ip -> ONE_PASS; lit -> LITERAL; redos -> CHARACTER_CLASS
 #   reject prefilter (required char 'b' absent — no engine ran)
 # lettersRu/ipExtract find -> CHAR_CLASS|LITERAL start-accel + lazy DFA
 # emailNoMatch -> CHARACTER_CLASS reject prefilter ('@' absent)
-# caseiLit -> LITERAL (folded-literal scanner, 0.66 ns/char)
+# caseiLit -> LITERAL (folded-literal scanner)
 # find-all counting rows -> lazy DFA boundary, captures deferred (NONE)
 # scan corpus has no '@'; Greek property syntax diverges per engine
 #   (\p{Greek} re2j/tdfa ok, jur rejects; \p{IsGreek} jur/safere ok) —
 #   luNoMatch ([\p{Lu}\d]{5,}) is the portable wide-class no-match row.
 
-== Vector-provider A/B (-PsafereVector, jdk.incubator.vector + flag) ==
-# Every safere String-API cell 0.97x-1.03x vs default provider: the SIMD
+== Vector-provider A/B (-PsafereVector, jdk.incubator.vector + flag; SafeReScanBench re-run) ==
+# every safere scan cell 0.98x-1.03x vs default provider: the SIMD
 # kernels (ScanKind BYTE/PAIR/TRIPLE/CLASS/IGNORE_CASE/TEDDY) are byte-lane
 # (UTF-8) devices. String-lane literals ride the same String.indexOf
 # intrinsic for everyone (litHit/litNoMatch parity rows).

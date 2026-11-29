@@ -12,7 +12,7 @@ dependencies {
     jmh project(':')
     jmh project(':re2j')
     jmh project(':testlib:rebar')
-    jmh 'com.google.re2j:re2j:1.8'
+    jmh 'com.google.re2j:re2j:1.9'
     // SafeRE 1.1.0 (org.safere) — RE2-lineage linear-time engine, the
     // SafeRe*Bench head-to-head lane. Requires Java 21+ at runtime; the
     // benchmark JVMs run on the build JDK (26), fine.

@@ -98,15 +98,12 @@ import java.util.function.Predicate;
  * <p>Generation coverage: case-insensitive × supplementary/lone-surrogate
  * combinations ARE generated (un-avoided since full-Unicode {@code (?i)}
  * folding landed — 12d9921; pinned in {@code FuzzSmokeTest}) and compare
- * hard on both lanes. The remaining generation guards are ORACLE-SIDE,
- * both for the RELEASED re2j 1.8 build only (never the default — the
- * pristine upstream snapshot): fold-hang codepoints leave the {@code (?i)}
- * literal pool ({@code releasedCiPool}), and {@code (?i)} class ranges
- * narrow to ASCII — released 1.8 folds every codepoint in a range with an
- * unbounded orbit walk, and a range reaching U+1C80..U+1C88 never
- * terminates (upstream #213 declines the asymmetric mappings, so the
- * snapshot's oracle takes full-width ranges). Everything else must agree
- * with the oracles or it is a finding.
+ * hard on both lanes. The re2j lane carries no generation guard: its
+ * oracle is linear-time and folds bounded (upstream #213 declines the
+ * asymmetric mappings, #220 bounds the fold walk), so every generated
+ * re2j-lane case is compared. The guards that remain are the jur lane's,
+ * below — there, anything else must agree with the oracle or it is a
+ * finding.
  *
  * <p>On the jur lane the ORACLE itself is a backtracking engine, so one
  * more family is avoided rather than compared: nested-quantifier bombs
@@ -268,16 +265,6 @@ public final class DifferentialFuzzer {
     /** Layered comparator (re2j/sim/vm/asm vote) for failure attribution. */
     private static final LayeredComparator LAYERED = new LayeredComparator(Re2jUnicodeProvider.INSTANCE);
 
-    /** Which re2j is on the classpath — the vendored pristine upstream
-     *  snapshot (the DEFAULT oracle, vendor/re2j-oracle/) or released 1.8
-     *  (-Pfuzz.releasedOracle=true)? Probed, not declared: the
-     *  lone-low-interior behavior is the discriminator (same probe as
-     *  LayeredComparatorTest). In the snapshot the lone-surrogate "known
-     *  divergence" family is FIXED (upstream #208) — any divergence there
-     *  is a real finding, so the known-divergence classifier runs only when
-     *  released. */
-    static final boolean RELEASED_ORACLE = releasedOracle();
-
     /** Does the live java.util.regex oracle still leak capture groups from
      *  undone attempts (JDK-8381696, unfixed upstream as of 2026-10-24)?
      *  Probed, not declared: the canonical restart-leak case is the
@@ -387,13 +374,9 @@ public final class DifferentialFuzzer {
     static final int[] POOL_UNICODE = {0xE9, 0xDF, 0x17F, 0x3042, 0x6F22, 0x4E00, 0x03A9, 0x20AC, 0x130, 0x131, // Turkic İ/ı — fold-inert pair
         0x442, // т — plain partner of the historic orbits
         0x1C80, 0x1C84, 0x1C85, 0x1C88, // Cyrillic historic letters (Unicode 9.0)
-        0xA64A}; // Ԫ — orbit partner beyond re2j 1.8's table range
+        0xA64A}; // Ԫ — orbit partner beyond re2j's generated table range
     static final int[] POOL_SUPP = {0x10421, 0x10402, 0x10000, 0x1F4A9, 0x1D504, 0x11C07, 0x103FF};
     static final int[] POOL_LONE = {0xD800, 0xDBFF, 0xDC00, 0xDC21, 0xDFFF};
-
-    /** POOL_UNICODE as drawn for pattern runes under (?i) on the released
-     *  oracle (hang-prone members excluded); the full pool everywhere else. */
-    static final int[] POOL_UNICODE_CI = releasedCiPool();
 
     // ---- fact-gated rung families: generator constants (see genFam) ----
 
@@ -429,12 +412,10 @@ public final class DifferentialFuzzer {
         {"a\u0301", "e\u0301\u0327", "\u0F0B", "a\u200Db", "\uD83D\uDC68\uD83C\uDFFB", "\u0BA8\u0BBF"};
 
     static final int MAX_DEPTH = 4;
-    private static int ciRangeAvoided; // informational; generation-side counter
-                                       // (oracle-hang constructs not generated)
 
     // ---- compile-flag matrix + the lane axis ----
 
-    /** Matrix bits (identical values in tdfa and re2j 1.8, verified against
+    /** Matrix bits (identical values in tdfa and re2j, verified against
      *  both Pattern classes — the drop-in contract extends to flag values).
      *  Excluded: {@code UNICODE_CHARACTER_CLASS} on the RE2J lane
      *  (tdfa-only, no re2j oracle; the jur lane draws it — its oracle
@@ -575,21 +556,9 @@ public final class DifferentialFuzzer {
         System.exit(r.failures > 0 ? 1 : 0); // nonzero exit so overnight scripts can see it
     }
 
-    static boolean releasedOracle() {
-        try {
-            return com.google.re2j.Pattern.compile("\uDC21").matcher("a\uD801\uDC21zz").find();
-        } catch (RuntimeException e) {
-            return true; // cannot happen for this constant; fail loud in the soak instead of silently
-        }
-    }
-
     /** The re2j that answered, for the soak's record (summary.txt): the
-     *  vendored snapshot's commit off its jar's manifest, or the released
-     *  artifact the probe recognizes. */
+     *  vendored snapshot's commit off its jar's manifest. */
     static String oracleLabel() {
-        if (RELEASED_ORACLE) {
-            return "re2j 1.8 released";
-        }
         String version = Re2jOracle.implementationVersion();
         return version == null ? "re2j (unknown build — no Implementation-Version in its jar)"
             : "re2j upstream snapshot " + version;
@@ -797,8 +766,6 @@ public final class DifferentialFuzzer {
             r.famBatches.merge(fam.family(), 1L, Long::sum);
         }
         boolean guarded = lane == Lane.JUR && jurOracleBomb(pattern);
-        // pattern-level generation guards fold once per batch
-        r.ciRangeAvoidedTotal += ciRangeAvoided;
         String[] inputs = new String[BATCH_K];
         for (int i = 0; i < BATCH_K; i++) {
             inputs[i] = genInput(batch, i, flags);
@@ -2167,11 +2134,11 @@ public final class DifferentialFuzzer {
     }
 
     /** The recorded-failure kind of an outcome, or null when the case is
-     *  NOT a finding: clean, both-reject, a jur-lane domain exclusion, or
-     *  a released-oracle known divergence. Mirrors the record-time
-     *  classification, so a shrunk case stays a repro of a FINDING and can
-     *  never drift into a skip or known class. Cross findings keep their
-     *  record split: ROUTED-first is CROSS_ROUTING, else CROSS_RUNG. */
+     *  NOT a finding: clean, both-reject, or a jur-lane domain exclusion.
+     *  Mirrors the record-time classification, so a shrunk case stays a
+     *  repro of a FINDING and can never drift into a skip. Cross findings
+     *  keep their record split: ROUTED-first is CROSS_ROUTING, else
+     *  CROSS_RUNG. */
     static String findingKind(Outcome o) {
         if (!o.cross.isEmpty()) {
             return o.cross.get(0).startsWith("ROUTED") ? "CROSS_ROUTING" : "CROSS_RUNG";
@@ -2183,9 +2150,6 @@ public final class DifferentialFuzzer {
             return null;
         }
         if (o.c.lane() == Lane.JUR && Results.jurLaneDomain(o) != null) {
-            return null;
-        }
-        if (o.c.lane() == Lane.RE2J && RELEASED_ORACLE && Results.knownDivergence(o) != null && o.asm.equals(o.vm)) {
             return null;
         }
         return firstWord(Results.kindOf(o));
@@ -2471,18 +2435,6 @@ public final class DifferentialFuzzer {
 
     // ---- pattern generator ----
 
-    /** True for the Cyrillic historic letters U+1C80..U+1C88 as PATTERN
-     *  runes under (?i) on the RELEASED oracle: its Unicode 6.0 CASE_ORBIT
-     *  predates them, so simpleFold's fallback steps into the partner's
-     *  symmetric orbit and never cycles back — the compile hangs. The
-     *  upstream fix (#213, in the vendored snapshot) declines the
-     *  asymmetric mappings, so they compile freely there (fold-inert). Inputs carrying them
-     *  are safe on any oracle (no compile-time walk), and fold semantics
-     *  track the oracle by construction (see knownDivergence). */
-    static boolean releasedFoldHang(int cp) {
-        return cp >= 0x1C80 && cp <= 0x1C88;
-    }
-
     /**
      * The jur-lane oracle-hang guard (see the class doc): true when the
      * pattern is a catastrophic-backtracking shape for
@@ -2644,50 +2596,25 @@ public final class DifferentialFuzzer {
         return i;
     }
 
-    static int[] releasedCiPool() {
-        if (!RELEASED_ORACLE) {
-            return POOL_UNICODE;
-        }
-        int n = 0;
-        for (int cp : POOL_UNICODE) {
-            if (!releasedFoldHang(cp)) {
-                n++;
-            }
-        }
-        int[] out = new int[n];
-        int i = 0;
-        for (int cp : POOL_UNICODE) {
-            if (!releasedFoldHang(cp)) {
-                out[i++] = cp;
-            }
-        }
-        return out;
-    }
-
-    /** POOL_UNICODE draw for pattern context; under {@code (?i)} on the
-     *  RELEASED oracle, fold-hang codepoints leave the pool
-     *  ({@code releasedCiPool}). */
-    static int unicodeCp(SplittableRandom rnd, boolean ci) {
-        int[] pool = ci ? POOL_UNICODE_CI : POOL_UNICODE;
-        return pool[rnd.nextInt(pool.length)];
+    /** POOL_UNICODE draw for pattern context. */
+    static int unicodeCp(SplittableRandom rnd) {
+        return POOL_UNICODE[rnd.nextInt(POOL_UNICODE.length)];
     }
 
     /** Per-batch compile flags, drawn from a stream DECOUPLED from the
-     *  pattern's ({@code SplittableRandom(batch)}); patterns depend on the
-     *  flags only through the ci guard in {@link #genPattern}. 40% of
-     *  batches stay at flags=0 — the unflagged regime keeps a steady share
-     *  of coverage — otherwise each of CI/DOTALL/MULTILINE/LONGEST is drawn
-     *  independently (p=½): every flag in ~30% of batches, all-four in
-     *  ~3.75%. */
+     *  pattern's ({@code SplittableRandom(batch)}): a batch's pattern never
+     *  depends on its flags. 40% of batches stay at flags=0 — the unflagged
+     *  regime keeps a steady share of coverage — otherwise each of
+     *  CI/DOTALL/MULTILINE/LONGEST is drawn independently (p=½): every flag
+     *  in ~30% of batches, all-four in ~3.75%. */
     static int genFlags(long batch) {
         return genFlags(batch, Lane.RE2J);
     }
 
-    /** The lane-aware draw: the SAME stream per batch (the ci guard in
-     *  {@link #genPattern} reads the lane-blind view, so a batch's pattern
-     *  is lane-independent); the fourth bit is LONGEST on the re2j lane and
-     *  UCC ({@code (?u)}) on the jur lane — jur has no longest reading,
-     *  and UCC has no re2j oracle. */
+    /** The lane-aware draw: the SAME stream per batch (a batch's pattern
+     *  reads neither the flags nor the lane, so it is lane-independent); the
+     *  fourth bit is LONGEST on the re2j lane and UCC ({@code (?u)}) on the
+     *  jur lane — jur has no longest reading, and UCC has no re2j oracle. */
     static int genFlags(long batch, Lane lane) {
         SplittableRandom rnd = new SplittableRandom(batch ^ 0x6D69786C6F6E676DL);
         if (rnd.nextInt(10) < 4) {
@@ -2725,12 +2652,10 @@ public final class DifferentialFuzzer {
     }
 
     static String genPattern(long batch) {
-        ciRangeAvoided = 0;
-        // The ci range guard is RELEASED-oracle-only (see classBody): the
-        // vendored snapshot and the jur oracle fold bounded, so CI batches
-        // generate full-width there — supplementary and lone-surrogate
-        // codepoints included (pinned in FuzzSmokeTest). Pure function of
-        // the batch still (genFlags is), so replay holds. Family batches
+        // CI batches generate full-width on both lanes — both oracles fold
+        // bounded — supplementary and lone-surrogate codepoints included
+        // (pinned in FuzzSmokeTest). Pure function of the batch still
+        // (genFlags is), so replay holds. Family batches
         // (generator v4) are ASCII-only by construction — a CI family batch
         // instead exercises the documented gate-miss fall-through (folded
         // literals lose their needles).
@@ -2738,8 +2663,7 @@ public final class DifferentialFuzzer {
         if (fam != null) {
             return fam.pattern();
         }
-        boolean ci = (genFlags(batch) & FLAG_CI) != 0;
-        return expr(new SplittableRandom(batch), 0, ci);
+        return expr(new SplittableRandom(batch), 0);
     }
 
     /** Input = pure fn(batch, index). Base draw as before (pool mix), then a
@@ -2803,45 +2727,45 @@ public final class DifferentialFuzzer {
         };
     }
 
-    static String expr(SplittableRandom rnd, int depth, boolean ci) {
+    static String expr(SplittableRandom rnd, int depth) {
         int parts = rnd.nextInt(1, 4);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts; i++) {
-            sb.append(atom(rnd, depth, ci));
+            sb.append(atom(rnd, depth));
         }
         return sb.toString();
     }
 
-    static String atom(SplittableRandom rnd, int depth, boolean ci) {
+    static String atom(SplittableRandom rnd, int depth) {
         int roll = rnd.nextInt(100);
         if (depth < MAX_DEPTH) {
             if (roll < 8) {
-                return "(" + expr(rnd, depth + 1, ci) + ")";
+                return "(" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 12) {
-                return "(?:" + expr(rnd, depth + 1, ci) + ")";
+                return "(?:" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 14) {
-                return "(?<n" + rnd.nextInt(3) + ">" + expr(rnd, depth + 1, ci) + ")";
+                return "(?<n" + rnd.nextInt(3) + ">" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 16) {
-                return "(?i:" + expr(rnd, depth + 1, true) + ")";
+                return "(?i:" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 18) {
-                return "(?s:" + expr(rnd, depth + 1, ci) + ")";
+                return "(?s:" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 20) {
-                return "(?m:" + expr(rnd, depth + 1, ci) + ")";
+                return "(?m:" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 22) {
-                return "(?U:" + expr(rnd, depth + 1, ci) + ")";
+                return "(?U:" + expr(rnd, depth + 1) + ")";
             }
             if (roll < 25 && depth > 0) {
-                return expr(rnd, depth + 1, ci) + "|" + expr(rnd, depth + 1, ci);
+                return expr(rnd, depth + 1) + "|" + expr(rnd, depth + 1);
             }
         }
         if (roll < 32) {
-            return quant(rnd, depth, ci);
+            return quant(rnd, depth);
         }
         if (roll < 36) {
             return ".";
@@ -2855,11 +2779,11 @@ public final class DifferentialFuzzer {
         if (roll < 51) {
             return "\\Q" + plainLiteral(rnd) + "\\E";
         }
-        return patternLiteral(rnd, ci);
+        return patternLiteral(rnd);
     }
 
-    static String quant(SplittableRandom rnd, int depth, boolean ci) {
-        String body = quantable(rnd, depth, ci);
+    static String quant(SplittableRandom rnd, int depth) {
+        String body = quantable(rnd, depth);
         String q = switch (rnd.nextInt(6)) {
             case 0 -> "*";
             case 1 -> "+";
@@ -2871,10 +2795,10 @@ public final class DifferentialFuzzer {
         return body + q + (rnd.nextInt(4) == 0 ? "?" : "");
     }
 
-    static String quantable(SplittableRandom rnd, int depth, boolean ci) {
+    static String quantable(SplittableRandom rnd, int depth) {
         int roll = rnd.nextInt(100);
         if (roll < 25) {
-            return patternLiteral(rnd, ci);
+            return patternLiteral(rnd);
         }
         if (roll < 40) {
             return shorthand(rnd);
@@ -2883,13 +2807,13 @@ public final class DifferentialFuzzer {
             return ".";
         }
         if (roll < 75) {
-            return "[" + classBody(rnd, ci) + "]";
+            return "[" + classBody(rnd) + "]";
         }
         if (depth < MAX_DEPTH && roll < 88) {
-            return "(" + expr(rnd, depth + 1, ci) + ")";
+            return "(" + expr(rnd, depth + 1) + ")";
         }
         if (depth < MAX_DEPTH) {
-            return "(?:" + expr(rnd, depth + 1, ci) + ")";
+            return "(?:" + expr(rnd, depth + 1) + ")";
         }
         return "a";
     }
@@ -2918,7 +2842,7 @@ public final class DifferentialFuzzer {
         };
     }
 
-    static String classBody(SplittableRandom rnd, boolean ci) {
+    static String classBody(SplittableRandom rnd) {
         StringBuilder sb = new StringBuilder();
         if (rnd.nextInt(6) == 0) {
             sb.append('^');
@@ -2927,23 +2851,8 @@ public final class DifferentialFuzzer {
         for (int i = 0; i < members; i++) {
             int roll = rnd.nextInt(10);
             if (roll < 3) {
-                int lo, hi;
-                if (ci && RELEASED_ORACLE) {
-                    // (?i) ranges: ASCII-narrow only on the RELEASED oracle.
-                    // Its parser folds every cp in the range with an
-                    // unbounded orbit walk, and any range reaching
-                    // U+1C80..U+1C88 never terminates (the walk steps into
-                    // the partner's symmetric orbit and cannot cycle back).
-                    // The vendored snapshot (upstream #213) declines the
-                    // asymmetric mappings, so ranges generate full-width
-                    // there.
-                    ciRangeAvoided++;
-                    lo = POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
-                    hi = POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
-                } else {
-                    lo = pickClassCp(rnd, ci);
-                    hi = pickClassCp(rnd, ci);
-                }
+                int lo = pickClassCp(rnd);
+                int hi = pickClassCp(rnd);
                 if (hi < lo) {
                     int t = lo;
                     lo = hi;
@@ -2958,7 +2867,7 @@ public final class DifferentialFuzzer {
                     default -> "n";
                 });
             } else {
-                sb.append(classMember(pickClassCp(rnd, ci)));
+                sb.append(classMember(pickClassCp(rnd)));
             }
         }
         return sb.toString();
@@ -2976,12 +2885,11 @@ public final class DifferentialFuzzer {
 
     /** Class member/range endpoint — supplementary and lone surrogates
      *  drawn unconditionally, {@code (?i)} included (un-avoided with the
-     *  full Unicode fold, 12d9921; pinned in FuzzSmokeTest). The
-     *  RELEASED-oracle range narrowing lives in {@link #classBody}. */
-    static int pickClassCp(SplittableRandom rnd, boolean ci) {
+     *  full Unicode fold, 12d9921; pinned in FuzzSmokeTest). */
+    static int pickClassCp(SplittableRandom rnd) {
         return switch (rnd.nextInt(8)) {
             case 0, 1, 2 -> POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
-            case 3 -> unicodeCp(rnd, ci);
+            case 3 -> unicodeCp(rnd);
             case 4 -> POOL_SUPP[rnd.nextInt(POOL_SUPP.length)];
             case 5 -> POOL_LONE[rnd.nextInt(POOL_LONE.length)];
             default -> 'a' + rnd.nextInt(26);
@@ -2989,10 +2897,10 @@ public final class DifferentialFuzzer {
     }
 
     /** Literal for pattern context, specials escaped. */
-    static String patternLiteral(SplittableRandom rnd, boolean ci) {
+    static String patternLiteral(SplittableRandom rnd) {
         int cp = switch (rnd.nextInt(8)) {
             case 0, 1, 2, 3 -> POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
-            case 4 -> unicodeCp(rnd, ci);
+            case 4 -> unicodeCp(rnd);
             case 5 -> POOL_SUPP[rnd.nextInt(POOL_SUPP.length)];
             case 6 -> POOL_LONE[rnd.nextInt(POOL_LONE.length)];
             default -> 'a' + rnd.nextInt(26);
@@ -3339,7 +3247,7 @@ public final class DifferentialFuzzer {
 
     static final class Results {
         final long masterSeed;
-        long cases, failures, bothReject, flagged, ciRangeAvoidedTotal, knownDivergence;
+        long cases, failures, bothReject, flagged;
         long crossRung, crossRouting;
         long jurCases, jurFailures, jurSkipped;
         /** Generator v4's family axis: batches (not cases) drawn per family —
@@ -3450,8 +3358,8 @@ public final class DifferentialFuzzer {
                 }
             }
             if (!o.cross.isEmpty()) {
-                // Cross-rung findings are oracle-independent (VM vs itself);
-                // no known-divergence classification, no layered attribution.
+                // Cross-rung findings are oracle-independent (VM vs itself):
+                // no layered attribution.
                 failures++;
                 if (o.c.lane() == Lane.JUR) {
                     jurFailures++;
@@ -3482,8 +3390,7 @@ public final class DifferentialFuzzer {
             if (!o.region.isEmpty()) {
                 // Region-axis findings are oracle-independent on the tier
                 // leg (VM vs itself through the region machinery); the
-                // mismatch leg names the live oracle. No
-                // known-divergence classification — the axis's domain
+                // mismatch leg names the live oracle. The axis's domain
                 // exclusions (the documented M rejection) never reach a
                 // finding.
                 failures++;
@@ -3527,7 +3434,7 @@ public final class DifferentialFuzzer {
                 // The jur lane first: the evidence-re-base domain exclusions
                 // (CampaignFuzzer.jurLaneCase's reclassifications — WBS item
                 // 6) and the jur-oracle's own limits. Everything else on the
-                // lane is hard: no known-divergence swallow exists there.
+                // lane is hard.
                 if (o.c.lane() == Lane.JUR) {
                     String skip = jurLaneDomain(o);
                     if (skip != null) {
@@ -3539,15 +3446,6 @@ public final class DifferentialFuzzer {
                     }
                     jurFailures++;
                 }
-                // Known-divergence classification is RELEASED-oracle-only: it
-                // documents the released re2j lone-surrogate bugs, which the
-                // vendored snapshot carries the upstream fix for — under it,
-                // every divergence is a finding. The layer==PARSER cross-check
-                // below is what keeps the classifier honest (whole stack
-                // self-consistent, oracle alone differs); classification
-                // without it would misattribute real findings whose pattern
-                // merely contains a lone surrogate.
-                String known = o.c.lane() == Lane.RE2J && RELEASED_ORACLE ? knownDivergence(o) : null;
                 // Layered attribution (failure path only — zero soak cost):
                 // re2j/sim/vm/asm vote; the verdict names the failing layer.
                 // Runs at flags=0 on the RE2J lane only: its four columns
@@ -3561,29 +3459,6 @@ public final class DifferentialFuzzer {
                     var report = LAYERED.compare(o.c.pattern(), o.c.input());
                     layerStr = report.layer().name();
                     layerCounts.merge(report.layer(), 1, Integer::sum);
-                    if (known != null && report.layer() == LayeredComparator.Layer.PARSER) {
-                        // The known divergence is a PARSER-boundary semantics
-                        // difference (whole stack self-consistent, oracle alone
-                        // differs). Any other layer with a lone-surrogate pattern
-                        // is a REAL finding wearing the same coat — e.g. a
-                        // CONSTRUCTION-layer needle bug would otherwise be
-                        // swallowed as "known".
-                        knownDivergence++;
-                        logs.failure(caseSeed, o, "KNOWN_DIVERGENCE (" + known + ")", layerStr);
-                        return;
-                    }
-                }
-                if (known != null && o.c.flags() != 0 && o.exceptions.isEmpty() && !o.oracle.startsWith("<")
-                    && o.asm.equals(o.vm) && !o.asm.equals(o.oracle)) {
-                    // flags≠0 carries no layer attribution (the comparator's
-                    // four columns have no flag plumbing), so the PARSER
-                    // standard degrades to stack self-consistency: both
-                    // engines agree with each other, the oracle alone
-                    // differs. Without this branch every CASE_INSENSITIVE
-                    // stale-orbit case would surface as a failure signature.
-                    knownDivergence++;
-                    logs.failure(caseSeed, o, "KNOWN_DIVERGENCE (" + known + ")", layerStr);
-                    return;
                 }
                 failures++;
                 String kind = kindOf(o);
@@ -3725,56 +3600,6 @@ public final class DifferentialFuzzer {
             }
             // the surrogate-unit family retired (pair-aware scans; see
             // CampaignFuzzer.jurLaneCase)
-            return null;
-        }
-
-        /**
-         * Documented divergences of the RELEASED re2j 1.8 oracle. None
-         * survive in the vendored upstream snapshot — #208 fixed the one
-         * entry — so under the default oracle this classifier never runs:
-         * <ul>
-         *   <li><b>lone-low interior starts</b> — released re2j matches a
-         *       lone-LOW surrogate pattern against the low half of a
-         *       well-formed pair in the input (and thereby also finds
-         *       EARLIER leftmost matches than a boundary-respecting
-         *       engine). JDK agrees with us. A re2j bug, fixed upstream as
-         *       google/re2j#208: raw String.indexOf in the literal-prefix
-         *       fast path lands on pair interiors, so only patterns that
-         *       compile to a singleton literal prefix are affected —
-         *       `\uDC21` matches where `\uDC21|\uDC22` (a strict superset!)
-         *       and `[\uD800-\uDFFF]` do not, a monotonicity violation.
-         *       The RANGE form avoids the fast path entirely (no single-rune
-         *       prefix). We keep codepoint-boundary semantics either way.
-         *   <li><b>lone-low surrogate patterns</b> — the same fast path;
-         *       applies when both our engines agree with each other and
-         *       the pattern contains a lone low surrogate.</li>
-         * </ul>
-         *
-         * Fold divergences have NO entry — under any oracle: tdfa is
-         * compiled with {@code Re2jUnicodeProvider}, whose fold universe
-         * IS the oracle's own ({@code Unicode.simpleFold} walk, live), so
-         * the two cannot disagree on folding. Upstream's guards (#213's
-         * symmetric-mapping rule, #220's MAX_FOLD bound) additionally make
-         * the asymmetric-orbit family and the mappings above 0x1044F
-         * fold-inert there; the released oracle still cannot compile those
-         * literals — see {@code releasedFoldHang}.
-         */
-        static String knownDivergence(Outcome o) {
-            String p = o.c.pattern();
-            for (int i = 0; i < p.length(); i++) {
-                char c = p.charAt(i);
-                if (c >= 0xD800 && c <= 0xDBFF) {
-                    i++;
-                    continue;
-                } // well-formed pair: interior low is not a lone low
-                if (c >= 0xDC00 && c <= 0xDFFF && o.asm.equals(o.vm) && !o.asm.equals(o.oracle)) {
-                    return "re2j matches lone-low pattern at/into pair interior; JDK agrees with us";
-                }
-            }
-            // NOTE: plain (?i) applies full Unicode simple folding exactly
-            // like re2j (literals, explicit classes, and word shorthands;
-            // verified against re2j 1.8), so any fold divergence is a real
-            // bug.
             return null;
         }
 
@@ -3989,14 +3814,11 @@ public final class DifferentialFuzzer {
                 w.println("masterSeed: " + r.masterSeed);
                 w.println("lane pin: " + System.getProperty("fuzz.lane", "mix") + " (per-batch draw; jur = facade"
                     + " vs live java.util.regex, re2j = re2j surface vs re2j)");
-                w.println("oracle: " + oracleLabel() + " (known-divergence classifier "
-                    + (RELEASED_ORACLE ? "on)" : "off)") + " + " + (JUR_LEAKS ? "stock java.util.regex (leak skips on)"
-                        : "exact-restore java.util.regex (JDK-8381696 fixed; leak skips demoted)")
-                    + " (jur lane)");
+                w.println("oracle: " + oracleLabel() + " + " + (JUR_LEAKS ? "stock java.util.regex (leak skips on)"
+                    : "exact-restore java.util.regex (JDK-8381696 fixed; leak skips demoted)") + " (jur lane)");
                 w.println("cases: " + r.cases + "  failures: " + r.failures + "  bothReject: " + r.bothReject
-                    + "  flagged: " + r.flagged + "  knownDivergence: " + r.knownDivergence + "  hangsEngine: "
-                    + r.hangsOurs + "  hangsOracle: " + r.hangsOracle + "  crossRung: " + r.crossRung
-                    + "  crossRouting: " + r.crossRouting);
+                    + "  flagged: " + r.flagged + "  hangsEngine: " + r.hangsOurs + "  hangsOracle: " + r.hangsOracle
+                    + "  crossRung: " + r.crossRung + "  crossRouting: " + r.crossRouting);
                 w.println("jur lane: cases=" + r.jurCases + "  failures=" + r.jurFailures + "  domainSkips="
                     + r.jurSkipped + " (by reason: " + r.jurSkipRecorded + ")  guardSkips=" + r.jurGuarded
                     + " (jur-oracle-bomb)    re2j lane: cases=" + (r.cases - r.jurCases) + "  failures="
@@ -4012,7 +3834,6 @@ public final class DifferentialFuzzer {
                 w.printf("rate: %.1f cases/min%n", r.casesPerMinute);
                 w.println("shrunk records: " + r.shrunkRecords
                     + (SHRINK_RECORD ? "" : "  (off — -Pfuzz.shrink=1 pre-shrinks recorded failures)"));
-                w.println("ciWideRangeAvoided (oracle-hang guard): " + r.ciRangeAvoidedTotal);
                 if (!r.layerCounts.isEmpty()) {
                     w.println();
                     w.println("failure layers (attributed):");
@@ -4026,8 +3847,8 @@ public final class DifferentialFuzzer {
         }
 
         void progress(Results r, double mins) {
-            progress.printf("t=%6.1fmin cases=%d failures=%d known=%d flagged=%d hangE=%d hangO=%d sigs=%d%n", mins,
-                r.cases, r.failures, r.knownDivergence, r.flagged, r.hangsOurs, r.hangsOracle, r.signatures.size());
+            progress.printf("t=%6.1fmin cases=%d failures=%d flagged=%d hangE=%d hangO=%d sigs=%d%n", mins, r.cases,
+                r.failures, r.flagged, r.hangsOurs, r.hangsOracle, r.signatures.size());
         }
 
         void flush() {

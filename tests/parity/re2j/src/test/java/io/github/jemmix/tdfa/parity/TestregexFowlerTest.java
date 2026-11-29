@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Glenn Fowler's testregex corpus (vendored, ISC-style AT&T license — see
  * {@code testregex/LICENSE} resource) as a POSIX-submatch differential:
- * <b>hard gate = our engine equals re2j 1.8 in {@code LONGEST_MATCH} mode on
+ * <b>hard gate = our engine equals re2j in {@code LONGEST_MATCH} mode on
  * every runnable ERE spec; the corpus' own POSIX expectations are reported
  * (soft) for insight</b> — our contract is re2j drop-in parity, and Fowler's
  * X/Open leftmost-longest submatch rules are stricter than RE2-family

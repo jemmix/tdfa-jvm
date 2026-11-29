@@ -1,26 +1,27 @@
 # ParameterizedShortInputBench — anchored short-input matches() across 5 engines (JMH SingleShotTime, ns/op)
-# Run: 2026-10-01, JDK 26.0.2, macOS arm64 (gradle jmh task: class defaults —
-# 2 forks, 5 warmup + 10 measurement single-shot iterations, OPI 50 M).
-# First committed artifact for this bench: the 2026-09-11 table in
-# BENCHMARKS.md §1 predated the jur-lane fix (the lane compiled OUR engine in
-# jur's calling idiom — its "jur" column was a self-race) and no artifact was
-# committed; this run is the fixed lane (java.util.regex.Pattern.compile).
-# Machine drifts run-to-run; engine-vs-engine ratios within this run are the
-# durable claims.
+# Run: 2026-11-27, JDK 26.0.2, macOS arm64, re2j 1.9 — the re-baseline on the current
+# engine: the JMH jar run direct, 1 fork, 5 warmup + 5 measurement single-shot
+# iterations, OPI 50 M (the Gradle task defaults, 2 + 2, stop this suite before the
+# ASM tier is JIT-compiled). After warm-up 21 of the 25 cells hold within ±5 % across
+# their five measured iterations; tdfa-VM "abc", ASM "abc" and jur "abc" wobble ±7–8 %,
+# and ASM (a|b)*c is bimodal (see Notes).
+# Machine drifts run-to-run; engine-vs-engine ratios within this run are the durable claims.
 
-engine\slug    (a|b)*c   (\w+)\s+(\w+)   IPv4      abc       (a+)+b
-tdfa-jvm VM      73.1     88.5          125.1      25.9     188.2
-tdfa-jvm ASM     17.0     64.9           40.0      44.8      16.2
-java.util.regex 123.4     75.0           94.4      40.4    1862.5
-re2j 1.8        269.6    586.1          420.9     101.0     883.6
-reggie          286.5     19.5           12.7       0.03      5.2
+engine\slug       (a|b)*c   (\w+)\s+(\w+)       IPv4        abc     (a+)+b
+tdfa-jvm VM            73.6           123.9      137.2       39.4      175.1
+tdfa-jvm ASM           23.6            49.0       33.5       39.0       40.4
+java.util.regex       104.8            40.3       57.6       31.3     1798.0
+re2j 1.9              219.1           427.8      356.2       81.1      835.4
+reggie                275.0            17.2       11.2       0.04        4.9
 
-geomean vs jur : VM 0.57x   ASM 0.22x
-geomean vs re2j: VM 0.23x   ASM 0.09x
+geomean vs jur : VM 0.91x   ASM 0.34x
+geomean vs re2j: VM 0.33x   ASM 0.12x
 
-# Notes: (a+)+b input is 20 x 'a' + 'c'. java.util.regex takes ~1.9 us —
-# the quadratic backtracking cost the fabricated 285 ns row hid. reggie's
-# 0.03 ns "abc" is its literal->String.indexOf special case (SIMD); we take
-# that path only when the whole pattern is one literal. ASM "abc" rides the
-# DELEGATE class (literal needle) through the emitted shell — the extra
-# dispatch layers cost ~19 ns over the bare runner at this scale.
+# Notes: (a+)+b input is 20 x 'a' + 'c'. java.util.regex takes ~1.8 us —
+# the quadratic backtracking cost; every other engine here is linear by
+# construction. reggie 0.03 ns "abc" is its literal->String.indexOf special
+# case (SIMD); we take that path only when the whole pattern is one literal.
+# ASM (a|b)*c: 13.6 ns in seven of ten iterations, ~38 in two (a deoptimisation
+# and the recompile back; the first reads 19, transitional). The mean of the five
+# measured iterations — JMH's score, the cell above — sits between the two states.
+# ASM (a+)+b: 25-26 ns for two warm-up iterations, then 40 for the other eight.

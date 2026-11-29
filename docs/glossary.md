@@ -106,10 +106,10 @@ defining file(s), not every occurrence.
 - **oracle** — a reference implementation whose answers define truth: the
   live oracle (running JDK), the patched oracle (the vendored
   exact-restore JDK build) vs the stock JDK on the jur lane; the pristine
-  oracle (the vendored upstream re2j snapshot) vs the released oracle
-  (stock re2j 1.8) on the re2j lane; the contract oracle (re2j in
-  hard-gate suites). "Probed, not declared": oracle flavor is detected by
-  behavior (the lone-low-interior discriminator).
+  oracle (the vendored re2j release tag) and the contract oracle (re2j in
+  hard-gate suites) on the re2j lane. "Probed, not declared": the jur
+  oracle's flavor is detected by behavior (the restart-leak
+  discriminator).
 - **oracle ladder** — the stacked oracles (re2j → PikeSim → VM → ASM) that
   attribute a divergence to one layer; `LayeredComparator` is its harness.
 - **StartS / plain Start / hasSupplementaryStarts** *(borrowed: JDK
@@ -450,7 +450,7 @@ defining file(s), not every occurrence.
 - **hard vs soft kinds / SKIP_* / KNOWN_* / JURLANE_*** — the closed
   finding taxonomy: hard kinds fail the run; soft kinds are recorded
   (documented contracts: `SKIP_RESTART_TAG_LEAK`,
-  `SKIP_NESTED_LOOP_CAPTURE`, `KNOWN_DIVERGENCE`, `JURLANE_GUARD`...).
+  `SKIP_NESTED_LOOP_CAPTURE`, `JURLANE_GUARD`...).
   "No soft kind may appear that is not consciously enumerated."
 - **oracle bomb / bomb oracle** — a catastrophic-backtracking shape for
   the java.util.regex oracle; guarded batches are skipped whole.
@@ -464,12 +464,6 @@ defining file(s), not every occurrence.
   a state claims it (the queue marking); a recorder cuts every
   lower-priority thread (the record rule); symbol-waiting threads are
   **parked**. Capture arrays fork copy-on-write (**caps / cap fork**).
-- **pristine vs released oracle** — the vendored pristine upstream
-  snapshot (`vendor/re2j-oracle/`, the DEFAULT: every divergence a
-  finding) vs stock re2j 1.8 from Maven (`-Pfuzz.releasedOracle=true`:
-  its known bugs are classified); the fuzzer probes which is on the
-  classpath. Supersedes *patched vs released* — the patched fork's three
-  fixes landed upstream as google/re2j #208/#212/#213.
 - **re2j-suite / testregex / Fowler / .dat corpora / prepareVendor** — the
   vendored upstream re2j test suite and Glenn Fowler's testregex corpora
   (basic.dat, nullsubexpr.dat, repetition.dat); `./gradlew prepareVendor`
@@ -588,7 +582,7 @@ defining file(s), not every occurrence.
   built as-is by `build-oracle.sh`; its jar's manifest carries the commit,
   `OracleIdentityTest` pins it and the fuzz summary records it. Retires
   the former *re2j-jemmix / fix levels / upstreamable unit* (the patched
-  1.8 fork).
+  fork).
 - **pinned table modules / Tables0..N / CHUNK_BUDGET** — the generated
   `:unicode:v6_0` / `:unicode:v17_0` providers: fold orbits frozen at the
   UCD snapshot ("folding cannot float with the runtime JDK"), tables split

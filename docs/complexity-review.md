@@ -634,7 +634,7 @@ capped them is largely still here. The tradeoffs doc already flags this
   keep deliberately for drop-in parity — one-line decision, currently
   undecided complexity.
   **Verdict: keep** (cluster D review — the premise was wrong in a
-  decisive way: re2j 1.8's own `Pattern.reset()` is **not** a no-op (it
+  decisive way: re2j's own `Pattern.reset()` is **not** a no-op (it
   nulls the pooled cache via `RE2.reset()`), so real re2j user code
   plausibly calls it and the drop-in promise (README "Drop-in, per
   lineage") requires accepting it. Cost: one interface method + empty
@@ -1064,19 +1064,19 @@ table footnote)*
   1 does). Keep genuinely parked work (`feat/non-recursive-parser`, the
   active fuzz24 finding branches). Do it after this review's own branch
   churn settles.)
-- **C38 — vendored re2j patch debt** (M, keep — watch). `vendor/` +
-  `scripts/vendor.sh` + `re2j-jemmix` fork with upstream PRs #208/#212/#213
-  pending maintainer review. Not removable while the parity suite depends
-  on it; the debt closes when upstream lands. Record and leave.
+- **C38 — vendored re2j patch debt** (M, closed). `vendor/` +
+  `scripts/vendor.sh` + the `re2j-jemmix` fork carrying what became
+  upstream PRs #208/#212/#213 while they were pending.
   **Verdict: keep** (cluster H review — the parity suite hard-depends on
-  the vendored tree and the patched fork is the DEFAULT oracle for the
-  whole parity/fuzz surface. The load-bearing argument: the fork makes
-  **every** divergence a real finding (the released 1.8 oracle has known
-  bugs that would need swallow-classifiers), the archive is pinned to the
-  re2j-1.8 tag, and it rebuilds bit-for-bit from one committed tarball.
-  Patch count small and every unit upstreamable. Watch only: upstream
-  PRs #208/#212/#213 verified still open on google/re2j; the debt closes
-  by swapping patches for a released artifact when they land.)
+  the vendored tree and the patched fork was the DEFAULT oracle for the
+  whole parity/fuzz surface. The load-bearing argument: the fork made
+  **every** divergence a real finding where a released build with known
+  bugs would have needed swallow-classifiers, and it rebuilt bit-for-bit
+  from one committed tarball. Patch count small and every unit
+  upstreamable. Watch only: the PRs, verified still open on google/re2j.)
+  **Update (2026-11-26): closed.** The three PRs landed and ship in the
+  re2j-1.9 release; the fork is retired and the oracle is the pristine
+  release tag, built as-is (`vendor/re2j-oracle/`).
 
 ### New item found by the cluster H review
 

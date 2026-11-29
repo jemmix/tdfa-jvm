@@ -27,12 +27,22 @@ ASMC=$(find ~/.gradle/caches/modules-2 -name 'asm-commons-9.9.1.jar' | head -1)
 ASMT=$(find ~/.gradle/caches/modules-2 -name 'asm-tree-9.9.1.jar' | head -1)
 ASMA=$(find ~/.gradle/caches/modules-2 -name 'asm-analysis-9.9.1.jar' | head -1)
 ASMU=$(find ~/.gradle/caches/modules-2 -name 'asm-util-9.9.1.jar' | head -1)
-RE2J=$(find ~/.gradle/caches/modules-2 -path '*com.google.re2j*' -name 're2j-1.8.jar' | head -1)
+RE2J=$(find ~/.gradle/caches/modules-2 -path '*com.google.re2j*' -name 're2j-1.9.jar' | head -1)
 REGGIE=$(find ~/.gradle/caches/modules-2 -name 'java-reggie-f437ac8*.jar' | head -1)
 TOMLJ=$(find ~/.gradle/caches/modules-2 -name 'tomlj-*.jar' ! -name '*sources*' ! -name '*javadoc*' | head -1)
 ANTLR=$(find ~/.gradle/caches/modules-2 -name 'antlr4-runtime-*.jar' ! -name '*sources*' | head -1)
 
 CP="benchmarks/micro/build/classes/java/jmh"
+# A lookup that comes back empty must fail HERE: on the classpath an empty
+# element silently means the current directory, and the run would die later
+# with a ClassNotFoundException that names nothing. compileJmhJava above is
+# what resolves these jars into the Gradle cache.
+for v in ASM ASMC ASMT ASMA ASMU RE2J REGGIE TOMLJ ANTLR; do
+  if [ -z "${!v}" ]; then
+    echo "bench-rebar.sh: \$$v not found under ~/.gradle/caches/modules-2 (is the dependency version current?)" >&2
+    exit 1
+  fi
+done
 CP+=":build/classes/java/main"
 CP+=":core/build/classes/java/main"
 CP+=":asm/build/classes/java/main"

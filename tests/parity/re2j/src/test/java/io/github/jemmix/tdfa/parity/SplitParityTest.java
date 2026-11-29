@@ -40,12 +40,9 @@ class SplitParityTest {
     }
 
     /** An input the delimiters consume whole has no trailing segment at
-     *  limit 0 — re2j #202, which the snapshot carries and released 1.8
-     *  does not (it kept one empty segment; the JDK never did). */
+     *  limit 0 — re2j #202 (before it, re2j kept one empty segment; the JDK
+     *  never did). */
     private static void assertSplitFullyMatched(String pattern, String input, RegexEngineFactory factory) {
-        if (Re2jOracle.releasedOracle()) {
-            return;
-        }
         assertSplit(pattern, input, factory);
     }
 

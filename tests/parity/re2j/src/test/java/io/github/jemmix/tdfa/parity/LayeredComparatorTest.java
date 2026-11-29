@@ -1,6 +1,5 @@
 package io.github.jemmix.tdfa.parity;
 
-import com.google.re2j.Pattern;
 import com.google.re2j.Re2jUnicodeProvider;
 import org.junit.jupiter.api.Test;
 
@@ -67,18 +66,13 @@ class LayeredComparatorTest {
     }
 
     @Test
-    void loneSurrogateBoundariesClassifyAsParser() {
-        // Deliberate semantic divergence against RELEASED re2j: its
-        // literal-prefix fast path matches a lone-low pattern into pair
-        // interiors; our NFA (and thus sim, vm, asm in agreement) keeps
-        // codepoint boundaries. The vendored upstream snapshot carries the
-        // fix (google/re2j#208) — then the case legitimately classifies as
-        // PASS. Probe which oracle is on the classpath so the assertion
-        // holds under both.
+    void loneSurrogateBoundariesAgreeAcrossTheStack() {
+        // re2j's literal-prefix fast path keeps codepoint boundaries — a
+        // lone-LOW pattern never matches into pair interiors (google/re2j#208)
+        // — as does our NFA, so sim, vm and asm agree with the oracle: PASS.
         String loneLow = String.valueOf((char) 0xDC21);
-        boolean releasedOracle = Pattern.compile("(" + loneLow + ")").matcher("a\ud800\udc21zz").find();
         LayeredComparator.Report r = C.compare("(" + loneLow + ")", "a\ud800\udc21zz");
-        assertThat(r.layer()).isEqualTo(releasedOracle ? LayeredComparator.Layer.PARSER : LayeredComparator.Layer.PASS);
+        assertThat(r.layer()).isEqualTo(LayeredComparator.Layer.PASS);
         assertThat(r.sim()).isEqualTo(r.vm());
         assertThat(r.vm()).isEqualTo(r.asm());
     }

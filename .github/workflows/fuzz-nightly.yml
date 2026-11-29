@@ -25,8 +25,8 @@ name: nightly-fuzz
 # and the post-soak hang-replay verification pass).
 #
 # Findings: scripts/fuzz-nightly-issue.py reads the soak's failures.ndjson,
-# drops the counted-but-not-findings kinds (KNOWN_DIVERGENCE, JURLANE_SKIP,
-# JURLANE_GUARD, BUDGET_REJECT, HANG_ORACLE) and opens ONE issue per run —
+# drops the counted-but-not-findings kinds (JURLANE_SKIP, JURLANE_GUARD,
+# BUDGET_REJECT, HANG_ORACLE) and opens ONE issue per run —
 # only if some mismatch SIGNATURE (kind + structural pattern shape, the
 # fuzzer's own dedup) is not already tracked by an open nightly-fuzz issue.
 # Clean or all-known nights stay silent. Manual runs: workflow_dispatch

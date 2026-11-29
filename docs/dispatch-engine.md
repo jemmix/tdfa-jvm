@@ -1,6 +1,7 @@
 # The dispatch-engine spin-off — rationale and design sketch
 
-Decision record, 2026-11-04. tdfa-jvm stays what its
+Decision record, 2026-11-04 (figures refreshed from the 2026-11-27
+artifacts). tdfa-jvm stays what its
 [vision](../README.md#vision) says: one algorithm, frozen, finished. The
 regimes where that single-algorithm tradeoff loses — measured below — are
 covered by a **separate project**: a reggie-style **dispatching engine**
@@ -29,15 +30,15 @@ are the durable claims).
 
 | # | regime | evidence (ns/op or µs) | root cause |
 |---|---|---|---|
-| W1 | short-input per-call floor | literal find: reggie 13.2 vs ASM 30.7; `(?i)sherlock`: 12.0 vs 32.9 | generated-class dispatch shell + no per-alternative literal lane (BENCHMARKS §1 fn 2 names this exactly) |
-| W2 | short anchored class shapes | IPv4: reggie 12.7 vs ASM 40.0; `(\w+)\s+(\w+)`: 19.5 vs 64.9 | same; a needle/onepass-shaped shape pays the full DFA shell |
-| W3 | dense no-match scans | email no-match: jur 345 vs ASM 913; class no-match (§4): 1341 vs 1502 | one needle strategy per pattern; fold-all-the-way chains (`(?i)kelvin`) have **no** needle — 2^k variants cannot be one `indexOf` |
+| W1 | short-input per-call floor | literal find: reggie 13.2 vs ASM 30.4; `(?i)sherlock`: 11.5 vs 34.6 | generated-class dispatch shell + no per-alternative literal lane (BENCHMARKS §1 fn 2 names this exactly) |
+| W2 | short anchored class shapes | IPv4: reggie 11.2 vs ASM 33.5; `(\w+)\s+(\w+)`: 17.2 vs 49.0 | same; a needle/onepass-shaped shape pays the full DFA shell |
+| W3 | dense no-match scans | email no-match: jur 364 vs ASM 925; class no-match (§4): 1,279 vs 1,503 | one needle strategy per pattern; fold-all-the-way chains (`(?i)kelvin`) have **no** needle — 2^k variants cannot be one `indexOf` |
 | W4 | unicode wide-class 16 KB scans | ~1.0–1.7× jur post-handoff ([addendum](wide-dispatch-index.md#post-handoff-addendum-2026-11-06)); the former double pass is collapsed | (was) two passes (trigger sim → DFA) where one would do |
-| W5 | compile latency | 291 µs VM / 1273 µs ASM vs jur 16.4 / re2j 28.0 | eager determinization + emission — the price of the linear-time guarantee; ruinous for one-shot patterns |
+| W5 | compile latency | 224 µs VM / 409 µs ASM warm (10–50 ms cold) vs jur 0.8 / re2j 1.7 | eager determinization + emission — the price of the linear-time guarantee; ruinous for one-shot patterns |
 
 What is **not** a weak point, and must not become one: ReDoS linearity
-(`(a+)+b`: 16.2 vs jur 1862.5), literal long scans (~0.5 ns/char,
-`String.indexOf` parity), capture-dense walks (§5: ASM 0.3–0.7× VM), the
+(`(a+)+b`: 40.4 vs jur 1,798), literal long scans (~0.4 ns/char,
+`String.indexOf` parity), capture-dense walks (§5: ASM 0.27–0.69× VM), the
 dictionary blowout win (64× jur). Note also that dispatch is not
 uniformly better even where it applies — reggie loses `(a|b)*c` anchored
 286.5 vs 17.0 — which is precisely why the spin-off keeps a TDFA as its
@@ -66,7 +67,7 @@ Compile = **analysis only** (target ≤ 30 µs): literal prefix/suffix/infix
 extraction as **needle sets** (fold-aware, generalizing this repo's single
 chain), first-char discrimination sets, one-pass detection, capture plan,
 anchoring/width bounds. Full TDFA compilation is **deferred and promoted in
-the background** — W5's 1.3 ms cliff becomes latency-tolerable instead of
+the background** — W5's compile cliff becomes latency-tolerable instead of
 per-call.
 
 Lanes (each small, table-driven, independently tested):
@@ -91,14 +92,14 @@ shared corpus.
 
 | shape | target | from |
 |---|---|---|
-| literal find, short | ≤ 15 ns | 30.7 (reggie 13.2) |
-| `(?i)sherlock`, short | ≤ 15 ns | 32.9 (reggie 12.0) |
-| anchored IPv4 | ≤ 20 ns | 40.0 (reggie 12.7) |
-| email no-match, short | ≤ jur | 913 vs 345 |
+| literal find, short | ≤ 15 ns | 30.4 (reggie 13.2) |
+| `(?i)sherlock`, short | ≤ 15 ns | 34.6 (reggie 11.5) |
+| anchored IPv4 | ≤ 20 ns | 33.5 (reggie 11.2) |
+| email no-match, short | ≤ jur | 925 vs 364 |
 | fold-chain no-match 16 KB | ≤ 100 ns/op equiv. | no needle today (§4) |
-| compile → first match | ≤ 50 µs one-shot mode | 291–1273 µs eager |
-| `(a\|b)*c` anchored (G-lane guard) | ≤ 20 ns — no regression vs pure TDFA | 17.0 |
-| ReDoS `(a+)+b` | linear, ≤ 2× TDFA | 16.2 |
+| compile → first match | ≤ 50 µs one-shot mode | 224–409 µs eager, warm (10–50 ms cold) |
+| `(a\|b)*c` anchored (G-lane guard) | ≤ 20 ns — no regression vs pure TDFA | 23.6 (13.6 on its compiled state; a bimodal cell, BENCHMARKS §1) |
+| ReDoS `(a+)+b` | linear, ≤ 2× TDFA | 40.4 |
 
 ## Sequencing and relationship
 

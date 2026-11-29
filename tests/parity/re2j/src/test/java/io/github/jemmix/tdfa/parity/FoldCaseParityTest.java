@@ -8,7 +8,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.re2jFind;
-import static io.github.jemmix.tdfa.parity.Re2jOracle.releasedOracle;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.tdfaFind;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.tdfaFindDefaultUniverse;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,14 +22,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       pins them inert via CASE_ORBIT self-entries; Go agrees; tdfa pins
  *       them in {@code CaseFoldTable.foldKey}. Oracle-independent.
  *   <li><b>Cyrillic historic letters U+1C80..U+1C88</b> (Unicode 9.0) —
- *       every oracle's tables predate the codepoints. tdfa's DEFAULT
+ *       the oracle's tables predate the codepoints. tdfa's DEFAULT
  *       universe folds the full modern orbits, both directions. The oracle
- *       does not: released 1.8 folds the partner letters without the
- *       historic ones (and its unbounded walk hangs from the letters);
- *       upstream #213 (in the vendored snapshot) declines the asymmetric
- *       mappings, so the letters are fold-inert there — shape-consistent
- *       and hang-free, but not
- *       modern. Parity tests therefore pin the family two ways:
+ *       does not: upstream #213 declines the asymmetric mappings, so the
+ *       letters are fold-inert there — shape-consistent and hang-free, but
+ *       not modern. Parity tests therefore pin the family two ways:
  *       agreement with the oracle when tdfa is compiled with the
  *       {@code Re2jUnicodeProvider} bridge (folding follows the oracle's
  *       own universe by construction), and modern-orbit behavior under the
@@ -70,10 +66,9 @@ class FoldCaseParityTest {
     // ===== Cyrillic historic letters: tdfa folds with the oracle (bridge), modern by default =====
 
     /** tdfa compiled with the bridge folds exactly like the oracle on the
-     *  family — whatever the oracle does (released: stale partner orbits,
-     *  the snapshot: letters fold-inert). Agreement must hold for every
-     *  pattern shape and both directions; this is what the fuzzer relies
-     *  on (fold divergence = real bug, no known-divergence coat). */
+     *  family — the letters are fold-inert there. Agreement must hold for
+     *  every pattern shape and both directions; this is what the fuzzer
+     *  relies on (fold divergence = real bug). */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void historicCyrillicAgreesWithOracleUniverse(RegexEngineFactory factory) {
@@ -81,28 +76,11 @@ class FoldCaseParityTest {
             "(?i)\u0432", "(?i)\u0412", "(?i)\u1C80", // {В, в, Ꚁ}
             "(?i)\u1C88", "(?i)\uA64A", "(?i)\uA64B", // {Ԫ, ԫ, Ꚉ}
             "(?i)[\u0422\u0442]", "(?i)[\u1C80]", "(?i)[^t]"}) {
-            // NB: shapes the released oracle cannot take: its unbounded
-            // walk hangs on the letter literals, so those patterns are
-            // skipped there (letter RUNES in the PATTERN are the hazard;
-            // letter inputs are safe).
-            if (releasedOracle() && containsHistoricLetter(p)) {
-                continue;
-            }
             for (String in : new String[]{"\u0442", "\u0422", "\u1C84", "\u1C85", "\u0432", "\u0412", "\u1C80",
                 "\u1C88", "\uA64A", "\uA64B", "x"}) {
                 assertSameFind(p, in, factory);
             }
         }
-    }
-
-    private static boolean containsHistoricLetter(String p) {
-        for (int i = 0; i < p.length(); i++) {
-            char c = p.charAt(i);
-            if (c >= '\u1C80' && c <= '\u1C88') {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Engine truth, oracle-independent: under the default (JDK-derived)
@@ -145,20 +123,18 @@ class FoldCaseParityTest {
     // ===== above MAX_FOLD: fold-inert in the snapshot, modern by default =====
 
     /**
-     * The MAX_FOLD family (re2j #220): the snapshot's fold walk stops at
-     * {@code 0x1044F}, so the symmetric case pairs above it are
-     * fold-inert in the oracle's universe. The released build folded
-     * them (its fallback walk was unbounded), so the oracle's side is
-     * probed. A pair from the same post-6.0 stratum BELOW the ceiling
-     * (U+A7CC/U+A7CD, Unicode 14.0) stays folded on every oracle: the
-     * bound is a ceiling, not a Unicode-version cut.
+     * The MAX_FOLD family (re2j #220): the oracle's fold walk stops at
+     * {@code 0x1044F}, so the symmetric case pairs above it are fold-inert
+     * in its universe — the oracle's side is pinned outright. A pair from
+     * the same post-6.0 stratum BELOW the ceiling (U+A7CC/U+A7CD, Unicode
+     * 14.0) stays folded: the bound is a ceiling, not a Unicode-version cut.
      */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void maxFoldFamily(RegexEngineFactory factory) {
         String adlamCap = "\uD83A\uDD00", adlamLow = "\uD83A\uDD22"; // U+1E900 / U+1E922
         int[] oracle = re2jFind("(?i)" + adlamCap, adlamLow);
-        assertThat(oracle != null).as("oracle (?i)\uD83A\uDD00 → \uD83A\uDD22").isEqualTo(releasedOracle());
+        assertThat(oracle).as("oracle (?i)\uD83A\uDD00 → \uD83A\uDD22 is fold-inert above MAX_FOLD").isNull();
         // under the bridge tdfa answers with the oracle, folded or inert ...
         assertThat(tdfaFind("(?i)" + adlamCap, adlamLow, factory)).isEqualTo(oracle);
         assertThat(tdfaFind("(?i)" + adlamLow, adlamCap, factory)).isEqualTo(re2jFind("(?i)" + adlamLow, adlamCap));
