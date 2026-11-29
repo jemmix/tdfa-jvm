@@ -158,9 +158,32 @@ to 0.99× and 1.11× to 1.34×. It is neither the machine nor re2j 1.9. On the
 engine pinned to one commit — holds its ratios to jur and to re2j within
 7 %, and re2j 1.9 times jur as 1.8 did (the machine was ~35 % faster for
 jur, re2j and reggie alike this time; for this library ~20 %). The corpus
-is unchanged since 2026-08-18. What changed is 169 commits of this
-library's match-time code since the September artifact; where the 20 %
-went is unattributed.
+is unchanged since 2026-08-18. What changed is this library's
+match-time code — 168 commits touch it between the September artifact and
+#206. Where it went is unattributed; the windows to bisect are next.
+
+### Where the slowdown could have happened
+
+`33524959` (2026-09-04, the last rebar artifact) … `41774d77` (#206,
+2026-11-25) is the whole range. The dated artifacts split it in two:
+
+- **The scan-corpus ratios** were last measured good on 2026-09-04, and
+  the SafeRE scan rows have barely moved since 2026-11-08 (#173: ASM/jur
+  1.79× then, 1.86× now) — so that drift most likely entered in
+  `33524959..7c3d4730`, 142 commits. Among them: the literal-prefix scan
+  (#23), the single-compile ladder (2026-09-13), the budget checks
+  (#6–#8, #22), prefix needle v2 (#125), the TRIGGER rung merge (#137),
+  the wide dispatch index (#147) and the sim→trigger handoff (#169).
+- **The compile cost and the anchored `abc` / ReDoS cells** were still at
+  their old values on 2026-11-07/08 — the QuickBench baseline was last
+  written at #172, and SafeRE anchored `abc` read 27 ns at #173 — so that
+  part entered in `400c77e3..41774d77`, 26 commits. The densest cluster
+  is 2026-11-12..14: the dialect refactor that made the runner and the ASM
+  tier read the terminator set as data (C3–C6), meaning resolution and the
+  symbolic atoms moving out of the parser into a resolver (#186–#188), the
+  assertion family (#189), and `usePattern` on the ASM tier (#190). After
+  it: the compile-time fork rules (#195, #200, #202) and the grapheme
+  family (#196, #197).
 
 ## 4. Log-pipeline extraction — `LogExtractMacro` (200 k logfmt lines)
 
