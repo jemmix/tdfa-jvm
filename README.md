@@ -14,10 +14,11 @@ Apache 2.0.
   JDKs have tamed many `java.util.regex` blowups; the guarantee here is
   structural, not empirical.
 - **Fast.** Expect **2–6× faster than [re2j](https://github.com/google/re2j)**
-  on short-input search and **4–11× on anchored matches** — with identical
-  results in the RE2 lane (see drop-in below). Against `java.util.regex`: at
-  or ahead on search and anchored matching (anchored geomean: ASM 0.22×,
-  VM 0.57×), and **ahead on literal-prefixed log queries** (`ip=…` shapes
+  on short-input search and **3–8× on anchored matches** — with identical
+  results in the RE2 lane (see drop-in below). Against `java.util.regex`:
+  ASM ahead on both (anchored geomean 0.34×, search 0.76×), VM ahead on
+  anchored (0.91×) and level on search (1.11×); **ASM is ahead on
+  literal-prefixed log queries** (`ip=…` shapes
   ride the JIT's vectorized `String.indexOf` on the required literal
   prefix). Full tables and known gaps: [`BENCHMARKS.md`](BENCHMARKS.md).
 - **Drop-in, per lineage.** re2j-shaped `Pattern`/`Matcher` API, both
@@ -35,9 +36,9 @@ Apache 2.0.
   `CompileOptions.semantics` — each behavioral axis picked
   individually where neither canned lane fits.
 
-The trade: compilation is eager and slower — ~290 µs (VM) / ~1.3 ms (ASM) per
-pattern cold, vs ~16 µs for `java.util.regex` (~32–38 µs steady-state). The
-payoff is bytecode-fast linear-time matching. Patterns whose TDFA would be too
+The trade: compilation is eager and slower — ~0.2 ms (VM) / ~0.4 ms (ASM) per
+pattern once warm, 10–50 ms for a fresh JVM's first compiles, vs under 2 µs
+for `java.util.regex`. The payoff is bytecode-fast linear-time matching. Patterns whose TDFA would be too
 large fail compilation with a clean `PatternTooLargeException` ("pattern too
 large" — raised where the budget trips, distinct from the parser's
 `PatternSyntaxException` for malformed syntax) instead of
@@ -89,24 +90,24 @@ String surface; needle shapes pay the un-intrinsified scan).
 ## Headline numbers
 
 JMH, JDK 26, short inputs, ns/op — lower is better
-([artifact](BENCHMARKS.md), 2026-10-01):
+([artifact](BENCHMARKS.md), 2026-11-27, re2j 1.9):
 
 | Engine | `(a\|b)*c` | `(\w+)\s+(\w+)` | IPv4 | `abc` | `(a+)+b` ReDoS¹ |
 |---|---:|---:|---:|---:|---:|
-| tdfa-jvm ASM | **17.0** | **64.9** | **40.0** | 44.8 | **16.2** |
-| tdfa-jvm VM | 73.1 | 88.5 | 125.1 | **25.9** | 188.2 |
-| java.util.regex | 123.4 | 75.0 | 94.4 | 40.4 | 1,862.5 |
-| re2j 1.8 | 269.6 | 586.1 | 420.9 | 101.0 | 883.6 |
+| tdfa-jvm ASM | **23.6** | **49.0** | **33.5** | **39.0** | **40.4** |
+| tdfa-jvm VM | 73.6 | 123.9 | 137.2 | 39.4 | 175.1 |
+| java.util.regex | 104.8 | 40.3 | 57.6 | 31.3 | 1,798.0 |
+| re2j 1.9 | 219.1 | 427.8 | 356.2 | 81.1 | 835.4 |
 
-¹ 20 × `a` + `c` — `java.util.regex` pays its quadratic backtracking (~1.9 µs);
+¹ 20 × `a` + `c` — `java.util.regex` pays its quadratic backtracking (~1.8 µs);
 every engine here that is linear by construction is µs-free.
 
-On unanchored search (the harder regime for DFA engines): geomean **0.73×**
+On unanchored search (the harder regime for DFA engines): geomean **0.76×**
 `java.util.regex` and **0.17×** re2j on short-input `find()` (ASM; VM 1.11× /
-0.25× — 2026-11-03 artifact, the wide-dispatch re-run); **0.45–0.47×** re2j (VM) / **0.65–0.69×** (ASM) across the
-110-scenario rebar corpus; ~1.3–2× faster than `java.util.regex` on the
-literal-prefixed log-extraction rows (re2j is 4–10× slower there). Reproduce
-with `./gradlew :benchmarks:micro:jmh -PjmhInclude='ParameterizedShortInputBench'`.
+0.25× — 2026-11-27 artifact); **0.63–0.64×** re2j (VM) / **0.77–0.86×** (ASM)
+across the 110-scenario rebar corpus; ~1.2–2.8× faster than
+`java.util.regex` on the literal-prefixed log-extraction rows (re2j is 4–19×
+slower there). Reproduce per [`BENCHMARKS.md`](BENCHMARKS.md).
 
 ## Quick start
 
@@ -157,10 +158,10 @@ at compile time
   JUR-default flip; the evidence re-base is the open
   both-lane soak TODO item).
 - **~300 M** differential fuzz cases vs re2j (overnight soaks): 0 divergences
-  (same lane note; against the patched re2j 1.8 fork through 2026-11-22),
+  (same lane note; against the retired patched fork through 2026-11-22),
   re-based on the pristine upstream snapshot — the oracle since 2026-11-23 —
-  by a **73.3 M**-case overnight soak (2026-11-25): 0 divergences with the
-  known-divergence classifier off
+  by a **73.3 M**-case overnight soak (2026-11-25): 0 divergences, nothing
+  classified away
   ([record](vendor/re2j-oracle/README.md#re-base-soak)). Failures shrink:
   `fuzz.one` replays delta-debug a finding down to a minimal same-kind repro
   (pattern + input), and `-Pfuzz.shrink=1` pre-shrinks every recorded soak

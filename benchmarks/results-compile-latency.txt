@@ -1,0 +1,30 @@
+# CompileLatencyMacro — Pattern.compile per pattern, four engines, six-pattern mix (re2j 1.9)
+# Run: 2026-11-27, JDK 26.0.2, macOS arm64. Classpath per scripts/bench-rebar.sh. A second run agreed
+# within ±6 % on every cold and warm cell. See BENCHMARKS.md §6.
+
+  mix alt  (a|b)*c
+  mix two  (\w+)\s+(\w+)
+  mix ip  (\d+)\.(\d+)\.(\d+)\.(\d+)
+  mix caseiLit  (?i)sherlock
+  mix dates  \d{2}/\d{2}/\d{4}
+  mix email-hex-word  (\w+)@(\w+)\.(com|org|net)|#([0-9a-f]{6})|\bword\b
+== cold: each pattern's first compile in a fresh JVM ==
+engine                cold-mean        first
+                     us/pattern           us
+tdfa VM                 10530.3      48285.8
+tdfa ASM                12491.5      52641.0
+java.util.regex           262.7        423.0
+re2j                     1457.3       7910.3
+== warm: the mix, the fastest of 5 measured rounds x 500 compiles after 5 warm-up rounds ==
+engine                     warm
+                     us/pattern
+tdfa VM                   223.8
+tdfa ASM                  409.3
+java.util.regex             0.8
+re2j                        1.7
+== warm, round by round (us/pattern; the first 5 rounds are the table above) ==
+engine                   r1       r2       r3       r4       r5       r6       r7       r8       r9      r10      r11      r12
+tdfa VM               223.8    265.0    284.4    287.9    297.1    313.0    330.8    347.6    348.7    358.2    380.4    390.5
+tdfa ASM              409.3    660.3    478.6    485.0    513.2    853.8    545.2    561.2    584.8    590.2    619.6    966.0
+java.util.regex         1.3      1.1      0.9      1.4      0.8      0.7      0.7      0.6      0.6      0.6      0.5      0.8
+re2j                    6.8      3.1      2.3      1.9      1.7      2.2      2.2      2.2      2.3      1.7      1.6      3.8

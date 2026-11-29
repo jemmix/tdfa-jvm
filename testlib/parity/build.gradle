@@ -24,7 +24,7 @@ dependencies {
     // pristine oracle on the classpath) — carrying the released 1.8 artifact
     // transitively would put a second com.google.re2j on every consumer's
     // runtime classpath, to be shadowed or not by classpath order.
-    compileOnly 'com.google.re2j:re2j:1.8'
+    compileOnly 'com.google.re2j:re2j:1.9'
 }
 
 jar {

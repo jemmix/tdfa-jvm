@@ -74,7 +74,7 @@ public final class Re2jUnicodeProvider implements UnicodeDataProvider {
         // Lu/Ll/Lt/Mn (see UnicodeTables.FoldCategory); other classes get no fold additions.
         // Read live, so the tables are whichever re2j is on the classpath: since google/re2j
         // #199 regenerated them, \p{Ll} under (?i) reaches the uppercase letters (ASCII A-Z
-        // included) — the released 1.8 tables left them out.
+        // included).
         int[][] fold = UnicodeTables.FOLD_CATEGORIES.get(name);
         if (fold == null) {
             return null;
@@ -89,11 +89,11 @@ public final class Re2jUnicodeProvider implements UnicodeDataProvider {
     }
 
     /**
-     * the re2j on the classpath (released or the vendored upstream snapshot) by construction — no
+     * The fold universe is the classpath re2j's, by construction — no
      * transcription of its behavior. The orbit is {@link Unicode#simpleFold}'s next-pointer walk;
-     * simple-fold orbits have at most 4 members, so the walk is hop-bounded defensively: the bound
-     * only engages on the released oracle's asymmetric-mapping runes (U+1C80..U+1C88, whose walks
-     * never cycle back — the snapshot declines those mappings instead, upstream #213), and a
+     * simple-fold orbits have at most 4 members, so the walk is hop-bounded defensively: the
+     * bound would engage on an asymmetric mapping whose walk never cycles back, but upstream #213
+     * declines those mappings (U+1C80..U+1C88 included), so on this oracle it never does — and a
      * bounded walk yields no orbit (fold-inert) rather than a partial one.
      */
     @Override

@@ -1,6 +1,8 @@
 # SafeRE head-to-head — measured comparison and the borrowability line
 
-Comparison record, 2026-11-08. [SafeRE](https://github.com/eaftan/safere)
+Comparison record, 2026-11-08; every figure below is from the
+re-measurement of 2026-11-27 (re2j 1.9, the engine of that date).
+[SafeRE](https://github.com/eaftan/safere)
 1.1.0 (`org.safere:safere`, Maven Central, 2026-11-01) is the closest
 living relative of this library: linear-time by construction, a
 `Pattern`/`Matcher` String API, RE2 lineage — and, unlike re2j, an
@@ -13,11 +15,12 @@ off-JVM AOT — mapping onto the weak-point table of the
 [dispatch-engine record](dispatch-engine.md) (W1–W5, 2026-11-04).
 
 Environment: JDK 26.0.2, macOS arm64 (M-series laptop — ratios
-within-run are the durable claims, per BENCHMARKS.md; run-to-run drift
-measured <±5 % across two full passes). Engine lanes: `jur`
-(java.util.regex), re2j 1.8 (SafeRE's ancestor), SafeRE 1.1.0 default
-provider, tdfa VM, tdfa ASM. Every cell's match count / presence is
-verified against jur in the trial setup.
+within-run are the durable claims, per BENCHMARKS.md; between the
+2026-11-08 and the 2026-11-27 run the 160 cells drift 1.01× on the
+geomean, 118 of them within ±10 %, the rest single-shot wobble). Engine
+lanes: `jur` (java.util.regex), re2j 1.9 (SafeRE's ancestor), SafeRE
+1.1.0 default provider, tdfa VM, tdfa ASM. Every cell's match count /
+presence is verified against jur in the trial setup.
 
 ## The bench
 
@@ -43,33 +46,33 @@ count oracle (jur) constrains the slug set by design.
 
 | regime (geomean) | tdfa ASM | tdfa VM | SafeRE | jur | re2j |
 |---|---:|---:|---:|---:|---:|
-| anchored short matches (ns/op) | **32.9** | 86.2 | 38.0 | 111.6 | 301.6 |
-| short-input find (ns/op) | **60.0** | 83.5 | 69.2 | 76.8 | 337.7 |
-| 64 KB scans (µs/pass) | 340.8 | 363.8 | **80.4** | 190.2 | 728.2 |
-| Pattern.compile (µs) | 2 480–3 210 | 1 390–1 620 | **268–491** | 16–54 | 33–74 |
+| anchored short matches (ns/op) | **35.0** | 102.6 | 39.3 | 112.5 | 298.7 |
+| short-input find (ns/op) | **59.8** | 88.2 | 75.5 | 75.1 | 338.7 |
+| 64 KB scans (µs/pass) | 333.7 | 355.1 | **79.5** | 179.8 | 722.0 |
+| Pattern.compile (µs) | 2 114–3 537 | 1 467–1 795 | **271–482** | 12–33 | 42–73 |
 
-The scan geomean is dominated by one row (email no-match, 452×);
-excluding it SafeRE stays ~2.4× ahead on this corpus. Full tables in the
+The scan geomean is dominated by one row (email no-match, 496×);
+excluding it SafeRE stays ~2.3× ahead on this corpus. Full tables in the
 artifact. The rows that carry the story:
 
-- **tdfa ASM wins per-call work**: anchored 0.87× SafeRE (alt 0.52×,
-  IPv4 0.48×), short find 0.87× (Cyrillic class 0.23×, literal 0.57×).
-  The `lit`/`redos` rows flip (1.5×) — see why below.
-- **SafeRE wins whole-haystack rejection**: email no-match 3.3 µs vs
-  1 512 µs per 64 KB pass (~0.05 vs ~23 ns/char); `(?i)twain` 19.6×;
+- **tdfa ASM wins per-call work**: anchored 0.89× SafeRE (alt 0.34×,
+  IPv4 0.42×), short find 0.79× (Cyrillic class 0.19×, literal 0.60×).
+  The `lit`/`redos` rows flip (2.2×) — see why below.
+- **SafeRE wins whole-haystack rejection**: email no-match 3.0 µs vs
+  1 496 µs per 64 KB pass (~0.05 vs ~23 ns/char); `(?i)twain` 16.7×;
   wide-class no-match `[\p{Lu}\d]{5,}` 8.7×.
 - **tdfa wins literal-family extraction**: `\d{2}/\d{2}/\d{4}` find-all
-  0.72× — 0.62× with `group()` reads. The `ip=`-shape regime this
+  0.62× — 0.55× with `group()` reads. The `ip=`-shape regime this
   library's prefix-scan rung exists for.
 - **Group reads narrow but do not flip the find-all rows**: SafeRE pays
-  1.43–1.70× (deferred capture resolution), tdfa 1.11–1.26× (inline
+  1.44–1.91× (deferred capture resolution), tdfa 1.14–1.25× (inline
   tags) — SafeRE still ahead on wide-class find-all, tdfa still ahead on
   the literal-family rows.
-- **jur is not dead**: it *wins* dense find-all+capture (words: 276 µs
-  vs SafeRE 891 / ASM 1 708) — a lazy NFA is ideal when matches are
-  short and dense — and loses everywhere it backtracks (redos 1.56 µs)
-  or lacks a prefilter (email 491 µs).
-- **The compile ladder inverts**: SafeRE 268–491 µs sits between the
+- **jur is not dead**: it *wins* dense find-all+capture (words: 269 µs
+  vs SafeRE 963 / ASM 1 771) — a lazy NFA is ideal when matches are
+  short and dense — and loses everywhere it backtracks (redos 1.89 µs)
+  or lacks a prefilter (email 461 µs).
+- **The compile ladder inverts**: SafeRE 271–482 µs sits between the
   lazy engines and our eager tiers — closer to our bet than to jur's,
   and ~10× above the spin-off sketch's ≤30 µs analysis target.
 
@@ -84,29 +87,29 @@ below is an observed strategy, not inference:
   plus prefilter layers. That is precisely the regime where our ASM tier
   wins: the alt/two/IPv4 rows ran `ONE_PASS`, and an interpreted program
   paying engine selection loses to generated dispatch with tags in
-  locals. SafeRE's `matches()` wins over jur here (0.34×) but not over
+  locals. SafeRE's `matches()` wins over jur here (0.35×) but not over
   the compiled automaton.
 - **The prefilter layer is their scan weapon** (jar: `RejectPrefilter{Literal,
   CharClass, Composite, DisjointLiterals, EndAnchoredSuffix, …}`,
   `StringStartAccelerator{Literal, CharClass, CaseInsensitiveLiteral,
-  UnicodeCaseInsensitiveLiteral, …}`). The 452× email row is
+  UnicodeCaseInsensitiveLiteral, …}`). The 496× email row is
   `CHARACTER_CLASS/REJECT_PREFILTER`: extract a character any match must
   contain (`@`), find none, vector-skip 64 KB. `(?i)twain` is a
-  folded-literal scanner (0.66 ns/char vs our 13 ns/char fold walk).
+  folded-literal scanner (0.63 ns/char vs our 11 ns/char fold walk).
   `lit`/`redos` anchored rows lose for the same reason in reverse —
   `LITERAL` / required-char prefilters answer before an engine runs
-  (18 ns), while our generated shell has no literal lane (W1).
+  (18–20 ns), while our generated shell has no literal lane (W1).
 - **Find-all rows ride a lazy DFA with deferred captures**: counting
   loops never spin up an exact engine (`capture=NONE`); cached
-  transitions give ~2 ns/char warm vs our ~19–24 ns/char wide-class
+  transitions give ~2 ns/char warm vs our ~20–25 ns/char wide-class
   walk. Reading `group()` forces the deferred resolution — the measured
-  1.43–1.70× delta.
+  1.44–1.91× delta.
 - **The Vector API is a byte-lane device**: their SIMD kernels
   (`ScanKind`: BYTE/PAIR/TRIPLE/CLASS/IGNORE_CASE/TEDDY — Teddy from
   Hyperscan, as in Rust regex) serve UTF-8 input only. Enabling
   `-Dorg.safere.experimental.vectorScanProvider=vector` +
   `--add-modules=jdk.incubator.vector` changed **zero** String-API cell
-  (±3 %, all rows, two full runs). On Strings, everyone rides the same
+  (±3 %, every scan cell, a pass per provider). On Strings, everyone rides the same
   JIT intrinsic (`String.indexOf`) — hence literal-row parity at ~30 µs
   per 64 KB for tdfa/SafeRE/re2j alike.
 - **SWAR without the Vector API**: `ByteSwarScan`/`ShortSwarScan` are
@@ -126,7 +129,7 @@ match authority):**
   generalization of our existing single-needle rung from "literal
   prefix" to "must-contain anywhere". Same contract (can only reject,
   no-ops on a hit), computed on the TNFA before determinization.
-  Addresses W3 and the 452×/21.5× email rows. Needs its own decision
+  Addresses W3 and the 496×/25× email rows. Needs its own decision
   record (TODO).
 - **Fold-needle sets** — `(?i)` chains with no case-stable run (W3's
   `(?i)kelvin`): enumerate the bounded fold variants of the needle, scan
@@ -149,10 +152,10 @@ match authority):**
   record. Java 21+ territory.
 - **Adaptive re-routing / deferred captures** — the complexity review
   deleted speculative caches on evidence; deferral buys little against
-  inline tags (1.11–1.26× measured delta).
+  inline tags (1.14–1.25× measured delta).
 
 **Validation for the house bet:** SafeRE has no codegen and loses both
-per-call regimes to the ASM tier (0.87× geomeans); it has prefilters and
+per-call regimes to the ASM tier (0.89× anchored, 0.79× find); it has prefilters and
 wins whole-haystack rejection. The designs are near-complements — which
 is the spin-off's thesis (tdfa as the G lane under an L0 scanner), now
 with a same-run number attached to every row of it.
@@ -172,7 +175,7 @@ order (all observed in our traces except where noted):
 3. Start acceleration — skip positions that cannot begin a match
    (literal at fixed offset, class, folded literal).
 4. Reject prefilters — required-literal/char/composite; "cannot match
-   anywhere" without running an engine (the 452× row).
+   anywhere" without running an engine (the 496× row).
 5. **ShiftDFA** — a port of RE2's 2025 ShiftDFA (`ShiftDfa` +
    `Pattern$ShiftDfaAnalysis` + prepared runners): automaton state in a
    machine word, transitions by shift/mask arithmetic, near-zero table
@@ -184,7 +187,7 @@ order (all observed in our traces except where noted):
    via work caps.
 9. **Pike VM NFA** — only when nothing simpler is authoritative:
    nullable-loop semantics and deferred-capture resolution (the
-   group-read bench forced it: 1.43–1.70×).
+   group-read bench forced it: 1.44–1.91×).
 
 Two input lanes — String (UTF-16 `StringInputScanner`) and UTF-8 bytes
 (`Utf8InputScanner` + `Utf8Matcher`); the SWAR scans are portable
@@ -212,8 +215,9 @@ defensible; neither is obviously the right one for every consumer.
   the analysis would let them pre-adapt to the fixed JDK and cross-check
   their own nullable-loop capture handling.
 - **The hot-pattern codegen tier evidence.** Their interpreted OnePass
-  loses per-call work to our compiled TDFA (0.87× geomeans, `alt` 0.52×,
-  IPv4 0.48×), and their own report concedes a real-world `matches()`
+  loses per-call work to our compiled TDFA (0.89× anchored / 0.79× find
+geomeans, `alt` 0.34×,
+  IPv4 0.42×), and their own report concedes a real-world `matches()`
   row at 3.16× slower than jur. The BT22 TDFA implementation knowledge
   (tag registers in JVM locals, eager determinization under budgets) is
   the missing tier — for them as much as for the spin-off.
@@ -249,7 +253,7 @@ SIMD story (the Vector API is JVM-only). (2) Even ported, there is no
 per-pattern code to compile *to*: compile produces `Prog` (data)
 interpreted by generic engines; lazy-DFA memoization, engine re-selection
 per input regime, and deferred captures are runtime machinery. Build-time
-precompilation buys exactly the 268–491 µs Prog build (a serialized
+precompilation buys exactly the 271–482 µs Prog build (a serialized
 `Pattern`); the match-time zoo ships and runs regardless. A codegen tier
 would have to be built first — the per-call rows above are the evidence
 it is missing.

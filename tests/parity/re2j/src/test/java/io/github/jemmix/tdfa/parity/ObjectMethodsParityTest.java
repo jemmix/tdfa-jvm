@@ -199,9 +199,8 @@ class ObjectMethodsParityTest {
      * interior position right after one it decodes the PREVIOUS character,
      * and a zero-width {@code (?m)^} finds a line start inside a multibyte
      * character (the empty-match nudge is what lands there). An oracle bug
-     * (TODO.md), not a surface divergence — in released 1.8 and in the
-     * snapshot alike: pinned below, so the day upstream fixes it the
-     * extra-span assertion fails and the pin retires.
+     * (TODO.md), not a surface divergence: pinned below, so the day
+     * upstream fixes it the extra-span assertion fails and the pin retires.
      */
     @Test
     void byteInputAnswersLikeTheOraclesStringPath() {
@@ -226,13 +225,8 @@ class ObjectMethodsParityTest {
         }
         assertThat(onText).as("the oracle on the text").containsExactly(0, 1);
         assertThat(onJava).as("java on the text").isEqualTo(onText);
-        // released 1.8 carries a second byte-path bug on top (the one #193
-        // fixed): a line start after the multibyte character as well
         List<Integer> expectedOnBytes = new ArrayList<>(onText);
         expectedOnBytes.add(2);
-        if (Re2jOracle.releasedOracle()) {
-            expectedOnBytes.add(3);
-        }
         assertThat(onBytes).as("the oracle on the bytes: line starts inside é").isEqualTo(expectedOnBytes);
         assertThat(onTdfa).as("the surface on the bytes").isEqualTo(onText);
     }

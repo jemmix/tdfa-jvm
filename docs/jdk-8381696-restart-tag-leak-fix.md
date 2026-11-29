@@ -262,9 +262,10 @@ The prototype patch applies to an `openjdk/jdk` checkout (base `d39a62afc66`)
 with `patch -p1` / `git apply`. It is a derivative of OpenJDK
 `java.util.regex` (Oracle, GPLv2+CE), kept as an upstream prototype. The same
 change rebased onto vendored vanilla sources (openjdk/jdk26u tag
-`jdk-26.0.2-ga`) lives in `vendor/jdk-regex-jemmix/` — same layout as the
-patched re2j oracle: sha256-pinned pristine archive + per-fix patches +
-`build-patched.sh`, built on demand, never on any tdfa classpath. The module
+`jdk-26.0.2-ga`) lives in `vendor/jdk-regex-jemmix/` — the re2j oracle's
+archive discipline with one patch per fix: sha256-pinned pristine archive +
+per-fix patches + `build-patched.sh`, built on demand, never on any tdfa
+classpath. The module
 dir is consumed per fork via `--patch-module`, and the fuzzers use it as the
 DEFAULT jur-lane oracle — only the fuzz JVM runs the patched base; the Gradle
 daemon, workers and the parity tests (which keep asserting the stock leak

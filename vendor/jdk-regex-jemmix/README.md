@@ -77,8 +77,7 @@ The fuzzer probes whether the live oracle leaks (the canonical
 `(?:(\A))*(\n)` on `"a\n"` case is the discriminator) and gates its
 leak-family soft classes on it: under the patched (or any fixed) oracle the
 `SKIP_RESTART_TAG_LEAK` / `SKIP_GROUPCURLY_STALE_WRITE` classifications
-cannot fire and every divergence is a hard finding — the same
-probed-not-declared contract as the re2j `RELEASED_ORACLE` classifier.
+cannot fire and every divergence is a hard finding.
 
 ## License
 

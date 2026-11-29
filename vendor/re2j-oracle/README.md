@@ -32,9 +32,9 @@ PatternSyntaxException javadoc", #229), sha256
 
 ## Why pristine
 
-The three fixes the former patched fork (jemmix/re2j; patches 0001–0003
-against tag 1.8, in this repo's history) held are upstream and ship in the
-1.9 release, so the fork is retired:
+The three fixes the former patched fork (jemmix/re2j; patches 0001–0003,
+in this repo's history) held are upstream and ship in the 1.9 release, so
+the fork is retired:
 
 | fix | upstream |
 |---|---|
@@ -42,16 +42,16 @@ against tag 1.8, in this repo's history) held are upstream and ship in the
 | `FoldCase` in `Regexp.equals`/`hashCode` for LITERAL/CHAR_CLASS | [#212](https://github.com/google/re2j/pull/212) |
 | `simpleFold` follows only symmetric case mappings | [#213](https://github.com/google/re2j/pull/213) |
 
-Under it every divergence is a real finding: the fuzzer probes which re2j
-is on the classpath and keeps its known-divergence classifier and hang
-guards off.
+Under it every divergence is a real finding: nothing is classified away,
+and the fuzzer needs no re2j-side generation guard (its oracle is
+linear-time and folds bounded).
 
 ## What the snapshot carries beyond those three
 
-The tag is 25 commits past 1.8: the 21 `master` carried when this oracle was
-first vendored (`29bb9e1b`, 2026-11-23) and the four the release added (last
-bullet). What each one meant for the oracle contract, measured against the
-surface:
+The tag is 25 commits past the previous release: the 21 `master` carried
+when this oracle was first vendored (`29bb9e1b`, 2026-11-23) and the four
+the release added (last bullet). What each one meant for the oracle
+contract, measured against the surface:
 
 - **#202** — `split` at limit 0 drops the trailing segment of an input the
   delimiters consumed whole (`","` on `",,"` → `[]`). The machinery's
@@ -74,13 +74,13 @@ surface:
   (`PatternSyntaxException: expression too large`). No new divergence: the
   only accept/reject differences are patterns the oracle takes and the
   surface rejects by its own, tighter compile budget — the fuzzer's
-  documented budget class, unchanged since 1.8.
+  documented budget class, unchanged since the previous release.
 - **#204 / #223** — `appendReplacement` was rewritten. Behaviourally
-  identical to the 1.8 code the surface ports: an 8 064-comparison
-  replacement-string differential is equal except one exception *message*
-  (`${name with a space}`: upstream looks the name up, the JDK and the
-  surface report the missing `}`). A corner where upstream now disagrees
-  with the JDK; the shared matcher keeps the JDK's reading.
+  identical to the previous release's code, which the surface ports: an
+  8 064-comparison replacement-string differential is equal except one
+  exception *message* (`${name with a space}`: upstream looks the name up,
+  the JDK and the surface report the missing `}`). A corner where upstream
+  now disagrees with the JDK; the shared matcher keeps the JDK's reading.
 - **#188** (one fewer groups-array copy), **#210** (JSpecify), and the
   test/CI commits — no observable change.
 - **#225 / #226 / #227 / #229** — the release itself: the version bump, an
@@ -110,8 +110,8 @@ repository's published sha1 and md5):
   emits, where `--release 8` switches on `ordinal()` directly), the
   `$values()` method a newer javac adds to the two enums, and the
   constructor shape of the ten anonymous `RE2$N` classes. Beyond those
-  synthetics the declared members are identical everywhere, and so is the
-  public API of 1.8 and 1.9.
+  synthetics the declared members are identical everywhere, and the public
+  API did not change from the previous release.
 - **Same behaviour.** A differential run (a throwaway driver, outside the
   repo) recorded one hash per case over everything observable: the compile
   pipeline (parse tree, simplified tree, program), every `Pattern`/`Matcher`
@@ -128,10 +128,9 @@ repository's published sha1 and md5):
   mutations — the jar built here and the published jar produced identical
   transcripts.
 - **Why not depend on the published jar.** Its manifest carries no commit
-  (`Manifest-Version` and `Automatic-Module-Name` only): the oracle's
-  probe reads it as a post-#208 build, `implementationVersion()` answers
-  `null`, and `OracleIdentityTest` fails. The archive stays the single
-  committed source of truth.
+  (`Manifest-Version` and `Automatic-Module-Name` only):
+  `implementationVersion()` answers `null`, and `OracleIdentityTest`
+  fails. The archive stays the single committed source of truth.
 
 ## The one known residual
 
@@ -185,27 +184,7 @@ parity suites, the rebar scenarios, the fuzzer — and the only
 
 `summary.txt` names it:
 
-    oracle: re2j upstream snapshot 3c8a8fba6537c5bb732807f3a8e1304a1bbcf712 (known-divergence classifier off) + ...
-
-To run against the PREVIOUS release, 1.8, from Maven instead — the last
-build with known bugs of its own (the pair-interior match, the `FoldCase`
-factoring bug, the `(?i)` compile hang on U+1C80..U+1C88), which the fuzzer
-probes and answers with its known-divergence classifier and hang guards:
-
-    ./gradlew :tests:parity:re2j:fuzz -Pfuzz.releasedOracle=true -Pfuzz.lane=re2j ...
-
-The property keeps its historical name and selects 1.8 by coordinate. What
-the fuzzer probes is the pre-#208 behaviour, not "releasedness" — a 1.9
-artifact answers like the snapshot — so re-pointing the property at 1.9 is
-not a configuration the suite accepts (`OracleIdentityTest` fails: no
-commit to pin) and has nothing to find: it is the default oracle's own
-source.
-
-No gate runs it. The parity suite holds under both oracles (every
-oracle-dependent cell probes which one is answering); the one exception
-predates this snapshot: `CampaignSmokeTest`'s stretch and budget legs
-report a hard finding against 1.8, because the campaign harness has no
-released-oracle classifier.
+    oracle: re2j upstream snapshot 3c8a8fba6537c5bb732807f3a8e1304a1bbcf712 + ...
 
 ### Re-base soak
 

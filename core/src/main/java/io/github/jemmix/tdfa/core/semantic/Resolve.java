@@ -240,7 +240,7 @@ public final class Resolve {
         if (e instanceof Ast.FoldLiteral) {
             Ast.FoldLiteral f = (Ast.FoldLiteral) e;
             // re2j folds FULL Unicode simple folding under plain (?i) — no
-            // (?u) needed (verified against re2j 1.8: (?i)s matches ſ,
+            // (?u) needed (verified against re2j: (?i)s matches ſ,
             // (?i)k matches K); the ASCII universe folds the 26 letter
             // pairs and nothing else (the java.util.regex bare-CI reading).
             int[] ranges = CaseFoldTable.universeFold(f.cp, f.uni, provider);

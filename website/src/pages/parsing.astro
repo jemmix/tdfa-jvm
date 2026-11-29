@@ -91,7 +91,7 @@ if (capturing) {
     <div class="prose prose-zinc max-w-none prose-headings:font-bold prose-a:text-teal-700 prose-code:before:content-none prose-code:after:content-none prose-code:rounded prose-code:bg-zinc-100 prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-medium">
         <h2>Parity quirks — the "verifiable against re2j" file</h2>
         <p>
-            The parser's test oracle is re2j 1.8, and its comments read like a change log of lessons. A sample of the deliberate quirks:
+            The parser's test oracle is re2j, and its comments read like a change log of lessons. A sample of the deliberate quirks:
         </p>
         <ul class="list-disc pl-6">
             <li><code>{'{n,m}'}</code> caps at <code>MAX_REPEAT_COUNT = 1000</code> — re2j's repeat-count cap. Without it, <code>{'a{500000000}'}</code> would OOM the eager desugaring you'll meet in the TNFA chapter.</li>

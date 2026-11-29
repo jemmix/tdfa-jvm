@@ -85,7 +85,7 @@ import BacktrackingLab from '../islands/BacktrackingLab.svelte';
             <li><strong>Speed</strong> — a table walk is cheap per character. On short-input search the engine measures 2–6× faster than re2j, though <code>java.util.regex</code> still wins some literal-heavy scenarios (tracked in <code>BENCHMARKS.md</code>).</li>
         </ul>
         <p>
-            The price is paid once, at <code>Pattern.compile</code>: ~290 µs (interpreter) to ~1.3 ms (bytecode) per pattern, versus ~16 µs for <code>java.util.regex</code> — and backreferences, lookaround, atomic groups and possessive quantifiers are simply not supported, with no fallback engine to catch them. Compile eagerly, match often; in a pathological case, compilation fails cleanly with a "pattern too large" error instead of exhausting time and memory. Those limits are three system properties you can raise; see the <a href="/budgets/">Budgets</a> chapter.
+            The price is paid once, at <code>Pattern.compile</code>: ~0.2 ms (interpreter) to ~0.4 ms (bytecode) per pattern once warm — tens of milliseconds for a fresh JVM's first compiles — versus under 2 µs for <code>java.util.regex</code> — and backreferences, lookaround, atomic groups and possessive quantifiers are simply not supported, with no fallback engine to catch them. Compile eagerly, match often; in a pathological case, compilation fails cleanly with a "pattern too large" error instead of exhausting time and memory. Those limits are three system properties you can raise; see the <a href="/budgets/">Budgets</a> chapter.
         </p>
     </div>
 </Base>

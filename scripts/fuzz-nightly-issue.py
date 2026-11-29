@@ -14,9 +14,9 @@ bug (not per seed) is the useful signal. Signatures already present in an
 open issue's body (``fuzz-sig:`` lines) are skipped; closing a tracked issue
 re-arms its signatures.
 
-Records the fuzzer counts but that are not findings — KNOWN_DIVERGENCE
-(classified), JURLANE_SKIP / JURLANE_GUARD (jur-lane domain exclusions and
-oracle-bomb guards), BUDGET_REJECT (documented fuzz-scoped budget
+Records the fuzzer counts but that are not findings — JURLANE_SKIP /
+JURLANE_GUARD (jur-lane domain exclusions and oracle-bomb guards),
+BUDGET_REJECT (documented fuzz-scoped budget
 contract), MVT_BUDGET_REJECT (the multi-valued lane's budget edge — plain
 fits, multi too large; multi-valued-tags.md), HANG_ORACLE (oracle-side
 limit) — never open issues. HANG_ENGINE

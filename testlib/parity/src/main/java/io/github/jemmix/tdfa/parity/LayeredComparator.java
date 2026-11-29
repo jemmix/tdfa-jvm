@@ -33,9 +33,7 @@ import java.util.function.Supplier;
  *       determinizer-correctness signal: construction bugs (wrong priority,
  *       lost tags) surface here.</li>
  *   <li>{@code PARSER} — V == A == S ≠ R: the whole stack agrees with itself;
- *       the divergence originates in parser/NFA semantics (deliberate ones
- *       like lone-surrogate boundaries land here — the KNOWN_DIVERGENCE
- *       classifier composes on top)</li>
+ *       the divergence originates in parser/NFA semantics</li>
  *   <li>{@code SIM_SUSPECT} — V == R ≠ S: 2-vs-1 the other way; the reference
  *       itself is wrong</li>
  *   <li>{@code CHAOS} — three different answers; everything suspect</li>

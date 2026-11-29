@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * is the hard part: with equal-length overall matches, WHICH alternative's
  * groups get the span.
  *
- * <p>Oracle: re2j 1.8 {@code Pattern.LONGEST_MATCH} (its POSIX mode is the
+ * <p>Oracle: re2j {@code Pattern.LONGEST_MATCH} (its POSIX mode is the
  * reference our API mirrors). Every case compares the full
  * {@code [start, end, g1s, g1e, ...]} array, both backends.
  *

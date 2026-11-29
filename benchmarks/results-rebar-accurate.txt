@@ -119,279 +119,279 @@ scan = ms per MB of haystack (min of 5 passes after 2 warmup; haystack cap 20000
 goal: beat re2j decisively, parity with jur; reggie = reference
 NOTE: fast mode is triage signal (JIT-cold, min-of-5); isolated steady-state probes are ground truth for
 single-scenario claims; sub-ms scenarios are noise-dominated. Use accurate mode for decisions.
-scenarios run=110 (scoped=110, out-of-scope=245, bomb-skipped=4)  wall=1714.1s
+scenarios run=110 (scoped=110, out-of-scope=245, bomb-skipped=4)  wall=1051.3s
 
 ── SCAN ms/MB (lower is better) ──────────────────────────────────────────────
 scenario                                                   jur      re2j    reggie        vm       asm
-curated/01-literal/sherlock-en [count]                   1.00     1.54     1.35     0.65     0.56
-curated/01-literal/sherlock-casei-en [count]             7.09    46.07     2.23    19.90    19.69
-curated/01-literal/sherlock-ru [count]                   1.35     2.50     1.16     0.52     0.52
-curated/01-literal/sherlock-casei-ru [count]            16.67    47.97     1.02    24.30    23.75
-curated/01-literal/sherlock-zh [count]                   1.18     1.20     0.60     1.19     1.19
-curated/02-literal-alternate/sherlock-en [count]        20.91    95.87     5.28    16.05    15.87
-curated/02-literal-alternate/sherlock-casei-en [c...    23.37   100.23     4.24    18.36    18.77
-curated/02-literal-alternate/sherlock-ru [count]        19.42   111.08     9.30    35.64    35.93
-curated/02-literal-alternate/sherlock-casei-ru [c...    74.73   203.49     4.32    38.48    39.85
-curated/02-literal-alternate/sherlock-zh [count]        24.81   110.79     7.09    16.06    16.03
-curated/04-ruff-noqa/real [grep-captures]               49.15    79.10      ERR    18.38    15.81
-curated/04-ruff-noqa/tweaked [grep-captures]             9.58     4.36      ERR     8.12     8.48
-curated/05-lexer-veryl/single [count-captures]         549.16  9310.72  1481.67  1181.06  1223.65
-curated/06-cloud-flare-redos/original [count-spans]   2411.21   263.24  2935.36    73.21   279.60
-curated/06-cloud-flare-redos/simplified-short [co...  2348.86   176.07   218.95    43.72   178.51
-curated/06-cloud-flare-redos/simplified-long [cou... 54940.14   123.36    63.22     9.61   129.82
-curated/07-unicode-character-data/parse-line [gre...    30.07   175.90    76.29    39.87    38.93
-curated/08-words/all-english [count-spans]              40.08    72.61 35377.08    49.12    49.78
-curated/08-words/all-russian [count-spans]              38.03   23.27* 3348.23*   72.09*   63.77*
-curated/08-words/long-english [count-spans]             45.02    46.74   131.21    21.12    22.12
-curated/08-words/long-russian [count-spans]             51.30   31.41*  278.17*   27.42*   26.96*
-curated/09-aws-keys/quick [grep]                        28.00    10.73    10.23    14.80    15.32
-curated/10-bounded-repeat/letters-en [count]            42.76    69.46    12.48    29.67    28.91
-curated/10-bounded-repeat/letters-ru [count]            31.41   108.19    33.50   143.26   146.69
-curated/10-bounded-repeat/capitals [count]              20.52    44.19     2.64    17.42    17.61
-curated/11-unstructured-to-json/extract [grep-cap...    31.13   210.71    87.81    29.14    28.66
-curated/12-dictionary/single [count]                 23701.00  3910.04      ERR   372.83   371.93
-curated/14-quadratic/1x [count]                        660.41  2324.58  4583.33   508.75   935.84
-curated/14-quadratic/2x [count]                       1361.46  4741.67 10696.04   945.62  1975.42
-curated/14-quadratic/10x [count]                      6589.92 24562.29 18883.83  3267.13   885.04
-imported/leipzig/twain [count]                           2.29     0.57     0.61     0.56     0.57
-imported/leipzig/twain-insensitive [count]               5.87    37.41     1.53    13.94    13.92
-imported/leipzig/shing [count]                          14.35    44.89     5.82    24.04    24.24
-imported/leipzig/huck-saw [count]                       12.76    55.22   265.08    12.45    12.69
-imported/leipzig/word-ending-nn [count]                 29.45    59.94    0.13*    61.03    61.08
-imported/leipzig/certain-long-strings-ending-x [c...    55.51   137.66    12.17    97.02    94.27
-imported/leipzig/tom-sawyer-huckle-finn [count]         26.36   115.55     1.08    13.99    14.34
-imported/leipzig/tom-sawyer-huckle-fin-insensitiv...    30.28   137.40     6.90    23.31    22.89
-imported/leipzig/tom-sawyer-huckle-fin-prefix-sho...    96.94   164.73   892.43    18.01    18.08
-imported/leipzig/tom-sawyer-huckle-fin-prefix-lon...   103.01   158.24   900.40    17.91    18.80
-imported/leipzig/tom-river [count]                      13.61    57.82    23.16    36.01    35.12
-imported/leipzig/ing [count]                            58.92    55.13    13.30    24.79    24.28
-imported/leipzig/ing-whitespace [count]                 36.46    84.42    11.99    27.58    26.73
-imported/leipzig/awyer-inn [count]                      44.07    63.18   427.29    18.44    17.33
-imported/leipzig/quotes-bounded [count]                  7.13    37.63    13.96    16.48    17.48
-imported/leipzig/non-ascii-alternate [count]            16.68    29.97     0.41     7.84     7.78
-imported/leipzig/math-symbols [count]                    7.64    26.34     9.56     7.79     7.80
-imported/leipzig/bounded-strings-ending-z [count-...   397.70    52.09     6.03    10.75    10.72
-imported/lh3lh3-reb/uri [grep]                          68.65    65.76    16.70    25.11    23.69
-imported/lh3lh3-reb/email [grep]                       115.22    64.58    25.07    29.66    29.64
-imported/lh3lh3-reb/date [grep]                         20.90    55.29    17.61    19.52    20.61
-imported/lh3lh3-reb/uri-or-email [grep]                187.37   125.36      ERR    32.00    34.49
-imported/mariomka/email [count]                         79.19    53.00    12.73    18.24    19.26
-imported/mariomka/uri [count]                           36.36    47.38     8.72    21.62    21.59
-imported/mariomka/ip [count]                            37.18    77.63    82.42    10.62    10.56
-opt/backtrack/words-english [grep-captures]             45.31    90.86    74.49    48.16    47.53
-opt/reverse-suffix/unsound-leftmost-first [count]      114.50   135.25    73.00    93.75   323.00
-opt/reverse-suffix/unsound-start-literal-order-mi...    52.00   125.00   437.50    93.75   323.00
-reported/i1095-word-repetition/unicode-compile [c...    20.02  3722.17   132.81   146.81    99.93
-reported/i1095-word-repetition/unicode-search [co...    23.60  3755.70    43.13   134.11   158.04
-reported/i1095-word-repetition/ascii-compile [com...    34.18  2739.75   159.34    17.74    21.65
-reported/i1095-word-repetition/ascii-search [coun...    30.11  2032.06    11.23    18.23    15.95
-reported/i13-subset-regex/original-ascii [count]        77.97   133.91    11.83   104.48   109.56
-reported/i13-subset-regex/original-unicode [count]      74.37   124.79    11.34    97.62    97.02
-reported/i13-subset-regex/big-ascii [count]             92.61   151.06    26.08   138.71   132.70
-reported/i13-subset-regex/big-unicode [count]           94.11   156.51    27.74   142.98   133.13
-reported/i13-subset-regex/huge-ascii [count]            93.54   128.30    26.44   138.52   136.25
-reported/i13-subset-regex/huge-unicode [count]          81.07   114.42    24.60   103.77   104.27
-reported/i13-subset-regex/huge-ascii-nosuffixlit ...    81.47   115.34    25.14   107.81   108.00
-reported/i13-subset-regex/huge-unicode-nosuffixli...    78.04   110.06    23.68   101.71   102.37
-slow/quadratic-haystack-1x [count]                     626.66  1953.75  1573.33   417.92   913.75
-slow/quadratic-haystack-2x [count]                    1199.58  3701.25  2945.83   747.29  1509.58
+curated/01-literal/sherlock-en [count]                   0.69     0.77     0.67     0.36     0.36
+curated/01-literal/sherlock-casei-en [count]             2.90    21.70     1.03    12.80    12.76
+curated/01-literal/sherlock-ru [count]                   0.73     1.21     0.65     0.94     0.94
+curated/01-literal/sherlock-casei-ru [count]            11.45    44.61     0.71    11.22    11.15
+curated/01-literal/sherlock-zh [count]                   0.82     0.84     0.41     0.82     0.82
+curated/02-literal-alternate/sherlock-en [count]        13.29    63.72     3.43    17.42    17.53
+curated/02-literal-alternate/sherlock-casei-en [c...    15.56    69.41     2.87    23.68    23.66
+curated/02-literal-alternate/sherlock-ru [count]        13.81    77.85     6.51    24.84    24.94
+curated/02-literal-alternate/sherlock-casei-ru [c...    51.03   177.11     3.01    27.46    27.51
+curated/02-literal-alternate/sherlock-zh [count]        17.16    77.68     4.94    14.91    15.08
+curated/04-ruff-noqa/real [grep-captures]               33.54    53.34      ERR    15.33    11.22
+curated/04-ruff-noqa/tweaked [grep-captures]             6.09     2.98      ERR     2.44     2.29
+curated/05-lexer-veryl/single [count-captures]         288.30  5684.23   935.19   673.85   679.12
+curated/06-cloud-flare-redos/original [count-spans]   1030.37    98.52   192.36    23.75   106.31
+curated/06-cloud-flare-redos/simplified-short [co...  1056.78    80.07   107.84    16.75    87.82
+curated/06-cloud-flare-redos/simplified-long [cou... 29298.60    70.46    33.87     5.57    71.82
+curated/07-unicode-character-data/parse-line [gre...    15.76    94.90    41.52    19.93    20.15
+curated/08-words/all-english [count-spans]              27.98    47.08 28458.31    96.38    96.25
+curated/08-words/all-russian [count-spans]              26.03   15.38* 2591.87*   137.99   137.98
+curated/08-words/long-english [count-spans]             25.94    27.65    78.51    41.87    41.48
+curated/08-words/long-russian [count-spans]             29.08   15.14*  111.58*    78.30    79.77
+curated/09-aws-keys/quick [grep]                        16.17     6.36     6.00     5.78     5.63
+curated/10-bounded-repeat/letters-en [count]            26.44    44.04     8.07    54.03    53.04
+curated/10-bounded-repeat/letters-ru [count]            19.62    66.22    24.44    32.46    32.15
+curated/10-bounded-repeat/capitals [count]              12.90    28.47     1.70    27.56    27.60
+curated/11-unstructured-to-json/extract [grep-cap...    16.95   129.09    54.72    22.72    22.72
+curated/12-dictionary/single [count]                 16465.37  2781.06      ERR   319.20   317.46
+curated/14-quadratic/1x [count]                       2458.33  1748.34  3635.41   344.59   820.00
+curated/14-quadratic/2x [count]                       1097.08  3225.62  2851.67   617.50  1466.88
+curated/14-quadratic/10x [count]                      5070.75 15168.58 12651.29  1797.75   828.92
+imported/leipzig/twain [count]                           1.59     0.40     0.41     0.39     0.39
+imported/leipzig/twain-insensitive [count]               3.67    24.03     0.96    21.38    21.42
+imported/leipzig/shing [count]                           9.46    27.68     3.53     0.63     0.62
+imported/leipzig/huck-saw [count]                        8.04    35.46   157.57    16.51    16.71
+imported/leipzig/word-ending-nn [count]                 18.25    36.30    0.07*    40.27    40.47
+imported/leipzig/certain-long-strings-ending-x [c...    31.61    80.02     7.36    41.40    41.26
+imported/leipzig/tom-sawyer-huckle-finn [count]         14.17    62.93     0.59    17.86    17.95
+imported/leipzig/tom-sawyer-huckle-fin-insensitiv...    16.92    72.02     3.76    23.92    23.94
+imported/leipzig/tom-sawyer-huckle-fin-prefix-sho...    56.93    95.41   540.79    43.71    44.00
+imported/leipzig/tom-sawyer-huckle-fin-prefix-lon...    63.35   105.45   574.26    60.10    60.17
+imported/leipzig/tom-river [count]                       8.59    36.43    14.91    25.70    25.71
+imported/leipzig/ing [count]                            34.31    33.91     8.40    35.70    36.42
+imported/leipzig/ing-whitespace [count]                 19.60    47.11     6.75    35.18    35.26
+imported/leipzig/awyer-inn [count]                      31.89    44.86   262.13    31.20    31.14
+imported/leipzig/quotes-bounded [count]                  5.17    27.33    10.27    14.90    15.70
+imported/leipzig/non-ascii-alternate [count]            11.59    22.23     0.33    10.86    10.85
+imported/leipzig/math-symbols [count]                    6.48    22.72     8.27    16.30    16.32
+imported/leipzig/bounded-strings-ending-z [count-...   333.86    47.18     5.41    29.39    29.33
+imported/lh3lh3-reb/uri [grep]                          54.58    51.78    11.96    22.78    20.35
+imported/lh3lh3-reb/email [grep]                        81.70    46.40    14.15    26.04    22.52
+imported/lh3lh3-reb/date [grep]                         13.51    34.27    11.02    15.38    15.43
+imported/lh3lh3-reb/uri-or-email [grep]                125.93    87.46      ERR    26.33    22.73
+imported/mariomka/email [count]                         42.59    32.82     8.22    30.92    30.92
+imported/mariomka/uri [count]                           25.04    32.55     6.44    23.10    23.12
+imported/mariomka/ip [count]                            25.70    53.69    65.77    16.66    16.66
+opt/backtrack/words-english [grep-captures]             30.05    60.84    50.88    37.84    37.70
+opt/reverse-suffix/unsound-leftmost-first [count]       72.75    83.25    41.50    83.25   239.50
+opt/reverse-suffix/unsound-start-literal-order-mi...    31.25    93.75   312.50    83.50   250.00
+reported/i1095-word-repetition/unicode-compile [c...     7.49  2329.59    51.92    26.53    26.86
+reported/i1095-word-repetition/unicode-search [co...     8.46  2217.93    21.64    26.37    26.86
+reported/i1095-word-repetition/ascii-compile [com...    18.39  1256.67    13.34     7.48     6.18
+reported/i1095-word-repetition/ascii-search [coun...    18.39  1201.17    13.02     7.65     7.48
+reported/i13-subset-regex/original-ascii [count]        42.94    80.16     7.38    42.63    42.74
+reported/i13-subset-regex/original-unicode [count]      42.61    80.28     7.40    42.58    42.68
+reported/i13-subset-regex/big-ascii [count]             51.97    91.16    16.55    61.89    61.92
+reported/i13-subset-regex/big-unicode [count]           52.08    91.49    16.60    62.66    62.24
+reported/i13-subset-regex/huge-ascii [count]            62.10    97.98    21.31    98.59    98.46
+reported/i13-subset-regex/huge-unicode [count]          62.09    97.92    21.31    98.51    98.34
+reported/i13-subset-regex/huge-ascii-nosuffixlit ...    62.11    97.87    21.25    98.63    98.27
+reported/i13-subset-regex/huge-unicode-nosuffixli...    61.95    97.96    21.25    98.63    98.40
+slow/quadratic-haystack-1x [count]                     621.67  1639.59  1352.92   320.41   767.50
+slow/quadratic-haystack-2x [count]                    1227.50  3213.54  2510.42   627.08  1463.75
 test/dot/default-new-line [count]                       83.00   125.00   167.00   125.00   375.00
-test/dot/default-carriage-return [count]                83.00  250.00* 1042.00*  292.00*  875.00*
-test/func/leftmost-first [count-spans]                  53.57    71.43    53.57   119.14   113.14
-test/func/dollar-only-matches-end [count]              771.00  520.50*  1250.00  520.50*  395.50*
-test/func/non-greedy [count]                           528.00   388.67   583.33   444.67  1305.67
-test/model/count [count]                                19.14    49.54   171.19    18.00   148.65
-test/model/count-spans [count-spans]                    49.54   131.76   288.30    57.43   291.68
-test/model/count-captures [count-captures]              32.65    88.95    74.32    33.78   182.43
-test/model/grep [grep]                                  38.46    67.31   214.77    60.92   144.23
-test/model/grep-captures [grep-captures]                62.50   241.65   154.15   110.40   343.75
-test/model/compile [compile]                            40.54   119.38   265.78    47.30   283.78
-test/unicode/case/ascii-only [count]                   208.00  292.00*   250.00  375.00*  958.00*
-test/unicode/case/ascii-with-unicode [count]           458.00   250.00  250.00*   375.00   958.00
-test/unicode/case/unicode [count]                      250.00   416.00  1084.00   375.00  1000.00
-test/unicode/decimal/ascii-only [count]                334.00   417.00   542.00   458.00   875.00
-test/unicode/decimal/unicode [count]                   291.00  167.00*  208.00*   375.00  1042.00
-test/unicode/letter/pL-matches-bmp-delta [count]       125.00   292.00      ERR   375.00  1041.00
-test/unicode/letter/pLbraced-matches-bmp-delta [c...   167.00   250.00  1625.00   416.00  1125.00
-test/unicode/letter/pLbraced-matches-nonbmp-delta...   250.00   270.50 2562.50*   208.00  2521.00
-test/unicode/utf8/dot-matches-byte [count]             125.00   250.00 1041.50*   187.50   521.00
-test/unicode/utf8/dot-matches-codepoint [count]         62.50   166.50 1041.50*   187.50   520.50
-test/unicode/whitespace/ascii-only [count]              84.00   167.00   250.00   208.00   417.00
-test/unicode/whitespace/unicode [count]                542.00  417.00*  625.00*   833.00  2042.00
-test/unicode/word-boundary/ascii-only [count]          292.00   333.00   875.00  1000.00   917.00
-test/unicode/word-boundary/unicode-alphabetic [co...   375.00  375.00*  875.00*  1292.00  1209.00
-test/unicode/word-boundary/unicode-join-control [...  2125.00  166.00*  416.00*  375.00*  291.00*
-test/unicode/word-boundary/unicode-mark [count]       1833.00  167.00*  375.00*   500.00   500.00
-test/unicode/word-boundary/unicode-decimal-number...  3459.00  375.00* 1084.00*  1042.00   958.00
-test/unicode/word-boundary/unicode-connector-punc...  1542.00  166.00*  375.00*   500.00   500.00
-test/unicode/word/ascii-only [count]                   125.00   166.00   291.00   208.00   417.00
-test/unicode/word/unicode-alphabetic [count]           541.00  459.00*  625.00*   833.00  2250.00
-test/unicode/word/unicode-join-control [count]        1041.00  458.00*  625.00*  583.00* 8458.00*
-test/unicode/word/unicode-mark [count]                 833.00  458.00*  625.00*   875.00  2250.00
-test/unicode/word/unicode-decimal-number [count]       375.00  167.00*  292.00*   416.00  2417.00
-test/unicode/word/unicode-connector-punctuation [...   333.00  167.00*  292.00*   375.00  2750.00
-unicode/overlapping-words/ascii [grep-captures]        326.75   742.05   318.24    52.93    29.41
-unicode/overlapping-words/english [grep-captures]      198.26   760.50   318.96    49.26    50.13
-unicode/overlapping-words/russian [grep-captures]      151.35  1152.22  1901.03    59.61    58.66
+test/dot/default-carriage-return [count]                83.00  208.00*  875.00*   166.00   333.00
+test/func/leftmost-first [count-spans]                  41.71   101.14    41.57    89.29   160.71
+test/func/dollar-only-matches-end [count]              541.50  312.50*  1041.50  1354.00  1333.00
+test/func/non-greedy [count]                           389.00   416.67   222.00   486.33   583.33
+test/model/count [count]                                18.00    48.41   140.76    27.03   108.11
+test/model/count-spans [count-spans]                    24.78    57.43   152.03    38.30   119.38
+test/model/count-captures [count-captures]              34.92    83.35    58.57    42.78   136.27
+test/model/grep [grep]                                  32.08    89.69   176.31    86.54   125.00
+test/model/grep-captures [grep-captures]                52.10   156.25   116.70   150.00   306.25
+test/model/compile [compile]                            14.65    40.54    75.46    19.14   102.46
+test/unicode/case/ascii-only [count]                   167.00  250.00*   208.00   166.00   375.00
+test/unicode/case/ascii-with-unicode [count]          1000.00   625.00  541.00*  1041.00  2375.00
+test/unicode/case/unicode [count]                      208.00   375.00   958.00   416.00   875.00
+test/unicode/decimal/ascii-only [count]                167.00   125.00   167.00   166.00   416.00
+test/unicode/decimal/unicode [count]                   250.00  125.00*  167.00*   375.00   958.00
+test/unicode/letter/pL-matches-bmp-delta [count]       125.00   208.00      ERR   375.00   875.00
+test/unicode/letter/pLbraced-matches-bmp-delta [c...   166.00   208.00  1250.00   334.00   916.00
+test/unicode/letter/pLbraced-matches-nonbmp-delta...   146.00   187.50 2125.00*   437.50  2062.50
+test/unicode/utf8/dot-matches-byte [count]              62.50   125.00  895.50*   479.00   458.50
+test/unicode/utf8/dot-matches-codepoint [count]         62.50   125.00  895.50*   479.50   458.00
+test/unicode/whitespace/ascii-only [count]              83.00   125.00   208.00   458.00   375.00
+test/unicode/whitespace/unicode [count]                250.00  167.00*  208.00*   417.00   875.00
+test/unicode/word-boundary/ascii-only [count]          208.00   125.00   292.00  1000.00   958.00
+test/unicode/word-boundary/unicode-alphabetic [co...   166.00  125.00*  291.00*  1167.00  1166.00
+test/unicode/word-boundary/unicode-join-control [...  1791.00  125.00*  292.00*  1125.00  1083.00
+test/unicode/word-boundary/unicode-mark [count]       1917.00  166.00*  292.00*  1041.00  1041.00
+test/unicode/word-boundary/unicode-decimal-number...  1583.00  125.00*  292.00*  1041.00  1000.00
+test/unicode/word-boundary/unicode-connector-punc...  1333.00   83.00*  291.00*   500.00   500.00
+test/unicode/word/ascii-only [count]                    83.00   125.00   208.00   208.00   375.00
+test/unicode/word/unicode-alphabetic [count]           125.00  125.00*  208.00*   375.00   917.00
+test/unicode/word/unicode-join-control [count]         250.00  125.00*  208.00*   375.00  2000.00
+test/unicode/word/unicode-mark [count]                 291.00  125.00*  208.00*   375.00   875.00
+test/unicode/word/unicode-decimal-number [count]       250.00   83.00*  208.00*   375.00  1833.00
+test/unicode/word/unicode-connector-punctuation [...   250.00  125.00*  208.00*   375.00  2000.00
+unicode/overlapping-words/ascii [grep-captures]        219.52   533.75   235.19    31.92    23.45
+unicode/overlapping-words/english [grep-captures]      147.52   530.07   233.68    32.04    32.19
+unicode/overlapping-words/russian [grep-captures]      119.54   890.89  1626.73    46.29    46.80
 
 ── COMPILE ms ────────────────────────────────────────────────────────────────
 scenario                                                   jur      re2j    reggie        vm       asm
-curated/01-literal/sherlock-en                             12       11      139       35       11
-curated/01-literal/sherlock-casei-en                        0        0       29      261       11
-curated/01-literal/sherlock-ru                              0        0        2        8        7
-curated/01-literal/sherlock-casei-ru                        0        0        6        5        7
-curated/01-literal/sherlock-zh                              0        0        1        2        3
-curated/02-literal-alternate/sherlock-en                    0        0        8        5        7
-curated/02-literal-alternate/sherlock-casei-en              0        0       13        3        5
-curated/02-literal-alternate/sherlock-ru                    0        0        2        4        6
-curated/02-literal-alternate/sherlock-casei-ru              0        0        5        5        6
-curated/02-literal-alternate/sherlock-zh                    0        0        1        3        2
-curated/04-ruff-noqa/real                                   1        1      ERR       12        8
-curated/04-ruff-noqa/tweaked                                0        0      ERR       10       11
-curated/05-lexer-veryl/single                               1        3       28      682      361
-curated/06-cloud-flare-redos/original                       2        0      235      124      133
-curated/06-cloud-flare-redos/simplified-short               2        0        3        1        5
-curated/06-cloud-flare-redos/simplified-long                3        0        0        2        6
-curated/07-unicode-character-data/parse-line                0        0        6        8        5
-curated/08-words/all-english                                0        0        0        2        1
-curated/08-words/all-russian                                2        0        0        5        6
-curated/08-words/long-english                               0        0        1        3        1
-curated/08-words/long-russian                               0        0        1       15       14
-curated/09-aws-keys/quick                                   0        0        2        3        2
-curated/10-bounded-repeat/letters-en                        0        0        6        1        2
-curated/10-bounded-repeat/letters-ru                        0        0        3       15       14
-curated/10-bounded-repeat/capitals                          0        1       23       29       31
-curated/11-unstructured-to-json/extract                     0        0        1       56       42
-curated/12-dictionary/single                               11       48      ERR      536      502
-curated/14-quadratic/1x                                     0        0        3        2        2
+curated/01-literal/sherlock-en                              3        4       49       25        5
+curated/01-literal/sherlock-casei-en                        0        0       10        2        4
+curated/01-literal/sherlock-ru                              0        0        0       14        3
+curated/01-literal/sherlock-casei-ru                        0        0        2      105        5
+curated/01-literal/sherlock-zh                              0        0        0        1        1
+curated/02-literal-alternate/sherlock-en                    0        0        5        2        2
+curated/02-literal-alternate/sherlock-casei-en              0        0        7        2        3
+curated/02-literal-alternate/sherlock-ru                    0        0        1        2        3
+curated/02-literal-alternate/sherlock-casei-ru              0        0        3        2        2
+curated/02-literal-alternate/sherlock-zh                    0        0        1        1        1
+curated/04-ruff-noqa/real                                   0        0      ERR        5        2
+curated/04-ruff-noqa/tweaked                                0        0      ERR        1        1
+curated/05-lexer-veryl/single                               0        1       12      410      208
+curated/06-cloud-flare-redos/original                       0        0       64       11        9
+curated/06-cloud-flare-redos/simplified-short               0        0        1        1        1
+curated/06-cloud-flare-redos/simplified-long                0        0        0        0        1
+curated/07-unicode-character-data/parse-line                0        0        3        3        1
+curated/08-words/all-english                                0        0        0        1        0
+curated/08-words/all-russian                                1        0        0        3        4
+curated/08-words/long-english                               0        0        0        1        0
+curated/08-words/long-russian                               0        0        0        7        8
+curated/09-aws-keys/quick                                   0        0        1        1        1
+curated/10-bounded-repeat/letters-en                        0        0        2        1        1
+curated/10-bounded-repeat/letters-ru                        0        0        2        8        7
+curated/10-bounded-repeat/capitals                          0        0       11       15        9
+curated/11-unstructured-to-json/extract                     0        0        0        9        7
+curated/12-dictionary/single                                2       23      ERR      235      188
+curated/14-quadratic/1x                                     0        0        1        1        1
 curated/14-quadratic/2x                                     0        0        0        0        1
-curated/14-quadratic/10x                                    0        0        0        1        3
-imported/leipzig/twain                                      0        0        1        0        0
-imported/leipzig/twain-insensitive                          0        0        1        0        1
-imported/leipzig/shing                                      0        0        1        1        1
-imported/leipzig/huck-saw                                   0        0        1        2        3
-imported/leipzig/word-ending-nn                             9        0        2        3        2
-imported/leipzig/certain-long-strings-ending-x              1        0        9        2        2
-imported/leipzig/tom-sawyer-huckle-finn                     2        1       14        5        2
-imported/leipzig/tom-sawyer-huckle-fin-insensitive          1        0        7        2        3
-imported/leipzig/tom-sawyer-huckle-fin-prefix-short         2        5       12        6        5
-imported/leipzig/tom-sawyer-huckle-fin-prefix-long          1        1       10       10       13
-imported/leipzig/tom-river                                  1        0        5        5        8
-imported/leipzig/ing                                        0        0        7        2        2
-imported/leipzig/ing-whitespace                             0        0        6        2        2
-imported/leipzig/awyer-inn                                  1        0       14        7        4
-imported/leipzig/quotes-bounded                             1        0       14        6       18
-imported/leipzig/non-ascii-alternate                        1        2       11       11       13
-imported/leipzig/math-symbols                               0        0        6        5        3
-imported/leipzig/bounded-strings-ending-z                   0        0        4        4        4
-imported/lh3lh3-reb/uri                                     1        0        2        4        1
-imported/lh3lh3-reb/email                                   3        2       15        3       10
-imported/lh3lh3-reb/date                                    0        0        2        2        2
-imported/lh3lh3-reb/uri-or-email                            0        0      ERR        4        2
-imported/mariomka/email                                     5        0       17        2        3
-imported/mariomka/uri                                       2        0       16        7        2
-imported/mariomka/ip                                        0        0        3        1        1
-opt/backtrack/words-english                                 0        0        1        3        1
-opt/reverse-suffix/unsound-leftmost-first                   0        0        0        1        1
-opt/reverse-suffix/unsound-start-literal-order-mi...        0        0        1        1        1
-reported/i1095-word-repetition/unicode-compile              0        0        9      638      653
-reported/i1095-word-repetition/unicode-search               1        0        0      612      660
-reported/i1095-word-repetition/ascii-compile                0        0        2       21       21
-reported/i1095-word-repetition/ascii-search                 0        0        0       14       14
-reported/i13-subset-regex/original-ascii                    0        0        0        1        1
-reported/i13-subset-regex/original-unicode                  1        0        0        7        2
-reported/i13-subset-regex/big-ascii                         6        0        5        1        1
-reported/i13-subset-regex/big-unicode                       2        1        0       10        3
-reported/i13-subset-regex/huge-ascii                        1        0       13        3        4
-reported/i13-subset-regex/huge-unicode                      1        0        0        5        4
-reported/i13-subset-regex/huge-ascii-nosuffixlit            4        0        4        2        2
-reported/i13-subset-regex/huge-unicode-nosuffixlit          1        0        0        8        3
+curated/14-quadratic/10x                                    0        0        0        0        1
+imported/leipzig/twain                                      0        0        0        0        0
+imported/leipzig/twain-insensitive                          0        0        0        0        0
+imported/leipzig/shing                                      0        0        0        0        0
+imported/leipzig/huck-saw                                   0        0        0        0        0
+imported/leipzig/word-ending-nn                             0        0        0        0        0
+imported/leipzig/certain-long-strings-ending-x              0        0        1        1        1
+imported/leipzig/tom-sawyer-huckle-finn                     0        0        1        0        0
+imported/leipzig/tom-sawyer-huckle-fin-insensitive          0        0        1        1        0
+imported/leipzig/tom-sawyer-huckle-fin-prefix-short         0        0        1       57        2
+imported/leipzig/tom-sawyer-huckle-fin-prefix-long          0        0        2        2        2
+imported/leipzig/tom-river                                  0        0        2        2        2
+imported/leipzig/ing                                        0        0        0        0        0
+imported/leipzig/ing-whitespace                             0        0        3        1        2
+imported/leipzig/awyer-inn                                  0        0        1        1        0
+imported/leipzig/quotes-bounded                             0        0        5        1        3
+imported/leipzig/non-ascii-alternate                        0        0        0        1        0
+imported/leipzig/math-symbols                               0        0        1        0        1
+imported/leipzig/bounded-strings-ending-z                   0        0        0        2        2
+imported/lh3lh3-reb/uri                                     0        0        1        1        0
+imported/lh3lh3-reb/email                                   0        0        2        1        0
+imported/lh3lh3-reb/date                                    0        0        0        1        0
+imported/lh3lh3-reb/uri-or-email                            0        0      ERR        2        1
+imported/mariomka/email                                     0        0        1        1        0
+imported/mariomka/uri                                       0        0        1        1        1
+imported/mariomka/ip                                        0        0        1        0        1
+opt/backtrack/words-english                                 0        0        0        1        0
+opt/reverse-suffix/unsound-leftmost-first                   0        0        0        1        0
+opt/reverse-suffix/unsound-start-literal-order-mi...        0        0        0        0        0
+reported/i1095-word-repetition/unicode-compile              0        0        5      370      362
+reported/i1095-word-repetition/unicode-search               0        0        0      356      356
+reported/i1095-word-repetition/ascii-compile                0        0        1        6        6
+reported/i1095-word-repetition/ascii-search                 0        0        0        6        6
+reported/i13-subset-regex/original-ascii                    0        0        0        0        0
+reported/i13-subset-regex/original-unicode                  0        0        0        1        1
+reported/i13-subset-regex/big-ascii                         0        0        1        0        0
+reported/i13-subset-regex/big-unicode                       0        0        0        1        1
+reported/i13-subset-regex/huge-ascii                        0        0        1        1        1
+reported/i13-subset-regex/huge-unicode                      0        0        0        1        2
+reported/i13-subset-regex/huge-ascii-nosuffixlit            0        0        1        1        1
+reported/i13-subset-regex/huge-unicode-nosuffixlit          0        0        0        1        2
 slow/quadratic-haystack-1x                                  0        0        0        2        1
-slow/quadratic-haystack-2x                                  0        0        0        1        1
-test/dot/default-new-line                                   0        0        1        0        0
+slow/quadratic-haystack-2x                                  0        0        0        0        0
+test/dot/default-new-line                                   0        0        0        0        0
 test/dot/default-carriage-return                            0        0        0        0        0
 test/func/leftmost-first                                    0        0        0        0        0
-test/func/dollar-only-matches-end                           0        0        3        1        0
+test/func/dollar-only-matches-end                           0        0        1        0        0
 test/func/non-greedy                                        0        0        0        0        1
-test/model/count                                            0        0        2        2        1
-test/model/count-spans                                      1        0        0        0        1
+test/model/count                                            0        0        0        0        0
+test/model/count-spans                                      0        0        0        0        0
 test/model/count-captures                                   0        0        0        0        0
-test/model/grep                                             0        0        1        0        0
-test/model/grep-captures                                    0        0        0        1        0
+test/model/grep                                             0        0        0        0        0
+test/model/grep-captures                                    0        0        0        0        0
 test/model/compile                                          0        0        0        0        0
-test/unicode/case/ascii-only                                2        1        0        0        1
-test/unicode/case/ascii-with-unicode                        0        0        1        3        1
-test/unicode/case/unicode                                   0        0        0        1        2
-test/unicode/decimal/ascii-only                             0        0        1        1        1
-test/unicode/decimal/unicode                                0        0        0        2        2
-test/unicode/letter/pL-matches-bmp-delta                    0        0      ERR        5        7
-test/unicode/letter/pLbraced-matches-bmp-delta              0        0       11        4        9
-test/unicode/letter/pLbraced-matches-nonbmp-delta           0        0        0        2        6
-test/unicode/utf8/dot-matches-byte                          0        0        0        2        1
-test/unicode/utf8/dot-matches-codepoint                     0        0        0        0        1
+test/unicode/case/ascii-only                                0        0        0        0        0
+test/unicode/case/ascii-with-unicode                        0        0        0        1        0
+test/unicode/case/unicode                                   0        0        0        0        0
+test/unicode/decimal/ascii-only                             0        0        0        0        0
+test/unicode/decimal/unicode                                0        0        0        0        1
+test/unicode/letter/pL-matches-bmp-delta                    0        0      ERR        1        3
+test/unicode/letter/pLbraced-matches-bmp-delta              0        0        7        1        3
+test/unicode/letter/pLbraced-matches-nonbmp-delta           0        0        0        1        3
+test/unicode/utf8/dot-matches-byte                          0        0        0        0        0
+test/unicode/utf8/dot-matches-codepoint                     0        0        0        0        0
 test/unicode/whitespace/ascii-only                          0        0        0        0        0
-test/unicode/whitespace/unicode                             0        0        0        1        2
-test/unicode/word-boundary/ascii-only                       1        0        1        1        0
-test/unicode/word-boundary/unicode-alphabetic               0        0        0        1        1
-test/unicode/word-boundary/unicode-join-control             0        0        0        2        1
-test/unicode/word-boundary/unicode-mark                     0        0        0        1        1
-test/unicode/word-boundary/unicode-decimal-number           0        0        0        1        2
-test/unicode/word-boundary/unicode-connector-punc...        1        0        2        1        1
-test/unicode/word/ascii-only                                0        0        0        1        0
-test/unicode/word/unicode-alphabetic                        0        0        0        2        8
-test/unicode/word/unicode-join-control                      1        0        0        3        6
-test/unicode/word/unicode-mark                              0        0        0        6        6
-test/unicode/word/unicode-decimal-number                    0        0        0        4        6
-test/unicode/word/unicode-connector-punctuation             0        0        0        2        5
-unicode/overlapping-words/ascii                             0        1        4        2        1
-unicode/overlapping-words/english                           0        0      529       59       74
-unicode/overlapping-words/russian                           0        0        0       55       59
+test/unicode/whitespace/unicode                             0        0        0        0        0
+test/unicode/word-boundary/ascii-only                       0        0        0        0        0
+test/unicode/word-boundary/unicode-alphabetic               0        0        0        0        0
+test/unicode/word-boundary/unicode-join-control             0        0        0        0        0
+test/unicode/word-boundary/unicode-mark                     0        0        0        0        0
+test/unicode/word-boundary/unicode-decimal-number           0        0        0        0        0
+test/unicode/word-boundary/unicode-connector-punc...        0        0        0        0        0
+test/unicode/word/ascii-only                                0        0        0        0        0
+test/unicode/word/unicode-alphabetic                        0        0        0        1        4
+test/unicode/word/unicode-join-control                      0        0        0        1        4
+test/unicode/word/unicode-mark                              0        0        0        1        4
+test/unicode/word/unicode-decimal-number                    0        0        0        1        4
+test/unicode/word/unicode-connector-punctuation             0        0        0        1        4
+unicode/overlapping-words/ascii                             0        0        2        1        1
+unicode/overlapping-words/english                           0        0      313       37       36
+unicode/overlapping-words/russian                           0        0        0       31       30
 
 ── SUMMARY ───────────────────────────────────────────────────────────────────
-geomean scan ratio vs re2j: vm=0.47x  asm=0.69x   (n=110, n=110)
-geomean scan ratio vs jur : vm=0.76x  asm=1.11x   (n=110, n=110)
+geomean scan ratio vs re2j: vm=0.63x  asm=0.86x   (n=110, n=110)
+geomean scan ratio vs jur : vm=0.99x  asm=1.34x   (n=110, n=110)
 worst 10 vm  vs re2j (ours slower = ratio > 1):
-    3.45x  test/unicode/word-boundary/unicode-alphabetic       ours=     1292 ns  theirs=      375 ns
-    3.10x  curated/08-words/all-russian                        ours=  5074917 ns  theirs=  1638583 ns
-    3.01x  test/unicode/word-boundary/unicode-connector-pu...  ours=      500 ns  theirs=      166 ns
-    3.00x  test/unicode/word-boundary/ascii-only               ours=     1000 ns  theirs=      333 ns
-    2.99x  test/unicode/word-boundary/unicode-mark             ours=      500 ns  theirs=      167 ns
-    2.78x  test/unicode/word-boundary/unicode-decimal-number   ours=     1042 ns  theirs=      375 ns
-    2.49x  test/unicode/word/unicode-decimal-number            ours=      416 ns  theirs=      167 ns
-    2.26x  test/unicode/word-boundary/unicode-join-control     ours=      375 ns  theirs=      166 ns
-    2.25x  test/unicode/decimal/unicode                        ours=      375 ns  theirs=      167 ns
-    2.25x  test/unicode/word/unicode-connector-punctuation     ours=      375 ns  theirs=      167 ns
+    9.34x  test/unicode/word-boundary/unicode-alphabetic       ours=     1167 ns  theirs=      125 ns
+    9.00x  test/unicode/word-boundary/unicode-join-control     ours=     1125 ns  theirs=      125 ns
+    8.97x  curated/08-words/all-russian                        ours=  9714917 ns  theirs=  1082875 ns
+    8.33x  test/unicode/word-boundary/unicode-decimal-number   ours=     1041 ns  theirs=      125 ns
+    8.00x  test/unicode/word-boundary/ascii-only               ours=     1000 ns  theirs=      125 ns
+    6.27x  test/unicode/word-boundary/unicode-mark             ours=     1041 ns  theirs=      166 ns
+    6.02x  test/unicode/word-boundary/unicode-connector-pu...  ours=      500 ns  theirs=       83 ns
+    5.17x  curated/08-words/long-russian                       ours=  5512458 ns  theirs=  1066125 ns
+    4.52x  test/unicode/word/unicode-decimal-number            ours=      375 ns  theirs=       83 ns
+    4.33x  test/func/dollar-only-matches-end                   ours=     2708 ns  theirs=      625 ns
 worst 10 asm vs re2j (ours slower = ratio > 1):
-   18.47x  test/unicode/word/unicode-join-control              ours=     8458 ns  theirs=      458 ns
-   16.47x  test/unicode/word/unicode-connector-punctuation     ours=     2750 ns  theirs=      167 ns
-   14.47x  test/unicode/word/unicode-decimal-number            ours=     2417 ns  theirs=      167 ns
-    9.32x  test/unicode/letter/pLbraced-matches-nonbmp-delta   ours=     5042 ns  theirs=      541 ns
-    6.24x  test/unicode/decimal/unicode                        ours=     1042 ns  theirs=      167 ns
-    4.91x  test/unicode/word/unicode-mark                      ours=     2250 ns  theirs=      458 ns
-    4.90x  test/unicode/word/unicode-alphabetic                ours=     2250 ns  theirs=      459 ns
-    4.90x  test/unicode/whitespace/unicode                     ours=     2042 ns  theirs=      417 ns
-    4.50x  test/unicode/letter/pLbraced-matches-bmp-delta      ours=     1125 ns  theirs=      250 ns
-    3.83x  test/unicode/case/ascii-with-unicode                ours=      958 ns  theirs=      250 ns
+   22.08x  test/unicode/word/unicode-decimal-number            ours=     1833 ns  theirs=       83 ns
+   16.00x  test/unicode/word/unicode-join-control              ours=     2000 ns  theirs=      125 ns
+   16.00x  test/unicode/word/unicode-connector-punctuation     ours=     2000 ns  theirs=      125 ns
+   11.00x  test/unicode/letter/pLbraced-matches-nonbmp-delta   ours=     4125 ns  theirs=      375 ns
+    9.33x  test/unicode/word-boundary/unicode-alphabetic       ours=     1166 ns  theirs=      125 ns
+    8.97x  curated/08-words/all-russian                        ours=  9713958 ns  theirs=  1082875 ns
+    8.66x  test/unicode/word-boundary/unicode-join-control     ours=     1083 ns  theirs=      125 ns
+    8.00x  test/unicode/word-boundary/unicode-decimal-number   ours=     1000 ns  theirs=      125 ns
+    7.66x  test/unicode/decimal/unicode                        ours=      958 ns  theirs=      125 ns
+    7.66x  test/unicode/word-boundary/ascii-only               ours=      958 ns  theirs=      125 ns
 worst 10 vm  vs jur (ours slower = ratio > 1):
-    7.33x  reported/i1095-word-repetition/unicode-compile      ours=    37584 ns  theirs=     5125 ns
-    5.68x  reported/i1095-word-repetition/unicode-search       ours=    34333 ns  theirs=     6042 ns
-    4.56x  curated/10-bounded-repeat/letters-ru                ours= 20259916 ns  theirs=  4441458 ns
-    3.52x  test/dot/default-carriage-return                    ours=      292 ns  theirs=       83 ns
-    3.45x  test/unicode/word-boundary/unicode-alphabetic       ours=     1292 ns  theirs=      375 ns
-    3.42x  test/unicode/word-boundary/ascii-only               ours=     1000 ns  theirs=      292 ns
-    3.00x  test/unicode/letter/pL-matches-bmp-delta            ours=      375 ns  theirs=      125 ns
-    3.00x  test/unicode/utf8/dot-matches-codepoint             ours=      375 ns  theirs=      125 ns
-    2.81x  curated/01-literal/sherlock-casei-en                ours= 17879084 ns  theirs=  6372750 ns
-    2.64x  imported/leipzig/tom-river                          ours=576645333 ns  theirs=218026000 ns
+    7.67x  test/unicode/utf8/dot-matches-codepoint             ours=      959 ns  theirs=      125 ns
+    7.66x  test/unicode/utf8/dot-matches-byte                  ours=      958 ns  theirs=      125 ns
+    7.03x  test/unicode/word-boundary/unicode-alphabetic       ours=     1167 ns  theirs=      166 ns
+    5.82x  imported/leipzig/twain-insensitive                  ours=342413875 ns  theirs= 58851042 ns
+    5.52x  test/unicode/whitespace/ascii-only                  ours=      458 ns  theirs=       83 ns
+    5.30x  curated/08-words/all-russian                        ours=  9714917 ns  theirs=  1832750 ns
+    4.81x  test/unicode/word-boundary/ascii-only               ours=     1000 ns  theirs=      208 ns
+    4.41x  curated/01-literal/sherlock-casei-en                ours= 11504833 ns  theirs=  2606875 ns
+    3.54x  reported/i1095-word-repetition/unicode-compile      ours=     6791 ns  theirs=     1917 ns
+    3.45x  curated/08-words/all-english                        ours=  7355500 ns  theirs=  2135041 ns
 worst 10 asm vs jur (ours slower = ratio > 1):
-   10.54x  test/dot/default-carriage-return                    ours=      875 ns  theirs=       83 ns
-   10.08x  test/unicode/letter/pLbraced-matches-nonbmp-delta   ours=     5042 ns  theirs=      500 ns
-    8.33x  test/unicode/letter/pL-matches-bmp-delta            ours=     1041 ns  theirs=      125 ns
-    8.33x  test/unicode/utf8/dot-matches-codepoint             ours=     1041 ns  theirs=      125 ns
-    8.26x  test/unicode/word/unicode-connector-punctuation     ours=     2750 ns  theirs=      333 ns
-    8.12x  test/unicode/word/unicode-join-control              ours=     8458 ns  theirs=     1041 ns
-    7.77x  test/model/count                                    ours=     5500 ns  theirs=      708 ns
-    7.00x  test/model/compile                                  ours=    10500 ns  theirs=     1500 ns
-    6.74x  test/unicode/letter/pLbraced-matches-bmp-delta      ours=     1125 ns  theirs=      167 ns
-    6.70x  reported/i1095-word-repetition/unicode-search       ours=    40459 ns  theirs=     6042 ns
+   14.13x  test/unicode/letter/pLbraced-matches-nonbmp-delta   ours=     4125 ns  theirs=      292 ns
+    8.00x  opt/reverse-suffix/unsound-start-literal-order-...  ours=     1000 ns  theirs=      125 ns
+    8.00x  test/unicode/word/unicode-join-control              ours=     2000 ns  theirs=      250 ns
+    8.00x  test/unicode/word/unicode-connector-punctuation     ours=     2000 ns  theirs=      250 ns
+    7.34x  test/unicode/utf8/dot-matches-byte                  ours=      917 ns  theirs=      125 ns
+    7.34x  test/unicode/word/unicode-alphabetic                ours=      917 ns  theirs=      125 ns
+    7.33x  test/unicode/word/unicode-decimal-number            ours=     1833 ns  theirs=      250 ns
+    7.33x  test/unicode/utf8/dot-matches-codepoint             ours=      916 ns  theirs=      125 ns
+    7.02x  test/unicode/word-boundary/unicode-alphabetic       ours=     1166 ns  theirs=      166 ns
+    7.00x  test/unicode/letter/pL-matches-bmp-delta            ours=      875 ns  theirs=      125 ns
 

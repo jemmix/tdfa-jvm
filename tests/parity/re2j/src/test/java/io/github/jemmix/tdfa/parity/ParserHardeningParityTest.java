@@ -19,7 +19,7 @@ import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
  * 4. repeat-count cap / ASCII-digit braces / group-name validity / hex
  *    overflow messages (clean errors, never a raw NumberFormatException
  *    or a silent Arabic-Indic-digit misparse).
- * All expectations verified against vendored re2j 1.8.
+ * All expectations verified against the vendored re2j oracle.
  *
  * <p>Jur twins: the scoped-flag semantics and most malformed rejections
  * are shared with the JDK; the documented divergences pin as such — the
