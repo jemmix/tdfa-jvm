@@ -150,7 +150,10 @@ class PerFlagReplayTest {
             return "budget-reject (fuzz-scoped compile budget)";
         }
         if (oracle.startsWith("<exception")) {
-            return "oracle-threw";
+            // only the oracle's one limit is a skip (the same rule as the
+            // soak's jurLaneDomain); any other class is unexplained
+            String domain = DifferentialFuzzer.Results.oracleExceptionDomain(oracle, DifferentialFuzzer.JUR_LEAKS);
+            return domain;
         }
         if (CampaignFuzzer.sameSkeleton(oracle, vm) && CampaignFuzzer.leakedRestartSpan(oracle, vm)) {
             return "restart-tag-leak";
