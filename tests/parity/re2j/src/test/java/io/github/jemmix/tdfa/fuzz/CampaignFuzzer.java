@@ -352,8 +352,9 @@ public final class CampaignFuzzer {
             // compiles the tdfa side through the re2j surface, whose
             // deliberate literal-brace reading of \b{g} cannot be compared
             // against the oracle's grapheme semantics (\X both-rejects,
-            // \b{g} both-accept with different meanings) — the JUR lane
-            // and the soak's graphemes-unsupported skip own the family.
+            // \b{g} both-accept with different meanings) — the soak's JUR
+            // lane owns the family: the jur facade answers these shapes,
+            // compared hard.
             counts.soft("SKIP_GRAPHEME_UNSUPPORTED");
             return;
         }
@@ -1554,10 +1555,13 @@ public final class CampaignFuzzer {
             return;
         }
         if (DifferentialFuzzer.graphemeConstruct(c.pattern())) {
-            // generator v5's grapheme family: a syntax-rejecting shape
-            // (the jur lane) or a literal-brace re2j read — never a
-            // budget question, and the shrunk knobs must not be asked to
-            // explain its compiles.
+            // generator v5's grapheme family: on the RE2J lane a syntax
+            // reject (\X) or a literal-brace read (\b{g}) — never a budget
+            // question. On the JUR lane \X compiles and can be
+            // budget-rejected, but its protocol is not at parity with the
+            // oracle yet, and the accept path below files a protocol
+            // divergence as a HARD BUDGET_MISMATCH — so the family skips
+            // wholesale on both lanes until the engine rows land (TODO.md).
             counts.ok();
             return;
         }

@@ -349,11 +349,12 @@ class JurApiParityTest {
      * unset side): java reads a {@code {'} directly after
      * {@code \b}/{@code \B} as its boundary-type clause
      * ({@code \b{g}}, {@code \b{gc}=…}) or an illegal repetition — never
-     * a literal brace — and this engine has no grapheme support, so the
-     * jur reading rejects every non-quantifier brace there loudly
-     * (before this landing the parser silently read the RE2-lineage
-     * literal there). A digit quantifier ({@code \b{5}}) is legal java
-     * in both readings and passes through.
+     * a literal brace — and the jur reading rejects every non-quantifier
+     * brace there as java does: the clauses the facade does not answer
+     * ({@code \b{gc}=…}; {@code \b{g}} landed) are compile errors on
+     * both sides (before the grapheme landing the parser silently read
+     * the RE2-lineage literal there). A digit quantifier ({@code \b{5}})
+     * is legal java in both readings and passes through.
      */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
