@@ -98,3 +98,57 @@ The `\G`/`\b{g}` landings removed the other historic risk (the
 "needs a submatch predicate" worry): the fork rule resolves at
 compile time and needs no runtime state beyond what a plain
 alternation consumes.
+
+## Known defect: the commit fires on the first step
+
+Found 2026-11-30, starting the `\X` atomic lowering (the fuzz triage's
+E1): wrapping `\X`'s translation in `(?>…)` turned the grapheme battery
+and the seeded differential red. The cause is the fork rule itself, and it
+reaches possessive quantifiers too.
+
+The rule commits a fork when the first config carrying its BODY bit
+**steps** on a range, dropping every later config of the fork for that
+range. That is "commit to the first alternative that consumes", which is
+right only when consuming completes the alternative. Java commits to the
+first alternative that **completes**: the body's own alternation is
+explored until the body succeeds, and atomicity only forbids re-entering
+it afterwards.
+
+| pattern | input | JDK 26.0.2 | engine (both tiers) |
+|---|---|---|---|
+| `(?>ab\|a)` | `a` | `[0,1)` | no match |
+| `(?>a*b\|a)c` | `aac` | `[1,3)` | no match |
+| `(?>\r\n\|\r)` | `\r\n\r` | `[0,2)`, `[2,3)` | `[0,2)` |
+| `(?>(?:ab\|a))+c` | `aac` | `[0,3)` | no match |
+| `(?:ab\|a)++c` | `aac` | `[0,3)` | no match |
+| `(?:ab\|a)*+c` | `aac` | `[0,3)` | `[2,3)` |
+| `(?:ab\|a){2,}+c` | `aac` | `[0,3)` | no match |
+
+The last three are possessive quantifiers — the same rule, one front-end
+apart ([possessive-quantifiers.md](possessive-quantifiers.md#known-defect-an-alternation-body)).
+The cells whose first alternative completes on the symbol it consumes stay
+right: `ab|a` and `(ab|a)c` plain, `(?>a|ab)c`, `(?>a+)a`, `a*+`,
+`(?:a|aa)++b`.
+
+**What a fix needs.** Java's body match is the body's first *completing*
+path in its own preference order. When the first alternative steps and then
+dies, the next must run **from the kernel position** — a forward-only
+determinization cannot get that by dropping configs at step time. Either
+the runner holds the lower-priority alternatives at the kernel and
+restarts them there when every higher-priority path of the fork dies
+without completing (position and registers snapshotted at fork entry; the
+state key already carries the fork bits), or the body is resolved
+standalone, like a sub-match. Determinizer, runner and the ASM tier are
+involved. It is its own TODO item, and the `\X` atomic lowering waits for
+it: `\X`'s translation has alternatives that share a first symbol (CRLF
+and a lone CR; an RI pair and a lone RI) and a nested star whose iteration
+starts on symbols its exit also accepts.
+
+## Known defect: Resolve cannot rebuild an Atomic
+
+`Resolve.Frame.resume` rebuilds a node whose child the resolver changed as
+`Concat`, `Alt`, or else a cast to `Repeat`. An `Ast.Atomic` whose child
+changed falls into the cast, so these throw `ClassCastException` at compile
+time on both tiers: `(?>ab|[a])`, `(?>a|[ab])`, `(?>\r\n|[\r\n])`. The fix
+is the missing branch (`new Ast.Atomic(resolved[0])`) and an audit of the
+other child-carrying node kinds the resolver frames.
