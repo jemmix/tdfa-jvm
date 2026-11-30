@@ -51,7 +51,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 ## Engineering
 
 - [ ] Fuzz campaign: budget mode still skips grapheme patterns ([triage](docs/fuzz-jur-2026-11-25.md#f7-the-fuzzer-files-budget-rejects-as-unsupported))
-- [ ] Fuzz generator: draw conjunct-break input ([triage](docs/fuzz-jur-2026-11-25.md#harness))
 - [ ] Complexity review: land recorded removals, simplifications ([review](docs/complexity-review.md))
 - [ ] Namespace move jemmix → tagmaton (gates publish)
 - [ ] First Maven publish
