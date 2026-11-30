@@ -90,3 +90,13 @@ above; the tag cells; the pass-through cells; give-back corners
 rejects (`a++?`, `a*++`); the re2j-facade rejects. The existing
 greedy/lazy batteries stay green bit-identically (possessive is a new
 suffix, not a change to the default readings).
+
+## Known defect: an alternation body
+
+2026-11-30: over a body with alternatives, the fork commits on the first
+alternative that **steps**, not the first that completes — the defect,
+its witnesses and what a fix needs are recorded in
+[atomic-groups.md](atomic-groups.md#known-defect-the-commit-fires-on-the-first-step)
+(`(?:ab|a)++c` on `aac`: the JDK matches `[0,3)`, the engine finds
+nothing). The language cells above all have single-alternative bodies,
+which is why the battery stayed green. A TODO item carries it.
