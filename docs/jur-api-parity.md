@@ -37,7 +37,9 @@ matchers extend it; the JUR facade is the one that claims the family):
   nothing. The probe mirrors what java's nodes record: end-anchor gates
   that held (`$`/`\Z` set both flags, `\z` only hitEnd), word pairs
   merely EVALUATED past the region end (both flags — the failed
-  `a\B`-on-`"xa"` probe is the pinned shape), a walk alive at the
+  `a\B`-on-`"xa"` probe is the pinned shape), the grapheme boundary held
+  at or after its end index (both — java's `GraphemeBound`; nothing at
+  its start index), a walk alive at the
   region end (java's greedy probing), the stop-table quiet-win
   exception (`a|ab` completing at the end sets neither), and java's
   Start-node rule on failure (unanchored searches always scanned to
