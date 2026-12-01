@@ -589,6 +589,54 @@ class JurApiParityTest {
         }
     }
 
+    /** F3's second row (the 2026-11-25 triage): {@code \b{g}}'s start/end
+     *  pair is java's {@code GraphemeBound} pair — keyed on
+     *  {@code transparentBounds} (the region edges when opaque, the text
+     *  edges when transparent), NOT on the anchor bases, which follow
+     *  {@code anchoringBounds}. The two disagree in exactly two combos, as
+     *  mirror images: {@code \b{g}} on {@code "e\u0301xy"} with
+     *  {@code region(1,4)} holds at 1 under anchoring-off/opaque (the region
+     *  start is the node's start index) and at 2 under anchoring-on/
+     *  transparent (there 1 lies inside the cluster {@code "e\u0301"}). The
+     *  engine keyed the pair on the anchor bases and answered the mirror
+     *  image. Whether java's choice of flag is intended is an open question
+     *  under JDK-8394894; parity mirrors it. Spans, {@code lookingAt()} and
+     *  the end flags, all four combos; {@code matches()} only under the
+     *  default combo (it throws under the others — the triage's P3). */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void graphemeBoundaryBasePairFollowsTransparency(RegexEngineFactory f) {
+        String ri = "\uD83C\uDDFA";
+        // [pattern, input, from, to]
+        String[][] cells = {{"\\b{g}", "e\u0301xy", "1", "4"}, {"\\b{g}", "abcd", "1", "4"},
+            {"\\b{g}", "e\u0301", "0", "1"}, {"\\b{g}", ri + ri + "x", "1", "3"}, {"\\b{g}.", ri + ri + "x", "1", "3"},
+            {"\\b{g}a", "xa\u0301y", "1", "4"}, {"a\\b{g}", "za\u0301bc", "1", "5"}, {"\\b{g}", "x", "1", "1"}};
+        boolean[][] combos = {{true, false}, {false, false}, {true, true}, {false, true}};
+        for (String[] c : cells) {
+            int from = Integer.parseInt(c[2]);
+            int to = Integer.parseInt(c[3]);
+            for (boolean[] cb : combos) {
+                String combo = (cb[0] ? "a" : "A") + (cb[1] ? "t" : "T");
+                Matcher jm = jur(c[0], c[1], 0);
+                PatternMatcher om = ours(c[0], c[1], f, 0);
+                jm.region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                om.region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                String where = String.format("%s on %s region(%d,%d) %s", c[0], vis(c[1]), from, to, combo);
+                assertThat(spans(om)).as("spans: " + where).isEqualTo(spans(jm));
+                assertThat(om.hitEnd()).as("hitEnd after find(): " + where).isEqualTo(jm.hitEnd());
+                assertThat(om.requireEnd()).as("requireEnd after find(): " + where).isEqualTo(jm.requireEnd());
+                assertThat(ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1])
+                    .lookingAt()).as("lookingAt(): " + where)
+                    .isEqualTo(jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1])
+                        .lookingAt());
+                if (cb[0] && !cb[1]) {
+                    assertThat(ours(c[0], c[1], f, 0).region(from, to).matches()).as("matches(): " + where)
+                        .isEqualTo(jur(c[0], c[1], 0).region(from, to).matches());
+                }
+            }
+        }
+    }
+
     private static String spans(Matcher m) {
         StringBuilder sb = new StringBuilder();
         while (m.find()) {

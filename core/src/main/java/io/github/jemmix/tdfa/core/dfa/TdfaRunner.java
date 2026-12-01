@@ -3137,25 +3137,36 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
 
     /**
      * The {@code \b{g}} predicate — java's GraphemeBound, live-probed and
-     * source-pinned: TRUE at the region start ({@code bBase}, java's
-     * startIndex case) and at/after the input end ({@code eBase}); between
+     * source-pinned: TRUE at the node's start index ({@code gbFrom}, java's
+     * startIndex case) and at/after its end index ({@code gbTo}); between
      * them, FALSE across a surrogate pair and wherever the position lies
      * strictly before the next cluster boundary scanned FORWARD from the
-     * previous match's end ({@code gbO} — java's matcher.last). The
-     * position {@code gbO} itself reads FALSE when it is not the region
-     * start — java's own quirk (nextBoundary(last) > last), battery-pinned.
+     * previous match's end ({@code gbO} — java's matcher.last) up to that
+     * same end index. The position {@code gbO} itself reads FALSE when it
+     * is not the start index — java's own quirk (nextBoundary(last) >
+     * last), battery-pinned.
+     *
+     * <p>The pair is NOT the anchor bases: java's node takes it from
+     * {@code transparentBounds} — the region edges under opaque bounds, the
+     * text edges under transparent — where {@code Begin}/{@code End} follow
+     * {@code anchoringBounds}. The two disagree in exactly two combos, as
+     * mirror images ({@code \b{g}} on {@code e\u0301xy} with
+     * {@code region(1,4)}: anchoring off and opaque holds at 1, anchoring
+     * on and transparent holds at 2). Whether java's choice of flag is
+     * intended is an open question under JDK-8394894; parity mirrors it
+     * either way.
      */
-    private boolean graphBoundaryHolds(CharSequence s, int pos, int bBase, int eBase, int gbO) {
-        if (pos == bBase) {
+    private boolean graphBoundaryHolds(CharSequence s, int pos, int gbFrom, int gbTo, int gbO) {
+        if (pos == gbFrom) {
             return true;
         }
-        if (pos >= eBase) {
+        if (pos >= gbTo) {
             return true;
         }
         if (pos > 0 && Character.isHighSurrogate(s.charAt(pos - 1)) && Character.isLowSurrogate(s.charAt(pos))) {
             return false;
         }
-        return nextGraphemeBoundary(s, gbO, eBase) <= pos;
+        return nextGraphemeBoundary(s, gbO, gbTo) <= pos;
     }
 
     private static int gbClass(GraphemeTables g, int cp) {
@@ -3755,7 +3766,10 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * set), the true text edges under non-anchoring bounds — and the
      * word pair reads within {@code [wFrom, wTo)} under opaque bounds
      * (java's {@code Bound.check} clamps its reads to the region) vs the
-     * whole input under transparent bounds. The identity region
+     * whole input under transparent bounds — and the grapheme boundary's
+     * start/end pair follows the word pair's flag, not the anchors'
+     * (java's {@code GraphemeBound} reads {@code transparentBounds} too).
+     * The identity region
      * {@code (0, to, 0, to)} reduces to the plain computation.
      */
     private int positionFlagsRgn(CharSequence s, int pos, int to, int bBase, int eBase, int wFrom, int wTo, int gBase,
@@ -3779,7 +3793,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (needsPrevEnd && pos == gBase) {
             flags |= Tnfa.PREV_MATCH_END;
         } // \G: the previous-match base (an op constant, like the region's bases)
-        if (needsGraphBound && graphBoundaryHolds(s, pos, bBase, eBase, gbO)) {
+          // \b{g} reads the TRANSPARENCY pair, not the anchor bases: java's
+          // GraphemeBound takes its start/end index from transparentBounds
+        if (needsGraphBound && graphBoundaryHolds(s, pos, wFrom, wTo, gbO)) {
             flags |= Tnfa.GRAPH_BOUNDARY;
         } // \b{g}: java's operational reading (see graphBoundaryHolds)
         if (needsUnixBits) {
