@@ -232,9 +232,12 @@ differential over every class family
 strings, live JDK oracle; the three defects it exists for are recorded
 in [the 2026-11-25 triage](fuzz-jur-2026-11-25.md#f9-three-defects-the-hand-cells-could-not-see)).
 `\b{g}` (the grapheme-cluster boundary) LANDED as java's own
-OPERATIONAL reading, probed and source-shaped: TRUE at the region
-start and at/after the input end, FALSE across a surrogate straddle,
-and between them exactly at/after the next cluster boundary scanned
+OPERATIONAL reading, probed and source-shaped: TRUE at java's start
+index and at/after its end index — the pair `GraphemeBound` keys on
+`transparentBounds` (the region edges under opaque bounds, the text
+edges under transparent), apart from the anchor bases — FALSE across a
+surrogate straddle, and between them exactly at/after the next cluster
+boundary scanned
 FORWARD from the previous match's end (the `\G` base family — the
 position `last` itself reads FALSE, java's own quirk, visible in the
 iteration batteries); the boundary rides the position-flag cells (a
