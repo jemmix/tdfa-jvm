@@ -25,7 +25,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Atomic groups: Resolve crashes on a rebuilt class body ([atomic](docs/atomic-groups.md#known-defect-resolve-cannot-rebuild-an-atomic))
 - [ ] Grapheme break classes: replicate the JDK's category reading ([triage](docs/fuzz-jur-2026-11-25.md#f2-two-break-class-readers))
 - [ ] \b{g} regions: base pair keyed on transparentBounds ([triage](docs/fuzz-jur-2026-11-25.md#f3-the-grapheme-boundary-under-a-region))
-- [ ] \b{g} end flags: both set at or after end ([triage](docs/fuzz-jur-2026-11-25.md#f11-the-grapheme-boundary-never-sets-the-end-flags))
 - [ ] \X at a cut region end: replicate java ([triage](docs/fuzz-jur-2026-11-25.md#engine))
 - [ ] matches() region walk: pair-splitting regions, non-default bounds ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))
 - [ ] Stacked zero-width heads: triage the unpinned region skip ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))

@@ -4421,7 +4421,13 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  {@code pos}: FINAL_END (plain {@code $}/{@code \Z}) anywhere sets
      *  both; ABS_END ({@code \z}) sets hitEnd only; END_TEXT ({@code (?m)$})
      *  and the word pair set both exactly at the region end (their
-     *  past-end probe — java's {@code Dollar}/{@code Bound} tails). */
+     *  past-end probe — java's {@code Dollar}/{@code Bound} tails). The
+     *  grapheme boundary sets both at or after ITS end index, which java's
+     *  {@code GraphemeBound} keys on transparency like its start index —
+     *  except at that start index itself, where the node skips its whole
+     *  branch chain (an empty input or region sets nothing). The gate's
+     *  TRUTH still reads the anchor bases ({@link #graphBoundaryHolds});
+     *  the flags are the node's own bookkeeping and follow java's. */
     private int heldEndGateBits(int mask, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom, int wTo,
         int gBase, int gbO) {
         if (mask == 0) {
@@ -4438,6 +4444,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             bits |= PROBE_HIT_END | PROBE_REQUIRE_END;
         }
         if (pos == wTo && (mask & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0) {
+            bits |= PROBE_HIT_END | PROBE_REQUIRE_END;
+        }
+        if (pos != wFrom && pos >= wTo && (mask & Tnfa.GRAPH_BOUNDARY) != 0) {
             bits |= PROBE_HIT_END | PROBE_REQUIRE_END;
         }
         return bits;

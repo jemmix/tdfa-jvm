@@ -878,6 +878,38 @@ class JurApiParityTest {
         assertThat(loop.group()).isEqualTo("aa");
         // in a class the clause is illegal in java too — both reject
         JurOracle.assertSameCompileReject("[\\b{g}]", f);
+        // The end flags (triage F11): java's GraphemeBound sets BOTH
+        // hitEnd and requireEnd whenever it is evaluated at or after its
+        // end index — with or without a region — and nothing at its start
+        // index (an empty input or region). The boundary never set them.
+        String[][] flagCells = {{"\\b{g}", "abc"}, {"\\b{g}", "e\u0301"}, {"\\b{g}", ""}, {"\\b{g}a", "a"},
+            {"a\\b{g}", "a"}, {"\\b{g}x", "ax"}, {"x\\b{g}", "xa"}, {"\\X\\b{g}", "e\u0301"},
+            {"\\b{g}", "\uD83C\uDDFA\uD83C\uDDF8"}, {"\\b{g}\\b{g}", "ab"}};
+        for (String[] c : flagCells) {
+            int len = c[1].length();
+            for (int[] reg : new int[][]{{-1, -1}, {0, len}, {Math.min(1, len), len}}) {
+                Matcher jm = jur(c[0], c[1], 0);
+                PatternMatcher om = ours(c[0], c[1], f, 0);
+                if (reg[0] >= 0) {
+                    jm.region(reg[0], reg[1]);
+                    om.region(reg[0], reg[1]);
+                }
+                String where = String.format("%s on %s%s", c[0], vis(c[1]),
+                    reg[0] < 0 ? "" : " region(" + reg[0] + "," + reg[1] + ")");
+                assertThat(spans(om)).as("spans: " + where).isEqualTo(spans(jm));
+                assertThat(om.hitEnd()).as("hitEnd: " + where).isEqualTo(jm.hitEnd());
+                assertThat(om.requireEnd()).as("requireEnd: " + where).isEqualTo(jm.requireEnd());
+            }
+        }
+        // matches() on an empty region: the position is the node's start
+        // index, so java sets nothing there either
+        Matcher je = jur("\\b{g}", "x", 0);
+        PatternMatcher oe = ours("\\b{g}", "x", f, 0);
+        je.region(1, 1);
+        oe.region(1, 1);
+        assertThat(oe.matches()).isEqualTo(je.matches());
+        assertThat(oe.hitEnd()).as("hitEnd: matches() on an empty region").isEqualTo(je.hitEnd());
+        assertThat(oe.requireEnd()).as("requireEnd: matches() on an empty region").isEqualTo(je.requireEnd());
         // the property clauses still reject loudly (the narrowed gate)
         JurOracle.assertSameCompileReject("\\b{gc=Lu}", f);
         JurOracle.assertSameCompileReject("\\b{sc=Latin}", f);
