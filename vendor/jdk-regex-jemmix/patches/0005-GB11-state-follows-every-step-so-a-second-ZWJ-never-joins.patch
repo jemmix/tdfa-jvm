@@ -1,0 +1,48 @@
+From b7ce9e10b32926d842c6188785d474c6c85c21ed Mon Sep 17 00:00:00 2001
+From: jemmix <jemmix@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 22:50:49 +0100
+Subject: [PATCH] 0005
+
+---
+ .../jdk/internal/util/regex/Grapheme.java     | 25 +++++++++++--------
+ 1 file changed, 14 insertions(+), 11 deletions(-)
+
+diff --git a/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java b/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
+index 1a19ab7..fa9cf65 100644
+--- a/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
++++ b/src/java.base/share/classes/jdk/internal/util/regex/Grapheme.java
+@@ -72,17 +72,20 @@ public final class Grapheme {
+                 }
+             }
+ 
+-            if (gb11 && t0 == ZWJ && t1 == EXTENDED_PICTOGRAPHIC) {
+-                // continue for gb11
+-            } else if (riCount % 2 == 1 && t0 == RI && t1 == RI) {
+-                // continue for gb12
+-            } else if (rules[t0][t1]) {
+-                if (ret > off) {
+-                    break;
+-                } else {
+-                    gb11 = t1 == EXTENDED_PICTOGRAPHIC;
+-                    riCount = 0;
+-                }
++            if (!(gb11 && t0 == ZWJ && t1 == EXTENDED_PICTOGRAPHIC) &&
++                !(riCount % 2 == 1 && t0 == RI && t1 == RI) &&
++                rules[t0][t1]) {
++                // found the break
++                break;
++            }
++
++            // Update the GB11 state
++            if (t1 == EXTENDED_PICTOGRAPHIC) {
++                gb11 = true;
++            } else if (t0 == ZWJ || (t1 != EXTEND && t1 != ZWJ)) {
++                // A non-Extended_Pictographic character after ZWJ resets the GB11 state,
++                // even if it is another ZWJ or an Extend.
++                gb11 = false;
+             }
+ 
+             riCount += (t1 == RI) ? 1 : 0;
+-- 
+2.54.0 (Apple Git-157)
+

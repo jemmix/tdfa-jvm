@@ -221,9 +221,12 @@ clauses reject loudly, never silently degraded.** `\X` (one extended grapheme cl
 UAX #29) translates on the jur facade as the TR29 rule alternation over
 the provider's break tables — pure syntax, no engine support: the
 gcb/ExtPict/InCB classes come from the data pipeline (the pinned
-providers carry them per snapshot; the DEFAULT provider serves them
-from core's baked `GraphemeBreakTables` — 17.0-frozen, the JDK exposes
-no public GCB surface). Battery-pinned cluster-sequence-for-cluster-
+providers carry them per snapshot; the DEFAULT provider serves the
+break classes on the JDK's own reading — `JdkGraphemeBreak`, derived
+from the running JVM's `Character` data, because `java.util.regex`
+does not consult the property data — and the InCB roles from core's
+baked `GraphemeBreakTables`, 17.0-frozen; `JdkGraphemeBreakCensusTest`
+pins the classes against the JDK's classifier over every code point). Battery-pinned cluster-sequence-for-cluster-
 sequence against the live JDK over the rule families (GB3/4/5/6-8/9/
 9a/9b/9c/11/12/13), both engine tiers — and, because hand-picked cells
 cannot cover the rule interactions densely, by a seeded random

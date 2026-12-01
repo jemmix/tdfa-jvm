@@ -3,7 +3,8 @@
 Patched OpenJDK `java.util.regex` used as the JUR-lane fuzz/soak oracle —
 the JDK as it should be. It began as the "what if the JDK fixed
 JDK-8381696" dress rehearsal and now carries four fixes: that one, and
-three grapheme bugs. It is what the re2j oracle used to be before its
+three grapheme bugs and one backport. It is what the re2j oracle used to be
+before its
 fixes landed upstream (`../re2j-oracle/` now builds the pristine snapshot
 as-is): pristine vanilla sources vendored as one archive, one patch per
 fix, built on demand, patched by default. Fully reproducible from this
@@ -24,8 +25,8 @@ designed and verified in
 the patched engine's spans equal our pinned engine spans on every case of
 both pins.
 
-Three grapheme bugs — recorded with root causes, witnesses and the text to
-report upstream in
+Four JDK bugs — three grapheme bugs found on the jur lane, one backport —
+recorded with root causes, witnesses and the text to report upstream in
 [docs/jdk-grapheme-bugs.md](../../docs/jdk-grapheme-bugs.md):
 
 - [JDK-8396961](https://bugs.openjdk.org/browse/JDK-8396961) — `\b{g}`
@@ -42,11 +43,15 @@ report upstream in
   the greedy loop over a bare property reads the cut high surrogate as a
   unit. The engine serves the patched reading; this was the region axis's
   cut-pair skip.
+- [JDK-8393247](https://bugs.openjdk.org/browse/JDK-8393247) — GB11's
+  state never updates in `Grapheme.nextBoundary`, so a ZWJ joins the
+  pictograph after it whatever precedes it. Fixed upstream for 28; `0005`
+  is that fix's functional hunk. The engine follows the standard; it
+  shipped with the engine's classifier port, which it depends on.
 
-None of the three is fixed on `openjdk/jdk` `master` as of 2026-11-28
-(`4824e3516809`). The same record covers JDK-8393247 (GB11 — fixed
-upstream for 28, deliberately not backported here yet) and an unreleased
-GB9c regression on `master`.
+None of the first three is fixed on `openjdk/jdk` `master` as of 2026-11-28
+(`4824e3516809`); JDK-8393247 is, for 28. The same record covers an
+unreleased GB9c regression on `master`.
 
 ## Layout
 
@@ -77,6 +82,9 @@ GB9c regression on `master`.
     `XGrapheme` fails instead of matching past `to`, and the greedy
     `CharProperty` loop stops at it instead of reading the lone high half
     as a unit.
+  - `0005` — GB11's state follows every step of `nextBoundary`, so a ZWJ
+    after a non-pictograph never joins: the functional hunk of the
+    upstream fix for JDK-8393247, rebased on the vendored file.
 - `build-patched.sh` — verifies the archive checksum, extracts into a
   gitignored `.build/` scratch dir, applies patches, compiles the three
   files as a `java.base` override (`javac --patch-module`), and probes the
@@ -84,7 +92,7 @@ GB9c regression on `master`.
   build fails naming the patch
   (`vendor/jdk-regex-jemmix/build-patched.sh`, no arguments — the re2j
   oracle's script takes the annotation jar it compiles against, this one
-  builds the four fixes).
+  builds the five fixes).
 - `openjdk-regex-exact-restore/` — the compiled module dir, **gitignored**
   build output (the name predates the grapheme patches; the build wiring
   and `.gitignore` key on it). Consumed by `--patch-module java.base=…` on

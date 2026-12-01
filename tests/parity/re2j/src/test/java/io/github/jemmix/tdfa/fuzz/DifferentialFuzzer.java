@@ -3791,7 +3791,7 @@ public final class DifferentialFuzzer {
                     + " vs live java.util.regex, re2j = re2j surface vs re2j)");
                 w.println("oracle: " + oracleLabel() + " + "
                     + (JUR_LEAKS ? "stock java.util.regex (leak skips on)"
-                        : "patched java.util.regex (JDK-8381696, JDK-8396961, JDK-8394801, JDK-8394894"
+                        : "patched java.util.regex (JDK-8381696, JDK-8396961, JDK-8394801, JDK-8394894, JDK-8393247"
                             + " fixed; leak skips demoted)")
                     + " (jur lane)");
                 w.println("cases: " + r.cases + "  failures: " + r.failures + "  bothReject: " + r.bothReject

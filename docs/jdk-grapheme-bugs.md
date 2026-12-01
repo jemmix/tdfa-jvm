@@ -23,8 +23,9 @@
 vendored sources. `master` is `openjdk/jdk` at commit `4824e3516809`
 (2026-11-28), read as source; [how it was checked](#how-the-upstream-state-was-checked).
 
-A fifth item, JDK-8393247 (GB11), is fixed on `master` but not in 26.0.2 and
-is not in the oracle yet: [its section](#jdk-8393247-gb11-fixed-upstream-but-not-in-the-oracle).
+A fifth item, JDK-8393247 (GB11), is fixed on `master` but not in 26.0.2;
+its fix is the oracle's `0005`:
+[its section](#jdk-8393247-gb11-fixed-upstream-backported-as-0005).
 
 "Stock" below is the unpatched JDK 26.0.2; "patched" is the vendored oracle.
 Spans are `[start,end)`. The engine column was measured on both tiers and
@@ -222,31 +223,46 @@ Recorded, to be reported once the change is in a public build. The GB11
 hunk of the same file is to be backported (next section); this hunk must
 not be.
 
-## JDK-8393247 GB11, fixed upstream but not in the oracle
+## JDK-8393247 GB11, fixed upstream, backported as 0005
 
 "Pattern \X and \b{g} handling of UAX #29 GB11", fixed on `master` by
 `a49fd279e566` (Naoto Sato, reviewed by Justin Lu, integrated 2026-10-07).
 
-26.0.2 joins across two ZWJs: `\X` on U+1F44D ZWJ ZWJ U+1F44D is one
-cluster (`0 6`), where GB11 — `ExtPict Extend* ZWJ × ExtPict` — breaks after
-the first ZWJ (`0 4 6`, which `master` gives). The engine follows the
-standard, so against the stock JDK this shape is a known divergence on the
-jur lane (the triage's F2, GB11 note).
+26.0.2's `Grapheme.nextBoundary` never updates its GB11 state — the update
+sits in a branch that cannot run. So a ZWJ joins the pictograph after it
+whatever precedes it: `\X` on U+1F44D ZWJ ZWJ U+1F44D is one cluster
+(`0 6`), where GB11 — `ExtPict Extend* ZWJ × ExtPict` — breaks after the
+first ZWJ (`0 4 6`, which `master` gives). The engine follows the standard.
 
-It is not patched here on purpose. The upstream fix also changes a shape
-on which the engine today agrees with 26.0.2 against `master`: U+1F44D
-U+09BE ZWJ U+1F44D is one cluster for 26.0.2 and for the engine, two for
-`master` (U+09BE is `SpacingMark`, not `Extend`, so the ZWJ is in no GB11
-context). Backported alone, the patch would turn that parity into a
-divergence. It ships with the classifier port (E4), which carries the
-engine's side of the change. Until then the fuzzer's records on the GB11
-shape are this known divergence.
+The oracle's `0005` is the functional hunk of the upstream fix, rebased on
+the vendored file. It shipped with the engine's classifier port
+(2026-12-01), not before, because of a second shape: U+1F44D U+09BE ZWJ
+U+1F44D is one cluster for the stock 26.0.2, and was for the engine while
+it read U+09BE off the tables as `Extend`. On the JDK's reading U+09BE is
+`SpacingMark`, so the ZWJ is in no GB11 context and the cluster breaks
+after it (`0 4 6`) — what `master` gives and what the engine gives since
+the port. Backported alone, the patch would have turned that parity into a
+divergence; with the port, oracle and engine agree on both shapes.
+
+## The engine's reading
+
+Since 2026-12-01 the jur facade's `\X` and `\b{g}` read the break classes
+the way the JDK does (`JdkGraphemeBreak`, the default provider's `gcb.*`
+tables): every unassigned code point but U+0378 and every surrogate is
+`Control`, a `Spacing_Mark` is `SpacingMark` where the data file says
+`Extend`, and U+11720 and U+11721 stay `Other` — the one place the engine
+keeps its own answer (bug 2 above). The class sets are a census over all
+code points on the running JDK, and `JdkGraphemeBreakCensusTest` pins them
+against the JDK's own classifier: 1 114 110 of 1 114 112 code points
+agree; the two are the difference by decision. The pinned-table providers
+keep the normative tables.
 
 ## The oracle
 
 - **What is patched.** `0001` — JDK-8381696, the exact restore of capture
   positions (as before; [its record](jdk-8381696-restart-tag-leak-fix.md)).
-  `0002`, `0003`, `0004` — the three bugs above.
+  `0002`, `0003`, `0004` — the three bugs above. `0005` — JDK-8393247,
+  below.
 - **Base.** The vendored archive now carries three files from the
   `jdk-26.0.2-ga` tag: `Pattern.java`, `Matcher.java` (as before) and
   `jdk/internal/util/regex/Grapheme.java`, byte-identical to the tag.

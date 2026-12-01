@@ -141,9 +141,16 @@ final class JdkUnicodeDataProvider implements UnicodeDataProvider {
         if ("Alpha".equals(name)) {
             return alphabetic();
         }
-        // The grapheme-break inputs (UAX #29): no public Character surface
-        // exists for GCB, so core carries the baked snapshot table.
-        if (name.startsWith("gcb.") || name.startsWith("incb.")) {
+        // The grapheme-break inputs (UAX #29). The break CLASSES are the
+        // JDK's own reading (java.util.regex does not consult the property
+        // data; JdkGraphemeBreak derives them from this JVM's Character
+        // data, the parity contract of the jur facade's \X and \b{g}); the
+        // Indic conjunct roles have no public Character surface, so core
+        // carries the baked snapshot table for those.
+        if (name.startsWith("gcb.")) {
+            return JdkGraphemeBreak.tableFor(name);
+        }
+        if (name.startsWith("incb.")) {
             return GraphemeBreakTables.tableFor(name);
         }
         Map<String, int[]> cats = categories();

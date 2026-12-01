@@ -394,7 +394,11 @@ class JurApiParityTest {
             "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67\u200D\uD83D\uDC66", "\u1100\u1161\u11A8", "\uAC01",
             "\u1100\uAC01\u11A8", "\u1100\u1161", "\u11A8\u11A8", "a\u11A8\u11A8\u0301x", // T × T (GB8)
             "a\uD83D\uDC4Db", "\u0905\u094D\u0915", "\u0C15\u0C4D\u0C15", "\u0600abc", "\u0600\u0600a", "x\u200Dy",
-            "\u200D"};
+            // a lone surrogate, unassigned and noncharacter code points, the
+            // private-use plane: the JDK's category reading (triage F2) — a
+            // lone surrogate and an unassigned code point are Control there,
+            // U+0378 and private use stay Other
+            "\uDC68\uD83C\uDFFB", "\uD800a", "\u0379\u0301", "\uFDD0\u0301", "\u0378\u0301", "\uE000\u0301", "\u200D"};
         for (String in : cells) {
             StringBuilder js = new StringBuilder(), os = new StringBuilder();
             Matcher jm = jur("\\X", in, 0);
@@ -406,6 +410,28 @@ class JurApiParityTest {
                 os.append('[').append(om.group().codePointCount(0, om.group().length())).append(']');
             }
             assertThat(os.toString()).as("\\X cluster sequence on \"%s\"", in).isEqualTo(js.toString());
+        }
+        // A find() that starts ON the low half of a pair: the JDK reads the
+        // lone low surrogate as its own cluster (triage F2's third witness)
+        Matcher jlow = jur("\\X", "abc\uD83D\uDC68\uD83C\uDFFBcd", 0);
+        PatternMatcher olow = ours("\\X", "abc\uD83D\uDC68\uD83C\uDFFBcd", f, 0);
+        assertThat(jlow.find(4)).isTrue();
+        assertThat(olow.find(4)).isTrue();
+        assertThat(new int[]{olow.start(), olow.end()}).containsExactly(jlow.start(), jlow.end());
+        // JDK-8393247 (fixed upstream for 28; the vendored oracle's patch
+        // 0005): the stock JDK's GB11 state never updates, so a ZWJ joins
+        // after anything — after a second ZWJ, after a spacing mark. The
+        // engine follows the standard and the fixed JDK: two clusters.
+        // Pinned both ways, like the other JDK-bug pins.
+        for (String in : new String[]{"\uD83D\uDC4D\u200D\u200D\uD83D\uDC4D", "\uD83D\uDC4D\u09BE\u200D\uD83D\uDC4D"}) {
+            Matcher jm = jur("\\X", in, 0);
+            assertThat(jm.find()).isTrue();
+            assertThat(jm.group()).as("stock JDK: GB11 joins all of %s", vis(in)).hasSize(6);
+            PatternMatcher om = ours("\\X", in, f, 0);
+            assertThat(om.find()).isTrue();
+            assertThat(om.group()).as("first cluster of %s", vis(in)).hasSize(4);
+            assertThat(om.find()).isTrue();
+            assertThat(new int[]{om.start(), om.end()}).containsExactly(4, 6);
         }
         // \X under a quantifier and mid-pattern, oracle-compared
         JurOracle.assertSameFind("(?:\\X)+", "cafe\u0301", f);
@@ -898,7 +924,10 @@ class JurApiParityTest {
             "\u094D\u0915x", "a\u094D\u0915x", "\u0915\u094D\u200C\u0915x", "\u0915\u094D\u200D\u0915x",
             // a control breaks on both sides (GB4/GB5): the mark after NUL
             // and after TAB never joins them
-            "\u0000\u0301x", "a\t\u093C\u0915x"};
+            "\u0000\u0301x", "a\t\u093C\u0915x",
+            // a lone surrogate and an unassigned code point are Control to
+            // the JDK: each breaks on both sides (triage F2)
+            "a\uDC68\uD83C\uDFFBb", "\uD800a", "\u1C80\u0301x"};
         for (String in : cells) {
             assertThat(matchStarts(ours("\\b{g}.", in, f, 0))).as("\\b{g}. boundary positions on \"%s\"", in)
                 .isEqualTo(matchStarts(jur("\\b{g}.", in, 0)));
