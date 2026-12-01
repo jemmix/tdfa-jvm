@@ -97,6 +97,13 @@ public class Probe {
         if (java.util.regex.Pattern.compile("[^x]+").matcher("ab\uD835\uDD04cd").region(2, 3).find())
             fail("0004", "the greedy loop read a cut high half as one unit");
         fixes++;
+        // 0005 / JDK-8393247: GB11's state follows every step, so a ZWJ
+        // that follows a non-pictograph never joins: two clusters here, so
+        // two \X cover the WHOLE input (matches() — an unanchored find()
+        // would just restart at the first ZWJ and match either way)
+        if (!java.util.regex.Pattern.matches("\\X\\X", "\uD83D\uDC4D\u200D\u200D\uD83D\uDC4D"))
+            fail("0005", "pict ZWJ ZWJ pict is one cluster");
+        fixes++;
         System.out.println("probe: " + fixes + " fixes active — patched engine built");
     }
 

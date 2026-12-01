@@ -9,8 +9,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The three grapheme bugs the vendored oracle patches (vendor/jdk-regex-jemmix/,
- * patches 0002–0004; docs/jdk-grapheme-bugs.md), pinned on the STOCK JDK
+ * The four grapheme bugs the vendored oracle patches (vendor/jdk-regex-jemmix/,
+ * patches 0002–0005; docs/jdk-grapheme-bugs.md), pinned on the STOCK JDK
  * this suite runs on: every canonical case must still show the bug. The
  * assertions on the JDK FAIL ON PURPOSE the day the test JDK ships a fix —
  * the retirement signal, the contract of {@link JurOracleLeakProbeTest}.
@@ -82,5 +82,21 @@ class JurOracleGraphemeBugsTest {
             .as("the unquantified property: the cut code point does not fit").isFalse();
         assertThat(Pattern.compile("[^x]+").matcher(in).region(2, 3).find())
             .as("JDK-8394894: the greedy loop reads the lone high half as a unit").isTrue();
+    }
+
+    /** 0005 / JDK-8393247: the GB11 state in {@code nextBoundary} never
+     *  updates, so a ZWJ joins the pictograph after it whatever precedes —
+     *  fixed upstream for 28. U+1F44D is {@code \uD83D\uDC4D}, U+09BE a
+     *  spacing mark. */
+    @Test
+    void stockJdkJoinsAZwjAfterANonPictograph() {
+        Matcher zwj = Pattern.compile("\\X").matcher("\uD83D\uDC4D\u200D\u200D\uD83D\uDC4D");
+        assertThat(zwj.find()).isTrue();
+        assertThat(zwj.group()).as("JDK-8393247: pict ZWJ ZWJ pict joined into one cluster")
+            .isEqualTo("\uD83D\uDC4D\u200D\u200D\uD83D\uDC4D");
+        Matcher mark = Pattern.compile("\\X").matcher("\uD83D\uDC4D\u09BE\u200D\uD83D\uDC4D");
+        assertThat(mark.find()).isTrue();
+        assertThat(mark.group()).as("JDK-8393247: pict U+09BE ZWJ pict joined into one cluster")
+            .isEqualTo("\uD83D\uDC4D\u09BE\u200D\uD83D\uDC4D");
     }
 }

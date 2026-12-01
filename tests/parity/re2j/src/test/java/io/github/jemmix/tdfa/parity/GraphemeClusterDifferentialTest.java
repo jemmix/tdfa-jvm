@@ -30,14 +30,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * consonant, a linker (also {@code gcb=Extend}), an InCB extend, the
  * {@code gcb=Extend} marks outside InCB (ZWNJ ends the GB9c bracket, ZWJ
  * — an InCB extend — keeps it), spacing marks, Prepend, controls, CR/LF,
- * Hangul in every syllable type, regional indicators, an emoji modifier —
- * and a representative of every branch the JDK's category-derived
- * classifier takes.
+ * Hangul in every syllable type, regional indicators, an emoji modifier,
+ * lone surrogates, unassigned and noncharacter code points — a
+ * representative of every branch of the JDK's category-derived classifier
+ * (the reading the engine follows since the classifier port).
  *
- * <p>Two families the stock JDK reads differently from UAX #29 stay out of
+ * <p>One family the stock JDK reads differently from UAX #29 stays out of
  * the alphabet, because this oracle is the stock JDK: its dead GB11 state
- * update (JDK-8393247 — no Extended_Pictographic here), and its
- * category-derived classes for lone surrogates and unassigned code points.
+ * update (JDK-8393247 — no Extended_Pictographic here).
  */
 class GraphemeClusterDifferentialTest {
 
@@ -49,12 +49,14 @@ class GraphemeClusterDifferentialTest {
     private static final int[] ALPHABET = {'a', ' ', '.', '5', '\u4E00', // Other: letter, space, punctuation, digit, CJK
         '\u0000', '\t', '\u0085', '\r', '\n', 0x2028, 0x2029, // Cc, Zl, Zp
         '\u00AD', '\u200B', '\u200E', '\u2060', '\uFEFF', // Cf that are Control
+        '\uD800', '\uDC68', '\u0379', '\u1C80', '\uFDD0', // lone surrogates, unassigned, a noncharacter: Control to the JDK
+        '\u0378', // the one unassigned code point the JDK leaves Other
         '\u0301', '\u0327', '\uFE0F', '\u20E3', 0x1AB0, // gcb Extend, InCB extend
         0xE0020, // tag: a Cf the JDK classes Extend
         '\u0915', '\u0916', '\u0905', // Devanagari consonants, an independent vowel
         '\u094D', // virama: InCB linker, gcb Extend
         '\u093C', // nukta: InCB extend
-        '\u093E', '\u093F', '\u0E33', '\u09BE', // spacing marks (U+09BE: Extend in the data, Mc to the JDK)
+        '\u093E', '\u093F', '\u0E33', '\u09BE', // spacing marks (U+09BE: Extend in the data, SpacingMark to the JDK)
         '\u102B', // a spacing mark both exclude: Other
         '\u200C', // ZWNJ: gcb Extend, outside InCB
         '\u200D', // ZWJ: gcb ZWJ, InCB extend

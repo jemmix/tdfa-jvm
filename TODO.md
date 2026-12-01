@@ -19,11 +19,9 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 
 - [ ] JUR-compat re-base tail: local soak, README numbers
 - [ ] File upstream: JDK grapheme bugs, four issues ([record](docs/jdk-grapheme-bugs.md))
-- [ ] GB11 backport into the oracle, with the classifier port ([triage](docs/fuzz-jur-2026-11-25.md#jdk-bugs-recorded-patched-in-the-vendored-oracle-reported-upstream))
 - [ ] \X atomic: never gives back its cluster tail ([triage](docs/fuzz-jur-2026-11-25.md#f1-the-cluster-atom-is-not-atomic))
 - [ ] Fork rule: commit on body success, not first step ([atomic](docs/atomic-groups.md#known-defect-the-commit-fires-on-the-first-step))
 - [ ] Atomic groups: Resolve crashes on a rebuilt class body ([atomic](docs/atomic-groups.md#known-defect-resolve-cannot-rebuild-an-atomic))
-- [ ] Grapheme break classes: replicate the JDK's category reading ([triage](docs/fuzz-jur-2026-11-25.md#f2-two-break-class-readers))
 - [ ] \X at a cut region end: replicate java ([triage](docs/fuzz-jur-2026-11-25.md#engine))
 - [ ] matches() region walk: pair-splitting regions, non-default bounds ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))
 - [ ] Stacked zero-width heads: triage the unpinned region skip ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))

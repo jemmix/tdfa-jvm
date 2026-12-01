@@ -136,6 +136,10 @@ def oracleSha = rootProject.fileTree(dir: rootProject.projectDir, include: ['ven
 test {
     useJUnitPlatform()
     jvmArgs '-Xmx512m', '-XX:+HeapDumpOnOutOfMemoryError'
+    // JdkGraphemeBreakCensusTest reads the JDK's own classifier
+    // (jdk.internal.util.regex.Grapheme.getType) to pin the engine's
+    // JDK-reading break classes against it over every code point.
+    jvmArgs '--add-opens', 'java.base/jdk.internal.util.regex=ALL-UNNAMED'
     systemProperty 'tdfa.asm.dump', System.getProperty('tdfa.asm.dump', 'false')
     // for the oracle-identity tripwire (OracleIdentityTest)
     systemProperty 'tdfa.oracle.sha', oracleSha
