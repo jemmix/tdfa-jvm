@@ -240,7 +240,14 @@ ninth dimension) with the scan served cold from the carrier's origin
 — its GB9c run state keyed on the InCB properties the rule names,
 since every linker is also `gcb=Extend` and the class alone cannot
 carry the role — and such artifacts route through the machinery like
-`\G`'s. No documented divergence: the shape that was pinned as one —
+`\G`'s. Under a region the scan origin follows the text the walk sees:
+rebased into the subSequence view's coordinates together with the `\G`
+base, and — when the origin precedes the region (the first operation
+after a reset: java scans the full text from 0, and a cluster straddling
+the region start, an RI pair say, can put a boundary inside it that no
+view-local scan sees) — routed through the region seam over the full
+input, where the origin is absolute natively
+(`graphemeBoundaryScanOriginUnderARegionView`). No documented divergence: the shape that was pinned as one —
 under a QUANTIFIER java's Curly loop uses `matcher.last` as its
 position scratch, so `(?:\b{g}a)+` on `"aa"` gives `[0,1)` where the
 unrolled `\b{g}a\b{g}a` gives `[0,2)` — is JDK-8396961, an

@@ -230,11 +230,41 @@ public class Matcher implements java.util.regex.MatchResult {
 
     /** Rebase the armed base for a subSequence view's coordinates: the
      *  view's walk sees view-relative positions, {@code \G} compares
-     *  against the base — the default-bounds region IS the text there. */
-    private void rebaseGBaseForView(int origin) {
+     *  against the base — the default-bounds region IS the text there —
+     *  and {@code \b{g}} scans clusters forward from its origin over the
+     *  text it is handed. Returns the scan origin's ABSOLUTE value: the
+     *  end-flag probe reads absolute coordinates, so the caller restores
+     *  it once the walk is done ({@link #restoreGbOrigin}). Only called
+     *  when the origin lies inside the view ({@link #gbOriginBeforeView}
+     *  is false) — a view-local scan is then the full text's scan, the
+     *  two sharing the suffix from the origin. */
+    private int rebaseGBaseForView(int origin) {
+        int gbAbs = scratch == null ? 0 : scratch.gbOrigin;
         if (scratch != null) {
             scratch.prevMatchEnd = lastOpGBase - origin;
+            scratch.gbOrigin = gbAbs - origin;
         }
+        return gbAbs;
+    }
+
+    private void restoreGbOrigin(int gbAbs) {
+        if (scratch != null) {
+            scratch.gbOrigin = gbAbs;
+        }
+    }
+
+    /** Whether a subSequence view of {@code [from, to)} cannot serve this
+     *  operation: {@code \b{g}}'s scan origin lies BEFORE the view (after
+     *  a reset java's {@code matcher.last} is 0, wherever the region
+     *  starts). java scans the FULL text from that origin up to the region
+     *  end, so a cluster straddling the region start — an RI pair, CRLF, a
+     *  conjunct — can put a boundary inside the region that a view-local
+     *  scan never sees (three regional indicators, {@code region(1, 3)}:
+     *  java holds at 2, the view's own pairing does not). Those
+     *  operations take the seam's full-text walk, where the origin is
+     *  absolute natively. Called after {@link #armGBase}. */
+    private boolean gbOriginBeforeView(int from) {
+        return engine.usesGraphemeBounds() && scratch != null && scratch.gbOrigin < from;
     }
 
     public boolean matches() {
@@ -549,9 +579,10 @@ public class Matcher implements java.util.regex.MatchResult {
         int to = regionTo;
         MatchResult m;
         armGBase(from);
-        if (anchoringBounds && !transparentBounds && !viewUnsound(from, to)) {
-            rebaseGBaseForView(from);
+        if (anchoringBounds && !transparentBounds && !viewUnsound(from, to) && !gbOriginBeforeView(from)) {
+            int gbAbs = rebaseGBaseForView(from);
             m = engine.match(input.subSequence(from, to), 0, scratch);
+            restoreGbOrigin(gbAbs);
             if (m != null && m.start(0) == 0) {
                 m = MatchResult.shifted(m, from);
             } else {
@@ -580,16 +611,19 @@ public class Matcher implements java.util.regex.MatchResult {
         // genuinely lone — matchable as one unit — where java's nodes
         // read the full codepoint and require both units inside the
         // region): those regions take the seam's bounded whole walk
-        // whenever the artifact can bound the flags.
-        boolean cut = viewUnsound(from, to);
+        // whenever the artifact can bound the flags. Nor can the view
+        // carry a \b{g} whose scan origin precedes the region
+        // (gbOriginBeforeView): java scans the full text from it.
+        boolean cut = viewUnsound(from, to) || gbOriginBeforeView(from);
         boolean defaultBounds = anchoringBounds && !transparentBounds;
         MatchResult m;
         if (!cut && (defaultBounds || !engine.usesPositionPredicates())) {
             // The whole-region walk over a view: exact under the default
             // bounds combo (the region IS the text for every predicate),
             // and exact for predicate-free artifacts under any combo.
-            rebaseGBaseForView(from);
+            int gbAbs = rebaseGBaseForView(from);
             m = wholeEngine.matchWhole(input.subSequence(from, to), scratch);
+            restoreGbOrigin(gbAbs);
             if (m != null) {
                 m = MatchResult.shifted(m, from);
             }
@@ -665,12 +699,15 @@ public class Matcher implements java.util.regex.MatchResult {
      * hand the engine a genuinely-lone high surrogate (matchable as a
      * single unit), where java's nodes read the full codepoint and
      * require both units inside the region — those regions route through
-     * the seam too (the bounded walk encodes the cut-pair rule).
+     * the seam too (the bounded walk encodes the cut-pair rule). And
+     * EXCEPT a {@code \b{g}} whose scan origin precedes the region
+     * ({@link #gbOriginBeforeView}): java scans the full text from it.
      */
     private MatchResult searchRegion(int from, int next, int to) {
-        if (anchoringBounds && !transparentBounds && !viewUnsound(from, to)) {
-            rebaseGBaseForView(from);
+        if (anchoringBounds && !transparentBounds && !viewUnsound(from, to) && !gbOriginBeforeView(from)) {
+            int gbAbs = rebaseGBaseForView(from);
             MatchResult m = engine.match(input.subSequence(from, to), next - from, scratch);
+            restoreGbOrigin(gbAbs);
             return m == null ? null : MatchResult.shifted(m, from);
         }
         return engine.matchRegion(input, from, next, to, anchoringBounds, transparentBounds, scratch);

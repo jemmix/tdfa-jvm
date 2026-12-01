@@ -551,6 +551,60 @@ class JurApiParityTest {
         assertThat(ow.start()).isEqualTo(jw.start());
     }
 
+    /** F3's first row (the 2026-11-25 triage): {@code \b{g}}'s scan origin
+     *  under the DEFAULT bounds, where a region is served through a
+     *  subSequence view. java scans clusters forward from the previous
+     *  match's end (0 after a reset) over the FULL text; the origin was
+     *  read as a view index, so interior positions read "before the next
+     *  boundary" ({@code \b{g}} with {@code region(1,4)} on {@code "abcd"}
+     *  iterated 1, 3, 4 where java iterates 1, 2, 3, 4). Two shapes: the
+     *  origin INSIDE the view (a continuation find — rebased with the
+     *  {@code \G} base), and the origin BEFORE it (the first operation after
+     *  a reset — java's scan from 0 can put a boundary inside the region
+     *  that no view-local scan sees: three regional indicators with
+     *  {@code region(1,3)}, where java holds at 2). Spans only: the region'd
+     *  end flags are the triage's P5 item. */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void graphemeBoundaryScanOriginUnderARegionView(RegexEngineFactory f) {
+        String ri = "\uD83C\uDDFA";
+        // [pattern, input, from, to]
+        String[][] cells = {{"\\b{g}", "abcd", "1", "4"}, {"\\X\\b{g}", "e\u0301xy", "1", "4"},
+            {"\\b{g}", ri + ri + ri + "x", "1", "3"}, {"\\b{g}.", ri + ri + ri + "x", "1", "3"},
+            {"\\b{g}", "a\r\nb", "2", "4"}, {"\\b{g}a", "xa\u0301y", "1", "4"}, {"a\\b{g}", "za\u0301bc", "1", "5"},
+            {"\\b{g}", "x", "1", "1"}};
+        for (String[] c : cells) {
+            int from = Integer.parseInt(c[2]);
+            int to = Integer.parseInt(c[3]);
+            Matcher jm = jur(c[0], c[1], 0);
+            PatternMatcher om = ours(c[0], c[1], f, 0);
+            jm.region(from, to);
+            om.region(from, to);
+            assertThat(spans(om)).as("\\b{g} spans under region(%d,%d): %s on %s", from, to, c[0], vis(c[1]))
+                .isEqualTo(spans(jm));
+            assertThat(ours(c[0], c[1], f, 0).region(from, to).lookingAt()).as("lookingAt %s on %s", c[0], vis(c[1]))
+                .isEqualTo(jur(c[0], c[1], 0).region(from, to).lookingAt());
+            assertThat(ours(c[0], c[1], f, 0).region(from, to).matches()).as("matches %s on %s", c[0], vis(c[1]))
+                .isEqualTo(jur(c[0], c[1], 0).region(from, to).matches());
+        }
+    }
+
+    private static String spans(Matcher m) {
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            sb.append('[').append(m.start()).append("..").append(m.end()).append(')');
+        }
+        return sb.toString();
+    }
+
+    private static String spans(PatternMatcher m) {
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            sb.append('[').append(m.start()).append("..").append(m.end()).append(')');
+        }
+        return sb.toString();
+    }
+
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void regionContinuationFindsKeepTheRegionHeadBases(RegexEngineFactory f) {
