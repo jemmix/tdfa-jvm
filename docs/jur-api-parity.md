@@ -108,22 +108,28 @@ divergences the cell battery could not see:
   axis compares SPANS only, the battery (the no-region END_FLAG_CELLS
   plus the region'd/failed-anchored cells) owns the flags.
 
-One java-backtracker SPAN shape the DFA cannot see is a counted skip
-in the fuzz axis, never a finding, and pinned in `JurApiParityTest`:
-stacked zero-width heads (`$\A9` — java evaluates the gates in sequence
-and the held-before-failing ones set flags; the mask bit-set has no
-order). Until 2026-11-29 the axis had a second such skip, the Curly
-cut-pair unit read (a quantified wide atom matches a cut pair's high
-half as one unit where the unquantified atom dies on the
-consumption-fits check). That one is JDK-8394894, patched in the
-vendored oracle since: the fuzzer compares it hard, and the battery pins
-it both ways ([record](jdk-grapheme-bugs.md)). A second cell skips by
-construction: `matches()` over a pair-splitting region needs the whole
-(ENDANCHOR) artifact's region walk — the find artifact's leftmost-first
-determinization prunes paths
-java's backtracker explores there (a bare lazy star's consuming path),
-and the whole artifact has no region-bases walk; those regions keep
-F/I/L hard and skip M (`M=-`).
+The fuzz axis has **no counted skip**. It had two, both retired. The
+Curly cut-pair unit read (a quantified wide atom matches a cut pair's
+high half as one unit where the unquantified atom dies on the
+consumption-fits check) is JDK-8394894, patched in the vendored oracle
+since 2026-11-29: the fuzzer compares it hard, and the battery pins it
+both ways ([record](jdk-grapheme-bugs.md)). Stacked zero-width heads
+(`$\A9`) lost theirs on 2026-12-02: their SPANS are at parity — 0 of
+10 710 cells, 35 patterns × inputs × regions × four bounds combos ×
+find/lookingAt/matches — so the skip had nothing to classify; it was
+written for the end FLAGS, which the axis does not compare. That flag
+half is real and open: java evaluates a stacked head's gates in source
+order, and a gate that holds before a later one fails leaves its flags
+on the failed match — `$\A9` under anchoring-off bounds reports both
+flags in java and neither here, where `\A$9` agrees. An end-flag item
+(the triage's P5), not a span one.
+
+One cell still skips by construction: `matches()` over a pair-splitting
+region needs the whole (ENDANCHOR) artifact's region walk — the find
+artifact's leftmost-first determinization prunes paths java's backtracker
+explores there (a bare lazy star's consuming path), and the whole artifact
+has no region-bases walk; those regions keep F/I/L hard and skip M
+(`M=-`).
 
 ## Pattern-surface spellings (the reflection-checked set)
 
@@ -226,7 +232,8 @@ break classes on the JDK's own reading — `JdkGraphemeBreak`, derived
 from the running JVM's `Character` data, because `java.util.regex`
 does not consult the property data — and the InCB roles from core's
 baked `GraphemeBreakTables`, 17.0-frozen; `JdkGraphemeBreakCensusTest`
-pins the classes against the JDK's classifier over every code point). Battery-pinned cluster-sequence-for-cluster-
+pins the classes against the JDK's classifier over every code point).
+Battery-pinned cluster-sequence-for-cluster-
 sequence against the live JDK over the rule families (GB3/4/5/6-8/9/
 9a/9b/9c/11/12/13), both engine tiers — and, because hand-picked cells
 cannot cover the rule interactions densely, by a seeded random
@@ -255,7 +262,8 @@ after a reset: java scans the full text from 0, and a cluster straddling
 the region start, an RI pair say, can put a boundary inside it that no
 view-local scan sees) — routed through the region seam over the full
 input, where the origin is absolute natively
-(`graphemeBoundaryScanOriginUnderARegionView`). No documented divergence: the shape that was pinned as one —
+(`graphemeBoundaryScanOriginUnderARegionView`). No documented divergence:
+the shape that was pinned as one —
 under a QUANTIFIER java's Curly loop uses `matcher.last` as its
 position scratch, so `(?:\b{g}a)+` on `"aa"` gives `[0,1)` where the
 unrolled `\b{g}a\b{g}a` gives `[0,2)` — is JDK-8396961, an

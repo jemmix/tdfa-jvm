@@ -208,10 +208,11 @@ import java.util.function.Predicate;
  * scale even after the landing's eight fixed-and-pinned derivations),
  * so the flags stay battery-pinned (JurApiParityTest: the no-region
  * END_FLAG_CELLS plus the region'd/failed-anchored cells) and this
- * axis's domain is the match-semantics surface. One java-backtracker SPAN
- * shape the DFA cannot see is a counted skip (regionBacktrackerSkips): a
- * stacked zero-width head. {@code -Pfuzz.region=0} turns the axis
- * off.
+ * axis's domain is the match-semantics surface — with no counted skip.
+ * The one it had, stacked zero-width heads, went on 2026-12-02: their
+ * spans are at parity (10 710 cells), and what differs is the end
+ * flags' gate order, which is the battery's. {@code -Pfuzz.region=0}
+ * turns the axis off.
  *
  * <p><b>Grapheme family (generator v5).</b> The fifth fact-gated family
  * draws {@code \X} and {@code \b{g}} constructs over cluster-carrying
@@ -1284,45 +1285,9 @@ public final class DifferentialFuzzer {
                 return;
             }
             if (!vm.equals(jur)) {
-                if (stackedZeroWidthHead(c.pattern())) {
-                    // A java-backtracker SPAN shape the DFA cannot see — its
-                    // edges carry no zero-width node ORDER: with a STACKED
-                    // zero-width head ($\A9: two anchors before the first
-                    // consuming atom) java evaluates the gates in sequence
-                    // and the ones that held before a failing one set their
-                    // flags. Counted (regionBacktrackerSkips), never a finding.
-                    o.regionBacktrackerSkip = true;
-                    return;
-                }
                 o.region.add("REGION_MISMATCH draw=" + d + " vm[" + vm + "] jur[" + jur + "]");
             }
         }
-    }
-
-    /** A stacked zero-width head: two or more adjacent anchors
-     * ({@code $}, {@code ^}, {@code \A}, {@code \z}, {@code \Z},
-     * {@code \b}, {@code \B}) before the first consuming atom —
-     * java's sequential gate evaluation (the held-before-failing ones set
-     * their flags) has an order the mask bit-set cannot carry. */
-    static boolean stackedZeroWidthHead(String p) {
-        int anchors = 0;
-        int i = 0;
-        while (i < p.length()) {
-            char c = p.charAt(i);
-            if (c == '^' || c == '$') {
-                anchors++;
-                i++;
-            } else if (c == '\\' && i + 1 < p.length() && "AbBzZ".indexOf(p.charAt(i + 1)) >= 0) {
-                anchors++;
-                i += 2;
-            } else {
-                return anchors >= 2;
-            }
-            if (anchors >= 2) {
-                return true;
-            }
-        }
-        return anchors >= 2;
     }
 
     /** The region'd protocol over one tdfa tier: F (+end flags), I to
@@ -3141,9 +3106,6 @@ public final class DifferentialFuzzer {
          *  not failed). Any other class is a REGION_ORACLE_EXCEPTION
          *  finding. */
         boolean regionOracleThrew;
-        /** A stacked zero-width head — the java-backtracker span shape the
-         *  DFA cannot see (counted, never a finding — see regionProbes). */
-        boolean regionBacktrackerSkip;
         /** Determinism double-run findings (warm artifact vs itself,
          *  runner-immutability tripwire 2) — non-empty fails the case. */
         final List<String> memo = new ArrayList<>();
@@ -3203,10 +3165,8 @@ public final class DifferentialFuzzer {
         /** Region/bounds axis: cases the probes ran, cases the jur-oracle
          *  comparison served, the documented matches()-rejections
          *  (counted per tier, never findings), the oracle-threw family,
-         *  java-backtracker-internals cells (skipped), and findings
-         *  (REGION_MISMATCH/TIER/THREW). */
-        long regionCases, regionOracleCases, regionDocRejects, regionOracleThrew, regionBacktrackerSkips,
-            regionFailures;
+         *  and findings (REGION_MISMATCH/TIER/THREW). */
+        long regionCases, regionOracleCases, regionDocRejects, regionOracleThrew, regionFailures;
         /** Failure records pre-shrunk into shrunkPattern/shrunkInput
          *  (soak opt-in -Pfuzz.shrink=1; see shrinkInto). */
         long shrunkRecords;
@@ -3274,9 +3234,6 @@ public final class DifferentialFuzzer {
             }
             if (o.regionOracleThrew) {
                 regionOracleThrew++;
-            }
-            if (o.regionBacktrackerSkip) {
-                regionBacktrackerSkips++;
             }
             if (o.mvtBudget) {
                 // The classified expected class (multi-valued-tags.md): the
@@ -3807,8 +3764,8 @@ public final class DifferentialFuzzer {
                 w.println("mvt lane: cases=" + r.mvtCases + "  simCases=" + r.mvtSimCases + "  failures="
                     + r.mvtFailures + "  budgetSkips=" + r.mvtBudgetSkips + " (plain fits, multi too large)");
                 w.println("region axis: cases=" + r.regionCases + "  oracleCases=" + r.regionOracleCases
-                    + "  docRejects=" + r.regionDocRejects + "  oracleThrew=" + r.regionOracleThrew
-                    + "  backtrackerSkips=" + r.regionBacktrackerSkips + "  failures=" + r.regionFailures);
+                    + "  docRejects=" + r.regionDocRejects + "  oracleThrew=" + r.regionOracleThrew + "  failures="
+                    + r.regionFailures);
                 w.printf("rate: %.1f cases/min%n", r.casesPerMinute);
                 w.println("shrunk records: " + r.shrunkRecords
                     + (SHRINK_RECORD ? "" : "  (off — -Pfuzz.shrink=1 pre-shrinks recorded failures)"));
