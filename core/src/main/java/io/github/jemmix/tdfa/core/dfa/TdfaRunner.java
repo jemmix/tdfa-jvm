@@ -256,6 +256,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * without the {@code Start} wrapper, so the failed-search probe never
      * applies the Start rule. */
     private final boolean rootBeginAnchor;
+    /** The source order of the artifact's gates (see {@link Tdfa#gateOrder};
+     *  null when nothing to order) — the failure half of the end-flag
+     *  probe walks a branch's gates in it — and the gates on an ε-cycle
+     *  (see {@link Tdfa#cyclicGates}), which it credits unconditionally. */
+    private final int[] gateOrder;
+    private final int cyclicGates;
     /**
      * Cells per state in the posFlags-indexed tables (see
      * {@link Tdfa#posFlagCells()}); runtime posFlags values stay below it.
@@ -464,6 +470,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // \A gate — restart enumeration past the origin is provably fruitless.
         this.absBeginBound = tdfa.absBeginBound();
         this.rootBeginAnchor = tdfa.rootBeginAnchor();
+        this.gateOrder = tdfa.gateOrder;
+        this.cyclicGates = tdfa.cyclicGates;
         this.wordBits = RunnerTables.buildWordBits(tdfa.unicodeWordBoundary ? tdfa.wordRanges : null);
         this.startBits =
             (literalNeedle == null && (tdfa.stateMeta[tdfa.startState] & 1) == 0) ? buildStartBits() : null;
@@ -4068,6 +4076,17 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // minLength guard.
         boolean startWrapped = !rootBeginAnchor;
         long[] live = new long[stateWords];
+        // A SUPPLEMENTARY step lands two units past its position. Its
+        // arrivals skip the next scan position — a lone low surrogate is
+        // no position of the codepoint walk, and stepping the set there
+        // reaches states the real run never enters (the lone-surrogate
+        // states of a \X artifact, carrying the accept its \b{g} gates)
+        // — and join the scan one iteration later: what a step at p-1
+        // parked becomes due at p+1 (it belongs to the step at p-2's
+        // position + 2). `parked` is refilled by this position's own
+        // wide steps once the rotation has emptied it.
+        long[] parked = new long[stateWords];
+        long[] due = new long[stateWords];
         int seedMask = stateEntryMask[startState];
         // java's Start-node minLength guard: the scan attempts a start at
         // p only when a minimum-length match fits (p <= to - minLength,
@@ -4082,67 +4101,75 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // and a continuation search past the base seeds nothing, exactly
         // like java's root=matchRoot Begin rejecting i != fromIndex.
         for (int p = from;; p++) {
+            // The arrivals of the wide step at p-2 join here; the ones of
+            // the step at p-1 become due next position.
+            for (int i = 0; i < stateWords; i++) {
+                live[i] |= due[i];
+                due[i] = parked[i];
+                parked[i] = 0;
+            }
             // Seed a fresh start at p when its entry gate holds (the
             // codepoint lane never starts mid-pair). A start AT the
             // region end is a hitEnd only when it would probe past it —
             // an accepting state or a consumable edge whose gate holds
             // there (java's attempt at `to` probing vs failing a
-            // zero-width gate quietly). The seed's word pair was
-            // EVALUATED whenever the attempt ran (p <= guard) — a read
-            // past the window end sets both flags whether the boundary
-            // answered held or failed (java's Bound.check).
+            // zero-width gate quietly).
             boolean attemptRan = p <= guard && !(scanSkipsPairs && Alphabet.pairInterior(input, p));
             boolean gateHeld =
                 attemptRan && maskSatisfiedRgn(input, p, to, seedMask, bBase, eBase, wFrom, wTo, gBase, gbO);
             if (attemptRan) {
-                flags |= evaluatedEndProbeBits(seedMask, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                // java's attempt at p ran the start state's zero-width
+                // nodes IN SEQUENCE whatever they answered (the entry gate,
+                // the accept gate, every edge's gates): a word pair read
+                // past the window end sets both flags held or failed
+                // (java's Bound.check), a gate holding before a later one
+                // fails leaves its flags ($\A9 one before the end).
+                flags |= failedGateBits(seedMask, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                flags |= failedStateBits(startState, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
             }
             if (p >= to) {
-                if (attemptRan) {
-                    flags |= startAtEndEvalBits(input, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                }
-                if (gateHeld) {
-                    flags |= startAtEndHeldBits(input, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                if (attemptRan && readsPastEnd(startState, input, to, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                    flags |= PROBE_HIT_END;
                 }
                 break;
             }
             if (gateHeld) {
                 live[startState >>> 5] |= 1L << (startState & 31);
-                flags |= heldEndGateBits(seedMask, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-            } else if (attemptRan && seedMask != 0) {
-                // java's zero-width nodes run IN SEQUENCE: the gates that
-                // already held before a failing one set their flags (a $
-                // holding one-before-end sets both, then a later \A kills
-                // the branch — java's nodes already ran).
-                flags |=
-                    heldEndGateBits(seedMask & positionFlagsRgn(input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO),
-                        input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
             }
             int c = Alphabet.decode(input, p, to);
+            boolean wide = c > 0xFFFF;
             long[] next = new long[stateWords];
             for (int s = 0; s < stateCount; s++) {
                 if ((live[s >>> 5] & (1L << (s & 31))) == 0) {
                     continue;
                 }
+                // Every alternative through s was tried in the end (the
+                // match failed): its accept gate and its edges' gates ran
+                // in sequence, each up to the first that failed.
+                flags |= failedStateBits(s, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                 int[] step = probeStep(s, c, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                 flags |= step[1];
                 if (step[0] >= 0) {
-                    next[step[0] >>> 5] |= 1L << (step[0] & 31);
+                    long[] into = wide ? parked : next; // a wide step lands at p+2
+                    into[step[0] >>> 5] |= 1L << (step[0] & 31);
                 }
             }
             live = next;
         }
         for (long w : live) {
             if (w != 0) {
-                flags |= PROBE_HIT_END;
-                // A live state's accepting gate at the region end was
-                // EVALUATED by java's attempt — a word pair there sets
-                // requireEnd whether or not it held (the failed a\B probe
-                // on "xa" is the pinned shape).
+                // A live state's gates at the region end were EVALUATED
+                // by java's attempt — in sequence, like everywhere else
+                // (a word pair read past the end sets both flags held or
+                // failed: the failed a\B probe on "xa" is the pinned shape)
+                // — and it reads past the end only through an accept or an
+                // edge whose gates hold there (readsPastEnd).
                 for (int s = 0; s < stateCount; s++) {
                     if ((live[s >>> 5] & (1L << (s & 31))) != 0) {
-                        flags |= evaluatedEndProbeBits(stateAcceptMask[s], input, to, to, bBase, eBase, wFrom, wTo,
-                            gBase, gbO);
+                        flags |= failedStateBits(s, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                        if (readsPastEnd(s, input, to, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                            flags |= PROBE_HIT_END;
+                        }
                     }
                 }
                 break;
@@ -4174,32 +4201,28 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         int flags = 0;
         long[] live = new long[stateWords];
         int seedMask = stateEntryMask[startState];
-        // The seed gate is EVALUATED at from whatever it answers — a word
-        // pair reading past the read window's end (from == wTo) sets both
-        // flags exactly like java's Bound.check, held or failed.
-        flags |= evaluatedEndProbeBits(seedMask, input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        // java's one attempt ran the start state's zero-width nodes IN
+        // SEQUENCE whatever they answered (the entry gate, the accept
+        // gate, every edge's gates) — a word pair reading past the read
+        // window's end (from == wTo) sets both flags exactly like java's
+        // Bound.check, held or failed.
+        flags |= failedGateBits(seedMask, input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        flags |= failedStateBits(startState, input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO);
         // No pair-interior skip on the anchored seed: java's matchRoot
         // attempt runs AT `from` whatever it is (the interior skip is the
         // StartS scan's restart discipline, not the anchored entry's).
         boolean gateHeld = maskSatisfiedRgn(input, from, to, seedMask, bBase, eBase, wFrom, wTo, gBase, gbO);
         if (from >= to) {
-            // Degenerate: the one attempt sat AT the region end — its
-            // zero-width gates were evaluated (held or failed), and it
-            // probes past the end iff its entry gates let the walk reach
-            // consuming nodes.
-            flags |= startAtEndEvalBits(input, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-            if (gateHeld) {
-                flags |= startAtEndHeldBits(input, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+            // Degenerate: the one attempt sat AT the region end — it
+            // reads past the end only through an accept or an edge whose
+            // gates hold there.
+            if (readsPastEnd(startState, input, to, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                flags |= PROBE_HIT_END;
             }
             return flags;
         }
         if (gateHeld) {
             live[startState >>> 5] |= 1L << (startState & 31);
-            flags |= heldEndGateBits(seedMask, input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-        } else if (seedMask != 0) {
-            // the held-before-failing subset (see the scan probe's twin)
-            flags |= heldEndGateBits(seedMask & positionFlagsRgn(input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO),
-                input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO);
         }
         for (int p = from; p < to;) {
             int c = Alphabet.decode(input, p, to);
@@ -4208,6 +4231,10 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 if ((live[s >>> 5] & (1L << (s & 31))) == 0) {
                     continue;
                 }
+                // Every alternative through s was tried in the end (the
+                // match failed): its accept gate and its edges' gates ran
+                // in sequence, each up to the first that failed.
+                flags |= failedStateBits(s, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                 int[] step = probeStep(s, c, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                 flags |= step[1];
                 if (step[0] >= 0) {
@@ -4220,14 +4247,18 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 break; // quiet mid-input death — java's walk ending without an end-read
             }
             if (p >= to) {
-                // Survived to the region end wanting input — java's node
-                // reading a char at `to`; its accepting gates there were
-                // evaluated by that same attempt (the word-pair rule).
-                flags |= PROBE_HIT_END;
+                // Reached the region end — java's nodes there were
+                // evaluated by that same attempt, in sequence (the
+                // word-pair rule), and the walk reads past the end only
+                // through an accept or an edge whose gates hold
+                // (java's node needing a char at `to`; a gate that fails
+                // there ends the walk without a read).
                 for (int s = 0; s < stateCount; s++) {
                     if ((live[s >>> 5] & (1L << (s & 31))) != 0) {
-                        flags |= evaluatedEndProbeBits(stateAcceptMask[s], input, to, to, bBase, eBase, wFrom, wTo,
-                            gBase, gbO);
+                        flags |= failedStateBits(s, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                        if (readsPastEnd(s, input, to, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                            flags |= PROBE_HIT_END;
+                        }
                     }
                 }
                 break;
@@ -4282,42 +4313,22 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         return best;
     }
 
-    /** The end-flag bits of a start attempt sitting AT the region end that
-     *  depend only on the attempt having RUN: java's zero-width nodes
-     *  executed before the first consumption — a word pair whose read
-     *  passed the window end sets both flags whether it answered held or
-     *  failed (the accept gate and the edges' required masks are those
-     *  nodes; a gate whose OTHER predicates failed was never reached and
-     *  contributes nothing — see {@link #evaluatedEndProbeBits}). */
-    private int startAtEndEvalBits(CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo, int gBase,
-        int gbO) {
-        int bits =
-            evaluatedEndProbeBits(stateAcceptMask[startState], input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-        int meta = stateMeta[startState];
-        int base = stateBase[startState];
-        int count = (meta >>> 1) & 0xFFFF;
-        for (int i = 0; i < count; i++) {
-            int o = (base + i) * 5;
-            if (ranges[o + 2] >= 0) {
-                bits |= evaluatedEndProbeBits(ranges[o + 4], input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-            }
+    /** Whether java's walk, reaching {@code state} AT the region end,
+     *  would read past it — hitEnd: an accept there, or a consumable
+     *  edge whose gates hold (java's attempt at {@code to} probing vs
+     *  failing a zero-width gate quietly). A state whose gates all fail
+     *  there dies without a read and without a flag from this rule
+     *  ({@code \X\A} over a cluster the region cuts: java's {@code \X}
+     *  consumes to {@code to}, the {@code \A} fails, nothing is read).
+     *  The gates' own bits come from {@link #failedStateBits}, run by the
+     *  caller. */
+    private boolean readsPastEnd(int state, CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo,
+        int gBase, int gbO) {
+        if (acceptGate(state, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) >= 0) {
+            return true;
         }
-        return bits;
-    }
-
-    /** The end-flag bits of a start attempt sitting AT the region end that
-     *  need the walk to have REACHED its consuming nodes (the entry gates
-     *  held): whether it would probe past the end (hitEnd — an accept
-     *  there, or a consumable edge whose gate holds), plus the HELD end
-     *  gates' flags (java's Dollar at the end: both flags; \z: hitEnd). */
-    private int startAtEndHeldBits(CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo, int gBase,
-        int gbO) {
-        int bits = 0;
-        if (acceptGate(startState, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) >= 0) {
-            bits |= PROBE_HIT_END;
-        }
-        int meta = stateMeta[startState];
-        int base = stateBase[startState];
+        int meta = stateMeta[state];
+        int base = stateBase[state];
         int count = (meta >>> 1) & 0xFFFF;
         for (int i = 0; i < count; i++) {
             int o = (base + i) * 5;
@@ -4327,9 +4338,104 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             int requiredMask = ranges[o + 4];
             if (requiredMask == 0
                 || maskSatisfiedRgn(input, to, to, requiredMask, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-                bits |= PROBE_HIT_END;
-                bits |= heldEndGateBits(requiredMask, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                return true;
             }
+        }
+        return false;
+    }
+
+    /**
+     * The end-flag bits of one branch's zero-width nodes at {@code pos}
+     * once the match has FAILED — java's backtracker runs them IN
+     * SEQUENCE and the branch dies at the first that fails:
+     * <ul>
+     * <li>every node reached leaves its EVALUATION bits — a word pair
+     * reading past the read window's end sets both flags held or failed
+     * (java's {@code Bound.check});</li>
+     * <li>a node that holds leaves its HELD bits ({@link #heldEndGateBits}
+     * — {@code $} holding one before the end sets both, {@code \z}
+     * hitEnd);</li>
+     * <li>nothing after the first failure is read: {@code $\A9} one
+     * before the end leaves both flags, {@code \A$9} there leaves none.</li>
+     * </ul>
+     * The sequence is {@link #gateOrder} (source order) — except at an
+     * ε-cycle ({@link #cyclicGates}: two alternatives through the same
+     * gates in opposite directions reach the same consuming node, and
+     * java's flags are the union over both). At the first cyclic gate
+     * every gate of the cycle in the mask is credited unconditionally —
+     * each is the first of one alternative, whatever the others answer
+     * ({@code (?:\b\A|\A\b)x} over an empty region: both flags from the
+     * first alternative's {@code \b} alone) — and the walk goes on past
+     * the cycle only when they all held. Without an order at all — an
+     * artifact with a single gate bit, or bits outside the table — the
+     * reading is order-blind: the word pair counts when the mask's other
+     * gates hold, every held gate leaves its bits.
+     */
+    private int failedGateBits(int mask, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom, int wTo,
+        int gBase, int gbO) {
+        if (mask == 0) {
+            return 0;
+        }
+        int bits = 0;
+        int rest = mask;
+        int[] order = gateOrder;
+        if (order != null) {
+            for (int g : order) {
+                if ((rest & g) == 0) {
+                    continue;
+                }
+                if ((g & cyclicGates) != 0) {
+                    int cycle = rest & cyclicGates;
+                    rest ^= cycle;
+                    boolean allHeld = true;
+                    for (int c = cycle; c != 0;) {
+                        int b = Integer.lowestOneBit(c);
+                        c ^= b;
+                        bits |= evaluatedEndProbeBits(b, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                        if (maskSatisfiedRgn(input, pos, to, b, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                            bits |= heldEndGateBits(b, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                        } else {
+                            allHeld = false;
+                        }
+                    }
+                    if (!allHeld) {
+                        return bits; // every alternative died inside the cycle
+                    }
+                    continue;
+                }
+                rest ^= g;
+                bits |= evaluatedEndProbeBits(g, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                if (!maskSatisfiedRgn(input, pos, to, g, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                    return bits; // java's branch died here
+                }
+                bits |= heldEndGateBits(g, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+            }
+        }
+        if (rest != 0) {
+            bits |= evaluatedEndProbeBits(rest, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+            bits |= heldEndGateBits(rest & positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO),
+                input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        }
+        return bits;
+    }
+
+    /** The end-flag bits of java's attempts through {@code state}'s
+     *  alternatives at {@code pos} once the match has FAILED: backtracking
+     *  tried every one of them, so the accept's gate and every edge's
+     *  gates ran in sequence, each up to the first that failed
+     *  ({@link #failedGateBits}). Only valid on a failed match — a
+     *  successful one stops at its first winning alternative. */
+    private int failedStateBits(int state, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom,
+        int wTo, int gBase, int gbO) {
+        int meta = stateMeta[state];
+        int bits = 0;
+        if ((meta & 1) != 0) {
+            bits = failedGateBits(stateAcceptMask[state], input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        }
+        int base = stateBase[state];
+        int count = (meta >>> 1) & 0xFFFF;
+        for (int i = 0; i < count; i++) {
+            bits |= failedGateBits(ranges[(base + i) * 5 + 4], input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
         }
         return bits;
     }
@@ -4469,28 +4575,44 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /**
-     * The contributions of a word gate merely EVALUATED at the read
-     * window's end — java's {@code Bound.check} sets both flags when
-     * its right side reads past {@code endIndex} (the region end under
+     * The contributions of a gate merely EVALUATED at an end index —
+     * java's backtracker flags a read past it whether or not the node
+     * then holds:
+     * <ul>
+     * <li>a word gate: {@code Bound.check} sets both flags when its
+     * right side reads past {@code endIndex} (the region end under
      * opaque bounds, the true text end under transparent) whether or
-     *  not the boundary holds (the failed {@code a\B} probe on
-     * {@code "xa"} is the pinned shape). The gate must have been
-     * REACHED: java evaluates the word pair only after the mask's OTHER
-     * predicates passed on the path (a {@code \A}-and-\b accept at
-     * the wrong position never runs its {@code \b} — java's backtracker
-     * pruned the branch at the {@code \A}).
+     * not the boundary holds (the failed {@code a\B} probe on
+     * {@code "xa"} is the pinned shape);</li>
+     * <li>{@code (?m)^}: java's {@code Caret}/{@code UnixCaret} refuse
+     * the end index outright ("Perl does not match ^ at end of input
+     * even after newline" — the region end under anchoring bounds, the
+     * text end otherwise) and set hitEnd saying so ({@code (?m)^$9} over
+     * an empty region at the text end: hitEnd, and its {@code $} never
+     * runs).</li>
+     * </ul>
+     * With several gates in {@code mask} (no order to walk — see
+     * {@link #failedGateBits}) the word gate counts only when the mask's
+     * OTHER predicates passed: java evaluates the word pair only after
+     * them (a {@code \A}-and-\b accept at the wrong position never runs
+     * its {@code \b} — java's backtracker pruned the branch at the
+     * {@code \A}).
      */
     private int evaluatedEndProbeBits(int mask, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom,
         int wTo, int gBase, int gbO) {
+        int bits = 0;
+        if (pos == eBase && (mask & (Tnfa.BEGIN_TEXT | Tnfa.BEGIN_TEXT_UNIX)) != 0) {
+            bits |= PROBE_HIT_END;
+        }
         int wordPart = mask & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY);
         if (wordPart == 0 || pos != wTo) {
-            return 0;
+            return bits;
         }
         int other = mask & ~(Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY);
         if (other != 0 && !maskSatisfiedRgn(input, pos, to, other, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-            return 0; // the branch was pruned before its word gate — java never read the pair
+            return bits; // the branch was pruned before its word gate — java never read the pair
         }
-        return PROBE_HIT_END | PROBE_REQUIRE_END;
+        return bits | PROBE_HIT_END | PROBE_REQUIRE_END;
     }
 
     /**

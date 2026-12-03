@@ -1,6 +1,7 @@
 package io.github.jemmix.tdfa.core.dfa;
 
 import io.github.jemmix.tdfa.core.tnfa.Semantics;
+import io.github.jemmix.tdfa.core.tnfa.Tnfa;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,12 +32,24 @@ class TdfaValidateHardeningTest {
     }
 
     private static Tdfa build(Object[] a) {
+        return build(a, null);
+    }
+
+    private static Tdfa buildWithCyclic(int[] gateOrder, int cyclicGates) {
+        // The fullest constructor, constants spelled (see build).
+        return new Tdfa(0, 0, null, 0, 0, 0, 1, new int[]{0}, new int[]{0}, new int[]{0}, null, new int[0], new int[0],
+            new int[0], new int[]{0}, new int[]{0}, false, null, null, false, false, null, null, null, null, false,
+            null, null, null, null, false, false, Semantics.of(), 64, false, false, gateOrder, cyclicGates);
+    }
+
+    private static Tdfa build(Object[] a, int[] gateOrder) {
         // The fullest constructor, constants spelled: no side table, no
         // multi-valued tags, the java.util.regex-parity lane (semantics is
         // inert to the validation under test), the 64-cell flag table.
         return new Tdfa(0, 0, null, 0, 0, 0, (Integer) a[0], (int[]) a[1], (int[]) a[2], (int[]) a[3], (int[]) a[4],
             (int[]) a[5], (int[]) a[6], (int[]) a[7], (int[]) a[8], (int[]) a[9], false, null, null, false, false, null,
-            null, null, null, false, null, null, null, null, false, false, Semantics.of(), 64, false, false);
+            null, null, null, false, null, null, null, null, false, false, Semantics.of(), 64, false, false, gateOrder,
+            0);
     }
 
     private static Tdfa buildValid() {
@@ -47,6 +60,48 @@ class TdfaValidateHardeningTest {
     void minimalArtifactPasses() {
         Tdfa t = buildValid();
         assertThat(t.stateCount()).isEqualTo(1);
+        assertThat(t.gateOrder).isNull();
+    }
+
+    // ---- gate order (the end-flag probe's source order of the gates) ----
+
+    @Test
+    void gateOrderOfDistinctKnownBitsPasses() {
+        int[] order = {Tnfa.ABS_END, Tnfa.ABS_BEGIN}; // e.g. \z\A9: \z before \A
+        assertThat(build(validArrays(), order).gateOrder).isSameAs(order);
+        int[] empty = {};
+        assertThat(build(validArrays(), empty).gateOrder).isEmpty();
+    }
+
+    @Test
+    void gateOrderWithAMultiBitEntryRejected() {
+        assertThatThrownBy(() -> build(validArrays(), new int[]{Tnfa.ABS_BEGIN | Tnfa.ABS_END}))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("not a single gate bit");
+        assertThatThrownBy(() -> build(validArrays(), new int[]{0})).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("not a single gate bit");
+    }
+
+    @Test
+    void gateOrderWithAnUnknownBitRejected() {
+        // FINAL_END (bit 64) exists on 128-cell artifacts only; this one has 64 cells.
+        assertThatThrownBy(() -> build(validArrays(), new int[]{Tnfa.ABS_BEGIN, Tnfa.FINAL_END}))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("not an assertion-mask bit");
+    }
+
+    @Test
+    void cyclicGatesOutsideTheOrderRejected() {
+        int[] order = {Tnfa.ABS_END, Tnfa.ABS_BEGIN};
+        assertThat(build(validArrays(), order).cyclicGates).isZero();
+        assertThatThrownBy(() -> buildWithCyclic(order, Tnfa.WORD_BOUNDARY)).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("outside the gate order");
+        assertThatThrownBy(() -> buildWithCyclic(null, Tnfa.ABS_BEGIN)).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("without a gate order");
+    }
+
+    @Test
+    void gateOrderRepeatingABitRejected() {
+        assertThatThrownBy(() -> build(validArrays(), new int[]{Tnfa.ABS_END, Tnfa.ABS_BEGIN, Tnfa.ABS_END}))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("repeats gate bit");
     }
 
     @Test
