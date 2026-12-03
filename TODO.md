@@ -24,8 +24,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Atomic groups: Resolve crashes on a rebuilt class body ([atomic](docs/atomic-groups.md#known-defect-resolve-cannot-rebuild-an-atomic))
 - [ ] \X at a cut region end: pick a design ([design](docs/cluster-cut-by-region-end.md))
 - [ ] matches() region walk: pair-splitting regions, non-default bounds ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))
-- [ ] End flags: gate order, held ones keep flags ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))
-- [ ] hitEnd/requireEnd under regions: triage residue, decide ([triage](docs/fuzz-jur-2026-11-25.md#older-known-non-parity-the-policy-reaches))
+- [ ] \X loops read region end: mark atom transitions ([triage](docs/fuzz-jur-2026-11-25.md#engine))
 - [ ] Watch JDK-8381696; leak skips auto-retire via probe ([analysis](docs/jdk-8381696-restart-tag-leak-fix.md))
 - [ ] Local overnight cross-rung soak; refresh README numbers
 - [ ] Verify TDFA(1) conformance vs paper wording (lookahead delay)

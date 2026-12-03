@@ -882,13 +882,14 @@ final class TdfaMaterializer {
                         + (flat.wholeHiPrefix != null ? flat.wholeHiPrefix.length : 0)) * 4L)
                     + ",complete=" + flat.wholeSideComplete + "}" : ""));
         boolean fixed = hasFixed(nfa.fixedBase);
+        GateOrder.Result gateOrder = GateOrder.of(nfa);
         return new Tdfa(nfa.tagCount, nfa.groupCount, nfa.namedGroups, flat.globalMaxReg, flat.finalRegBase, 0,
             stateCount, flat.meta, flat.base, flat.finalOpsOff, flat.finalOpsByMask, flat.ranges, flat.ops, hiPrefix,
             flat.entryMask, flat.acceptMask, longest, finalStop, uniformStop, nfa.multiline, nfa.unicodeWordBoundary,
             nfa.wordRanges, nfa.graphemeTables, fixed ? nfa.fixedBase : null, fixed ? nfa.fixedOffset : null,
             flat.pikeCutMatters, flat.wholeRanges, flat.wholeBase, flat.wholeCount, flat.wholeHiPrefix,
             flat.wholeSideComplete, nfa.multiValuedTags, nfa.semantics, flat.posFlagCells, nfa.hasSupplementaryStarts,
-            nfa.rootBeginAnchor);
+            nfa.rootBeginAnchor, gateOrder == null ? null : gateOrder.order, gateOrder == null ? 0 : gateOrder.cyclic);
     }
 
     /**

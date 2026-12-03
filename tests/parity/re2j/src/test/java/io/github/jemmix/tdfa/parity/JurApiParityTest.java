@@ -517,6 +517,223 @@ class JurApiParityTest {
         assertThat(ours("a b", "ab", f, 0).find()).isEqualTo(jur("a b", "ab", 0).find());
     }
 
+    /** One matcher shape over the three operations, for the cell runner. */
+    private interface FlagOps {
+        boolean find();
+
+        boolean lookingAt();
+
+        boolean matches();
+
+        int start();
+
+        int end();
+
+        boolean hitEnd();
+
+        boolean requireEnd();
+    }
+
+    private static FlagOps ops(Matcher m) {
+        return new FlagOps() {
+            public boolean find() {
+                return m.find();
+            }
+
+            public boolean lookingAt() {
+                return m.lookingAt();
+            }
+
+            public boolean matches() {
+                return m.matches();
+            }
+
+            public int start() {
+                return m.start();
+            }
+
+            public int end() {
+                return m.end();
+            }
+
+            public boolean hitEnd() {
+                return m.hitEnd();
+            }
+
+            public boolean requireEnd() {
+                return m.requireEnd();
+            }
+        };
+    }
+
+    private static FlagOps ops(io.github.jemmix.tdfa.core.engine.Matcher m) {
+        return new FlagOps() {
+            public boolean find() {
+                return m.find();
+            }
+
+            public boolean lookingAt() {
+                return m.lookingAt();
+            }
+
+            public boolean matches() {
+                return m.matches();
+            }
+
+            public int start() {
+                return m.start();
+            }
+
+            public int end() {
+                return m.end();
+            }
+
+            public boolean hitEnd() {
+                return m.hitEnd();
+            }
+
+            public boolean requireEnd() {
+                return m.requireEnd();
+            }
+        };
+    }
+
+    /** The operation's outcome and its end flags: {@code 0} = every find()
+     *  span, {@code 1} = lookingAt(), {@code 2} = matches(). */
+    private static String endFlagRun(FlagOps m, int op) {
+        StringBuilder b = new StringBuilder();
+        if (op == 0) {
+            while (m.find()) {
+                b.append('[').append(m.start()).append("..").append(m.end()).append(')');
+            }
+        } else {
+            b.append(op == 1 ? m.lookingAt() : m.matches());
+        }
+        return b + " " + (m.hitEnd() ? "H" : "-") + (m.requireEnd() ? "R" : "-");
+    }
+
+    /**
+     * Stacked zero-width heads under regions — the 2026-11-25 triage's
+     * P5 item, the whole probed grid (44 patterns × 9 inputs × 4 regions ×
+     * the 4 bounds combos × the operations: 13,464 cells, spans and
+     * flags). Two rules carried it:
+     * <ul>
+     * <li>java runs a branch's zero-width nodes IN SEQUENCE and the
+     * branch dies at the first that fails, so a gate holding before a
+     * later one fails leaves its flags — {@code $\A9} on {@code "9\n"}
+     * under {@code find()} sets both flags where {@code \A$9} sets none,
+     * the two artifacts carrying the same gate bit-set. The probe walks
+     * each edge's gates in the artifact's source order
+     * ({@code GateOrder}); before, it treated a mask as a set: right when
+     * the holding gate came first, wrong when it followed the failing
+     * one (750 cells). Two alternatives through the same gates in
+     * opposite directions ({@code (?:$\A|\A$)9}) reach one consuming node
+     * with one mask and java's flags are the union over both — a cycle
+     * in that order, whose gates the probe credits unconditionally.</li>
+     * <li>{@code (?m)^} refuses the end index outright and says so with
+     * hitEnd (java's {@code Caret}: "Perl does not match ^ at end of
+     * input even after newline") — {@code (?m)^$9} over an empty region
+     * at the text end reports hitEnd, and its {@code $} never runs
+     * (the last 55 cells).</li>
+     * </ul>
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
+    void endFlagsOfStackedZeroWidthHeadsMirrorTheOracle(RegexEngineFactory f) {
+        String[] pats = {"$\\A9", "\\A$9", "^$a", "$^9", "\\z\\A", "\\A\\z", "\\Z\\z9", "\\b\\B9", "$$9", "^^a",
+            "\\A\\A9", "$\\b9", "\\b$9", "\\B\\b{g}x", "$\\b{g}x", "\\z$9", "^\\z9", "(?m)$^9", "$\\Z9", "\\Z\\Z9",
+            "\\b\\b9", "\\A\\A\\A", "$$^\\A", "\\b\\B", "\\B\\b", "$\\A", "\\A$", "(?m)^$9", "\\Z\\z\\A", "^\\A9",
+            "\\A^9", "\\z\\Z9", "\\b\\b\\b9", "$\\z9", "\\A\\Z$9",
+            // gates on an ε-cycle: two alternatives through the same gates in opposite directions
+            "(?:$\\A|\\A$)9", "(?:\\A$|$\\A)9", "(?:\\b\\A|\\A\\b)x", "(?:$\\b{g}|\\b{g}$)x", "(?:\\z$\\A|\\z\\A$)9",
+            "(?m)(?:$^|^$)9", "(?:\\z\\A|\\A\\z)",
+            // gates of different alternatives (one consuming node, several masks)
+            "(?:\\A|\\b)x", "(?:\\Ax|\\b\\Ax)"};
+        String[] inputs = {"99", "a9", "9", "a 9", "x\n9", "", "ab", "9\n", "\n9"};
+        for (String p : pats) {
+            java.util.regex.Pattern jp = java.util.regex.Pattern.compile(p);
+            TDFAPattern compiled = (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(p, 0, f);
+            for (String in : inputs) {
+                int len = in.length();
+                int[][] regs = {{0, len}, {1, len}, {0, Math.max(1, len - 1)}, {len, len}};
+                for (int[] reg : regs) {
+                    for (boolean anch : new boolean[]{true, false}) {
+                        for (boolean tr : new boolean[]{false, true}) {
+                            for (int op = 0; op < 3; op++) {
+                                if (reg[0] > reg[1] || reg[1] > len) {
+                                    continue;
+                                }
+                                if (op == 2 && !(anch && !tr)) {
+                                    continue; // matches() under non-default bounds throws (triage P3)
+                                }
+                                Matcher jm = jp.matcher(in);
+                                jm.region(reg[0], reg[1]).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                PatternMatcher om = compiled.matcher(in);
+                                om.region(reg[0], reg[1]).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                assertThat(endFlagRun(ops(om), op)).as("%s on %s [%d,%d) %s%s op=%d", p, vis(in),
+                                    reg[0], reg[1], anch ? "a" : "A", tr ? "t" : "T", op)
+                                    .isEqualTo(endFlagRun(ops(jm), op));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Two walk rules of the failure probe, witnessed on grapheme shapes
+     * under regions (the P5 sweep's residue once the gate rules landed;
+     * spans and the end flags, all four bounds combos, every operation):
+     * <ul>
+     * <li>a SUPPLEMENTARY step lands two units past its position. The
+     * scan used to step its arrivals on the lone low surrogate at
+     * {@code p+1} — no position of the codepoint walk — reaching the
+     * lone-surrogate states of a {@code \X} artifact and the accept its
+     * {@code \b{g}} gates: {@code \X\X\b{g}} over one cluster reported
+     * requireEnd where java reports hitEnd alone. The arrivals now skip
+     * that position.</li>
+     * <li>a state reached AT the region end reads past it only through
+     * an accept or an edge whose gates hold. "Alive at the end" used to
+     * mean hitEnd whatever came next: over a cluster the region cuts,
+     * {@code .\b{g}} consumes to {@code to} and java's {@code \b{g}}
+     * fails without a read — no flag.</li>
+     * </ul>
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
+    void endFlagsOfGraphemeShapesUnderRegionsMirrorTheOracle(RegexEngineFactory f) {
+        // [pattern, input, from, to]
+        String[][] cells = {{"\\X\\X\\b{g}", "\uD83D\uDC4D", "0", "2"}, {"\\X\\X\\b{g}", "\uD83D\uDC4Dx", "0", "2"},
+            {"\\X\\X\\b{g}", "x\uD83D\uDC4D", "1", "3"}, {".\\b{g}", "a\u0301", "0", "1"},
+            {".\\b{g}", "e\u0301", "0", "1"}, {".\\b{g}", "\r\n", "0", "1"}, {".\\b{g}", "\u0915\u094D", "0", "1"},
+            {".\\b{g}", "\uD83D\uDC4D\uD83C\uDFFB", "1", "2"}, {"(?s).\\b{g}", "1\u0301\u0302", "0", "1"},
+            {"(?s).\\b{g}", "a\r\nb", "0", "1"}, {"(?s).\\b{g}", "\u0915\u094D\u0937", "1", "2"},
+            {"(?s).\\b{g}", "\uD83D\uDC4D\uD83C\uDFFB", "0", "2"}};
+        boolean[][] combos = {{true, false}, {false, false}, {true, true}, {false, true}};
+        for (String[] c : cells) {
+            int from = Integer.parseInt(c[2]);
+            int to = Integer.parseInt(c[3]);
+            for (boolean[] cb : combos) {
+                String where = String.format("%s on %s region(%d,%d) %s", c[0], vis(c[1]), from, to,
+                    (cb[0] ? "a" : "A") + (cb[1] ? "t" : "T"));
+                Matcher jm = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                io.github.jemmix.tdfa.core.engine.Matcher om =
+                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                assertThat(endFlagRun(ops(om), 0)).as("find(): " + where).isEqualTo(endFlagRun(ops(jm), 0));
+                Matcher jl = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                io.github.jemmix.tdfa.core.engine.Matcher ol =
+                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                assertThat(endFlagRun(ops(ol), 1)).as("lookingAt(): " + where).isEqualTo(endFlagRun(ops(jl), 1));
+                if (cb[0] && !cb[1]) {
+                    Matcher gm = jur(c[0], c[1], 0).region(from, to);
+                    io.github.jemmix.tdfa.core.engine.Matcher og = ours(c[0], c[1], f, 0).region(from, to);
+                    assertThat(endFlagRun(ops(og), 2)).as("matches(): " + where).isEqualTo(endFlagRun(ops(gm), 2));
+                }
+            }
+        }
+    }
+
     // ---- usePattern / snapshot / function replace ----
 
     @ParameterizedTest
@@ -588,8 +805,9 @@ class JurApiParityTest {
      *  {@code \G} base), and the origin BEFORE it (the first operation after
      *  a reset — java's scan from 0 can put a boundary inside the region
      *  that no view-local scan sees: three regional indicators with
-     *  {@code region(1,3)}, where java holds at 2). Spans only: the region'd
-     *  end flags are the triage's P5 item. */
+     *  {@code region(1,3)}, where java holds at 2). Spans and the end
+     *  flags, all three operations (the flags landed with the triage's
+     *  P5). */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void graphemeBoundaryScanOriginUnderARegionView(RegexEngineFactory f) {
@@ -606,12 +824,21 @@ class JurApiParityTest {
             PatternMatcher om = ours(c[0], c[1], f, 0);
             jm.region(from, to);
             om.region(from, to);
+            String where = String.format("%s on %s region(%d,%d)", c[0], vis(c[1]), from, to);
             assertThat(spans(om)).as("\\b{g} spans under region(%d,%d): %s on %s", from, to, c[0], vis(c[1]))
                 .isEqualTo(spans(jm));
-            assertThat(ours(c[0], c[1], f, 0).region(from, to).lookingAt()).as("lookingAt %s on %s", c[0], vis(c[1]))
-                .isEqualTo(jur(c[0], c[1], 0).region(from, to).lookingAt());
-            assertThat(ours(c[0], c[1], f, 0).region(from, to).matches()).as("matches %s on %s", c[0], vis(c[1]))
-                .isEqualTo(jur(c[0], c[1], 0).region(from, to).matches());
+            assertThat(om.hitEnd()).as("hitEnd after find(): " + where).isEqualTo(jm.hitEnd());
+            assertThat(om.requireEnd()).as("requireEnd after find(): " + where).isEqualTo(jm.requireEnd());
+            Matcher jl = jur(c[0], c[1], 0).region(from, to);
+            io.github.jemmix.tdfa.core.engine.Matcher ol = ours(c[0], c[1], f, 0).region(from, to);
+            assertThat(ol.lookingAt()).as("lookingAt %s on %s", c[0], vis(c[1])).isEqualTo(jl.lookingAt());
+            assertThat(ol.hitEnd()).as("hitEnd after lookingAt(): " + where).isEqualTo(jl.hitEnd());
+            assertThat(ol.requireEnd()).as("requireEnd after lookingAt(): " + where).isEqualTo(jl.requireEnd());
+            Matcher gm = jur(c[0], c[1], 0).region(from, to);
+            io.github.jemmix.tdfa.core.engine.Matcher og = ours(c[0], c[1], f, 0).region(from, to);
+            assertThat(og.matches()).as("matches %s on %s", c[0], vis(c[1])).isEqualTo(gm.matches());
+            assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
+            assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
         }
     }
 
@@ -651,13 +878,18 @@ class JurApiParityTest {
                 assertThat(spans(om)).as("spans: " + where).isEqualTo(spans(jm));
                 assertThat(om.hitEnd()).as("hitEnd after find(): " + where).isEqualTo(jm.hitEnd());
                 assertThat(om.requireEnd()).as("requireEnd after find(): " + where).isEqualTo(jm.requireEnd());
-                assertThat(ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1])
-                    .lookingAt()).as("lookingAt(): " + where)
-                    .isEqualTo(jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1])
-                        .lookingAt());
+                Matcher jl = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                io.github.jemmix.tdfa.core.engine.Matcher ol =
+                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                assertThat(ol.lookingAt()).as("lookingAt(): " + where).isEqualTo(jl.lookingAt());
+                assertThat(ol.hitEnd()).as("hitEnd after lookingAt(): " + where).isEqualTo(jl.hitEnd());
+                assertThat(ol.requireEnd()).as("requireEnd after lookingAt(): " + where).isEqualTo(jl.requireEnd());
                 if (cb[0] && !cb[1]) {
-                    assertThat(ours(c[0], c[1], f, 0).region(from, to).matches()).as("matches(): " + where)
-                        .isEqualTo(jur(c[0], c[1], 0).region(from, to).matches());
+                    Matcher gm = jur(c[0], c[1], 0).region(from, to);
+                    io.github.jemmix.tdfa.core.engine.Matcher og = ours(c[0], c[1], f, 0).region(from, to);
+                    assertThat(og.matches()).as("matches(): " + where).isEqualTo(gm.matches());
+                    assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
+                    assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
                 }
             }
         }

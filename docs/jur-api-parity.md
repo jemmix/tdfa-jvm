@@ -39,12 +39,18 @@ matchers extend it; the JUR facade is the one that claims the family):
   merely EVALUATED past the region end (both flags — the failed
   `a\B`-on-`"xa"` probe is the pinned shape), the grapheme boundary held
   at or after its end index (both — java's `GraphemeBound`; nothing at
-  its start index), a walk alive at the
-  region end (java's greedy probing), the stop-table quiet-win
-  exception (`a|ab` completing at the end sets neither), and java's
-  Start-node rule on failure (unanchored searches always scanned to
-  the end → hitEnd; `absBeginBound` artifacts are the Begin-rooted
-  exception). Battery: `JurApiParityTest.hitEndAndRequireEnd...`.
+  its start index), a branch's gates read IN SOURCE ORDER with nothing
+  after the first failure (java's nodes run in sequence: `$\A9` one
+  before the end leaves both flags, `\A$9` none; gates on an ε-cycle
+  are the union over the alternatives), `(?m)^` evaluated at the end
+  index (hitEnd — java's `Caret` refuses it there), a walk alive at the
+  region end only through an accept or an edge whose gates hold (java's
+  greedy probing; a failing gate ends the walk without a read), the
+  stop-table quiet-win exception (`a|ab` completing at the end sets
+  neither), and java's Start-node rule on failure (unanchored searches
+  always scanned to the end → hitEnd; `absBeginBound` artifacts are the
+  Begin-rooted exception). Battery: `JurApiParityTest.hitEndAndRequireEnd...`,
+  `endFlagsOfStackedZeroWidthHeads...`, `endFlagsOfGraphemeShapes...`.
 - `toMatchResult()` — an immutable `MatchSnapshot` that IMPLEMENTS
   `java.util.regex.MatchResult` (the JDK's named-group defaults ride
   the engine's `namedGroups()` map; the tdfa `groupSpans` readout is
@@ -103,8 +109,10 @@ divergences the cell battery could not see:
 - The region'd end-flag derivation as a whole stays battery-pinned,
   not fuzz-general: after the eight fixes above, overnight-slice
   scales still surface residue families (java's per-path zero-width
-  gate pruning, sequential gate order within one mask, Curly unit
-  reads) that a deterministic artifact cannot fully mirror — the fuzz
+  gate pruning, the cluster atom's own end reads, Curly unit reads)
+  that a deterministic artifact cannot fully mirror — the sequential
+  gate order within one mask was one of them until P5 (2026-12-03)
+  gave the artifact its gates' source order — the fuzz
   axis compares SPANS only, the battery (the no-region END_FLAG_CELLS
   plus the region'd/failed-anchored cells) owns the flags.
 
@@ -118,11 +126,14 @@ both ways ([record](jdk-grapheme-bugs.md)). Stacked zero-width heads
 10 710 cells, 35 patterns × inputs × regions × four bounds combos ×
 find/lookingAt/matches — so the skip had nothing to classify; it was
 written for the end FLAGS, which the axis does not compare. That flag
-half is real and open: java evaluates a stacked head's gates in source
-order, and a gate that holds before a later one fails leaves its flags
-on the failed match — `$\A9` under anchoring-off bounds reports both
-flags in java and neither here, where `\A$9` agrees. An end-flag item
-(the triage's P5), not a span one.
+half landed on 2026-12-03 (the triage's P5): the failure probes read a
+branch's gates in the artifact's source order, so `$\A9` under
+anchoring-off bounds reports both flags as java does and `\A$9` still
+agrees — the stacked-heads grid is at parity on flags too, 0 of 13 464
+cells over 44 patterns. What the grapheme sweep left is one class: the
+cluster atom's own loops read the region end the way a user's loops do,
+where java's `\X` is one node that reads nothing (the triage's E9,
+blocked with E1).
 
 One cell still skips by construction: `matches()` over a pair-splitting
 region needs the whole (ENDANCHOR) artifact's region walk — the find

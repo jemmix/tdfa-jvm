@@ -181,6 +181,18 @@ public final class Tdfa {
      * {@code ParseResult#rootBeginAnchor()}) — the runner's end-flag
      * probe consults it for the Start-rule suppression. */
     final boolean rootBeginAnchor;
+
+    /** The source order of this artifact's position-predicate gates,
+     *  earliest first (see {@code GateOrder}); null when it carries fewer
+     *  than two gate bits. The runner's end-flag probe walks a failed
+     *  branch's gates in it — java's zero-width nodes run in sequence. */
+    final int[] gateOrder;
+
+    /** The gates of {@link #gateOrder} that lie on an ε-cycle with
+     *  another gate — two paths through them in opposite directions
+     *  ({@code (?:$\A|\A$)9}): java's flags for such a mask are the union
+     *  over both alternatives, so the probe credits each of them. */
+    final int cyclicGates;
     /**
      * True iff every tag of this artifact is multi-valued (BT22 §3.1):
      * transition/final ops may then be {@link #OP_APPEND_POS} and final
@@ -332,7 +344,7 @@ public final class Tdfa {
         boolean unicodeWordBoundary, int[] wordRanges, GraphemeTables graphemeTables, int[] fixedBase,
         int[] fixedOffset, boolean pikeCutMatters, int[] wholeRanges, int[] wholeBase, int[] wholeCount,
         int[] wholeHiPrefix, boolean wholeSideComplete, boolean multiValued, Semantics semantics, int posFlagCells,
-        boolean hasSupplementaryStarts, boolean rootBeginAnchor) {
+        boolean hasSupplementaryStarts, boolean rootBeginAnchor, int[] gateOrder, int cyclicGates) {
         this.tagCount = tagCount;
         this.groupCount = groupCount;
         this.namedGroups = namedGroups != null ? Collections.unmodifiableMap(namedGroups) : Collections.emptyMap();
@@ -362,6 +374,8 @@ public final class Tdfa {
         this.semantics = semantics;
         this.hasSupplementaryStarts = hasSupplementaryStarts;
         this.rootBeginAnchor = rootBeginAnchor;
+        this.gateOrder = gateOrder;
+        this.cyclicGates = cyclicGates;
         this.multiValued = multiValued;
         this.unicodeWordBoundary = unicodeWordBoundary;
         this.wordRanges = wordRanges;
@@ -378,6 +392,7 @@ public final class Tdfa {
         validate(startState, stateCount, stateMeta, stateBase, stateFinalOpsOff, stateFinalOpsByMask, ranges,
             entryHiPrefix, ops, stateEntryMask, stateAcceptMask, registerCount, finalRegBase, tagCount, multiValued,
             posFlagCells);
+        validateGateOrder(gateOrder, cyclicGates, posFlagCells);
         if (wholeRanges != null) {
             validateWhole(stateCount, wholeRanges, wholeBase, wholeCount, wholeHiPrefix, ops, finalRegBase, tagCount,
                 multiValued, posFlagCells);
@@ -424,6 +439,50 @@ public final class Tdfa {
     }
 
     /**
+     * The assertion-mask bits an artifact with {@code posFlagCells} cells
+     * may carry: the six universal bits on every artifact; FINAL_END (bit
+     * 64) on 128-cell ones; PREV_MATCH_END (bit 128, {@code \G}) on 256-cell
+     * ones (which also cover FINAL_END — the cell index is the posFlags
+     * value); and the dialect-specific end anchors on the wider ones.
+     */
+    private static int allowedMaskBits(int posFlagCells) {
+        return 0x3F | (posFlagCells >= 128 ? Tnfa.FINAL_END : 0) | (posFlagCells >= 256 ? Tnfa.PREV_MATCH_END : 0)
+            | (posFlagCells >= 512 ? Tnfa.GRAPH_BOUNDARY : 0)
+            | (posFlagCells >= 1024 ? (Tnfa.BEGIN_TEXT_UNIX | Tnfa.END_TEXT_UNIX | Tnfa.FINAL_END_UNIX) : 0)
+            | (posFlagCells >= 8192 ? (Tnfa.BEGIN_TEXT_OTHER | Tnfa.END_TEXT_OTHER | Tnfa.FINAL_END_OTHER) : 0);
+    }
+
+    /** {@link #gateOrder} invariants: null (nothing to order, and then
+     *  no cyclic gate either) or distinct single known gate bits; the
+     *  cyclic gates are among them. */
+    private static void validateGateOrder(int[] gateOrder, int cyclicGates, int posFlagCells) {
+        if (gateOrder == null) {
+            if (cyclicGates != 0) {
+                throw new IllegalStateException("tdfa: cyclic gates " + cyclicGates + " without a gate order");
+            }
+            return;
+        }
+        int allowedMaskBits = allowedMaskBits(posFlagCells);
+        int placed = 0;
+        for (int bit : gateOrder) {
+            if (bit == 0 || (bit & (bit - 1)) != 0) {
+                throw new IllegalStateException("tdfa: gate order entry " + bit + " is not a single gate bit");
+            }
+            if ((bit & allowedMaskBits) == 0) {
+                throw new IllegalStateException(
+                    "tdfa: gate order entry " + bit + " is not an assertion-mask bit (cells=" + posFlagCells + ")");
+            }
+            if ((placed & bit) != 0) {
+                throw new IllegalStateException("tdfa: gate order repeats gate bit " + bit);
+            }
+            placed |= bit;
+        }
+        if ((cyclicGates & ~placed) != 0) {
+            throw new IllegalStateException("tdfa: cyclic gates " + cyclicGates + " outside the gate order " + placed);
+        }
+    }
+
+    /**
      * Construction-time invariants of the packed flat arrays. O(states +
      * entries + ops) once per compile; never on the match path.
      *
@@ -451,14 +510,7 @@ public final class Tdfa {
             throw new IllegalStateException(
                 "tdfa: posFlagCells must be a power of two in [64, 32768], got " + posFlagCells);
         }
-        // FINAL_END (bit 64) exists on 128-cell artifacts; PREV_MATCH_END
-        // (bit 128, \G) on 256-cell ones (which also cover FINAL_END — the
-        // cell index is the posFlags value); the six universal bits exist
-        // on every artifact.
-        int allowedMaskBits = 0x3F | (posFlagCells >= 128 ? Tnfa.FINAL_END : 0)
-            | (posFlagCells >= 256 ? Tnfa.PREV_MATCH_END : 0) | (posFlagCells >= 512 ? Tnfa.GRAPH_BOUNDARY : 0)
-            | (posFlagCells >= 1024 ? (Tnfa.BEGIN_TEXT_UNIX | Tnfa.END_TEXT_UNIX | Tnfa.FINAL_END_UNIX) : 0)
-            | (posFlagCells >= 8192 ? (Tnfa.BEGIN_TEXT_OTHER | Tnfa.END_TEXT_OTHER | Tnfa.FINAL_END_OTHER) : 0);
+        int allowedMaskBits = allowedMaskBits(posFlagCells);
         int entries = ranges.length / 5;
         if (startState < 0 || startState >= stateCount) {
             throw new IllegalStateException(
@@ -1035,6 +1087,19 @@ public final class Tdfa {
      * {@code ParseResult#rootBeginAnchor()}). */
     public boolean rootBeginAnchor() {
         return rootBeginAnchor;
+    }
+
+    /** The source order of this artifact's gates, earliest first (see
+     *  {@link #gateOrder}); null when it carries fewer than two gate
+     *  bits. */
+    public int[] gateOrder() {
+        return gateOrder == null ? null : gateOrder.clone();
+    }
+
+    /** The gates of {@link #gateOrder()} lying on an ε-cycle with another
+     *  gate (see {@link #cyclicGates}). */
+    public int cyclicGates() {
+        return cyclicGates;
     }
 
     /**
