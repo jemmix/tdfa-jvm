@@ -663,9 +663,6 @@ class JurApiParityTest {
                                 if (reg[0] > reg[1] || reg[1] > len) {
                                     continue;
                                 }
-                                if (op == 2 && !(anch && !tr)) {
-                                    continue; // matches() under non-default bounds throws (triage P3)
-                                }
                                 Matcher jm = jp.matcher(in);
                                 jm.region(reg[0], reg[1]).useAnchoringBounds(anch).useTransparentBounds(tr);
                                 PatternMatcher om = compiled.matcher(in);
@@ -732,6 +729,59 @@ class JurApiParityTest {
                 }
             }
         }
+    }
+
+    /**
+     * {@code matches()} under every bounds combo and over a region that
+     * splits or cuts a surrogate pair — the triage's P3 (2026-12-04). It
+     * used to throw under a non-default combo over a position-predicate
+     * artifact (the whole engine cannot bound the flags), and the fuzzer
+     * skipped its M probe over a pair-splitting region: the whole
+     * (ENDANCHOR) discipline had no region walk that honored the
+     * leftmost-first cuts. The seam's whole walk now dispatches on the
+     * uncut whole relation like the whole engine does — a dead marker is a
+     * find/lookingAt cut, and matches() must backtrack through it when the
+     * higher-priority accept cannot end at {@code to}: {@code \b|a} over
+     * {@code "aa"} with {@code region(0,1)} — java's {@code \b} accepts at
+     * 0, the end check fails, {@code a} matches. Result and end flags,
+     * all four combos.
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
+    void matchesUnderEveryComboAndOverSplitRegionsMirrorsTheOracle(RegexEngineFactory f) {
+        String[] pats = {"\\b|a", "a|\\b", "\\b|ab", "(?:\\b|a)", "a?", "a*", "a|ab", "\\ba\\b", "^a$", "\\Aa\\z",
+            "a\\b", "(?m)a$", "\\Gab", "ab", "a", "\\b|\\d|ab", "\\b|a\\b"};
+        String[] inputs =
+            {"a", "ab", "aa", "xa", "ax", "a\uD83D\uDC4Db", "x\uD83D\uDC4Dy", "\uD83D\uDC4D", "abab", "ba"};
+        int[][] regions = {{0, -1}, {1, -1}, {0, -2}, {1, -2}, {1, 1}, {0, 1}, {0, 2}, {1, 2}, {2, 2}, {2, 3}, {1, 3},
+            {2, 4}, {0, 3}, {1, 4}, {3, 3}, {3, 4}, {2, 5}};
+        int cells = 0;
+        for (String p : pats) {
+            java.util.regex.Pattern jp = java.util.regex.Pattern.compile(p);
+            TDFAPattern compiled = (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(p, 0, f);
+            for (String in : inputs) {
+                int len = in.length();
+                for (int[] reg : regions) {
+                    int from = reg[0];
+                    int to = reg[1] < 0 ? len + 1 + reg[1] : reg[1]; // -1 = len, -2 = len - 1
+                    if (from > to || to > len) {
+                        continue;
+                    }
+                    for (boolean anch : new boolean[]{true, false}) {
+                        for (boolean tr : new boolean[]{false, true}) {
+                            cells++;
+                            Matcher jm =
+                                jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                            io.github.jemmix.tdfa.core.engine.Matcher om =
+                                compiled.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                            assertThat(endFlagRun(ops(om), 2)).as("%s matches() on %s region(%d,%d) %s%s", p, vis(in),
+                                from, to, anch ? "a" : "A", tr ? "t" : "T").isEqualTo(endFlagRun(ops(jm), 2));
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(cells).as("the grid's size — a silently empty grid must fail").isEqualTo(7276);
     }
 
     // ---- usePattern / snapshot / function replace ----
@@ -853,9 +903,8 @@ class JurApiParityTest {
      *  transparent (there 1 lies inside the cluster {@code "e\u0301"}). The
      *  engine keyed the pair on the anchor bases and answered the mirror
      *  image. Whether java's choice of flag is intended is an open question
-     *  under JDK-8394894; parity mirrors it. Spans, {@code lookingAt()} and
-     *  the end flags, all four combos; {@code matches()} only under the
-     *  default combo (it throws under the others — the triage's P3). */
+     *  under JDK-8394894; parity mirrors it. Spans, {@code lookingAt()},
+     *  {@code matches()} and the end flags, all four combos. */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void graphemeBoundaryBasePairFollowsTransparency(RegexEngineFactory f) {
@@ -884,13 +933,12 @@ class JurApiParityTest {
                 assertThat(ol.lookingAt()).as("lookingAt(): " + where).isEqualTo(jl.lookingAt());
                 assertThat(ol.hitEnd()).as("hitEnd after lookingAt(): " + where).isEqualTo(jl.hitEnd());
                 assertThat(ol.requireEnd()).as("requireEnd after lookingAt(): " + where).isEqualTo(jl.requireEnd());
-                if (cb[0] && !cb[1]) {
-                    Matcher gm = jur(c[0], c[1], 0).region(from, to);
-                    io.github.jemmix.tdfa.core.engine.Matcher og = ours(c[0], c[1], f, 0).region(from, to);
-                    assertThat(og.matches()).as("matches(): " + where).isEqualTo(gm.matches());
-                    assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
-                    assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
-                }
+                Matcher gm = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                io.github.jemmix.tdfa.core.engine.Matcher og =
+                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                assertThat(og.matches()).as("matches(): " + where).isEqualTo(gm.matches());
+                assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
+                assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
             }
         }
     }

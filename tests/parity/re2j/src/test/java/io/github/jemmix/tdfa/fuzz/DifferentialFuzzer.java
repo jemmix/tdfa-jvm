@@ -192,14 +192,10 @@ import java.util.function.Predicate;
  * ASM tier's region bail and the generated matchRegion delegates
  * included) and, on the jur lane, against the live
  * {@code java.util.regex} oracle under the identical region/bounds
- * operations (REGION_MISMATCH). The one documented machinery rejection
- * — matches() under NON-default bounds over a position-predicate
- * artifact (the whole engine cannot bound predicates) — asserts as
- * exactly that rejection and skips the probe on both sides
- * ({@code M=~}); a region whose edge SPLITS a surrogate pair skips the
- * M probe the same way ({@code M=-}: the find artifact's
- * leftmost-first determinization prunes paths java's ENDANCHOR
- * backtracker explores, and the whole artifact has no region walk);
+ * operations (REGION_MISMATCH). matches() is compared under every
+ * bounds combo and over a region that splits a surrogate pair alike
+ * (the triage's P3, 2026-12-04: the seam's whole walk dispatches on the
+ * uncut whole relation, and no combo is rejected any more);
  * anything else a tier throws is a REGION_THREW
  * finding. The protocol compares SPANS only: the region'd
  * hitEnd/requireEnd derivation proved to be java-backtracker
@@ -1210,10 +1206,8 @@ public final class DifferentialFuzzer {
     // under a drawn region and bounds combo: BOTH tiers byte-equal
     // (REGION_TIER — the ASM tier's region bail and generated delegates
     // included), and on the jur lane the live java.util.regex oracle under
-    // the identical operations (REGION_MISMATCH). The one documented
-    // machinery rejection — matches() under non-default bounds over a
-    // position-predicate artifact — asserts as exactly that rejection
-    // (M=~, skipped on both sides); hitEnd/requireEnd ride after every
+    // the identical operations (REGION_MISMATCH) — matches() under every
+    // combo and region included; hitEnd/requireEnd ride after every
     // probe (java resets the pair per operation; the engine derives from
     // the failed op's own shape — the parity battery's generalization).
 
@@ -1258,21 +1252,16 @@ public final class DifferentialFuzzer {
         }
         o.regionRan = true;
         RegionDraw d = drawRegion(c.pattern(), c.input());
-        boolean[] vmDoc = new boolean[1];
-        boolean[] asmDoc = new boolean[1];
-        String vm = computeRegion(pr.vm, c.input(), d, o.region, "vm", vmDoc);
-        String asm = computeRegion(pr.asm, c.input(), d, o.region, "asm", asmDoc);
+        String vm = computeRegion(pr.vm, c.input(), d, o.region, "vm");
+        String asm = computeRegion(pr.asm, c.input(), d, o.region, "asm");
         if (!vm.equals(asm)) {
             o.region.add("REGION_TIER draw=" + d + " vm[" + vm + "] asm[" + asm + "]");
-        }
-        if (vmDoc[0]) {
-            o.regionDocRejects++;
         }
         if (pr.lane == Lane.JUR && pr.jurOracle != null) {
             o.regionOracleRan = true;
             String jur;
             try {
-                jur = computeRegionJur(pr.jurOracle, c.input(), d, vmDoc[0] && asmDoc[0]);
+                jur = computeRegionJur(pr.jurOracle, c.input(), d);
             } catch (RuntimeException | StackOverflowError e) {
                 String cls = e.getClass().getSimpleName();
                 if (Results.oracleExceptionDomain("<exception:" + cls + ">", JUR_LEAKS) == null) {
@@ -1292,10 +1281,8 @@ public final class DifferentialFuzzer {
 
     /** The region'd protocol over one tdfa tier: F (+end flags), I to
      *  exhaustion (+end flags), L, M — spans in the five-probe format
-     *  beside each. {@code docReject} carries the documented
-     *  matches()-rejection out (REGION_DOC_REJECT, counted). */
-    static String computeRegion(TDFAPattern p, CharSequence in, RegionDraw d, List<String> findings, String tier,
-        boolean[] docReject) {
+     *  beside each. */
+    static String computeRegion(TDFAPattern p, CharSequence in, RegionDraw d, List<String> findings, String tier) {
         StringBuilder sb = new StringBuilder(112);
         sb.append("r").append(d).append(' ');
         io.github.jemmix.tdfa.core.engine.Matcher m = p.matcher(in);
@@ -1332,14 +1319,6 @@ public final class DifferentialFuzzer {
         } else {
             sb.append(" L=false");
         }
-        if (regionSplitsUnits(in, d)) {
-            // The whole-match probe over a pair-splitting region: the
-            // find artifact cannot answer it (leftmost-first pruning vs
-            // java's ENDANCHOR exploration) and the whole artifact has
-            // no region walk — battery-pinned, skipped on both sides.
-            sb.append(" M=-");
-            return sb.toString();
-        }
         io.github.jemmix.tdfa.core.engine.Matcher mm = p.matcher(in);
         regionize(mm, d);
         sb.append(" M=");
@@ -1350,22 +1329,16 @@ public final class DifferentialFuzzer {
                 sb.append("false");
             }
         } catch (UnsupportedOperationException e) {
-            if (isDocumentedRegionReject(e)) {
-                docReject[0] = true;
-                sb.append('~'); // the documented machinery rejection — skipped on both sides
-            } else {
-                findings.add(
-                    "REGION_THREW " + tier + " M " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
-                sb.append('!');
-            }
+            findings
+                .add("REGION_THREW " + tier + " M " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
+            sb.append('!');
         }
         return sb.toString();
     }
 
     /** The oracle twin of {@link #computeRegion} — the identical
-     *  region/bounds operations on the live java.util.regex matcher; the
-     *  M probe skips when our side hit the documented rejection. */
-    static String computeRegionJur(java.util.regex.Pattern p, CharSequence in, RegionDraw d, boolean skipM) {
+     *  region/bounds operations on the live java.util.regex matcher. */
+    static String computeRegionJur(java.util.regex.Pattern p, CharSequence in, RegionDraw d) {
         StringBuilder sb = new StringBuilder(112);
         sb.append("r").append(d).append(' ');
         java.util.regex.Matcher m = p.matcher(in);
@@ -1392,10 +1365,6 @@ public final class DifferentialFuzzer {
         } else {
             sb.append(" L=false");
         }
-        if (skipM || regionSplitsUnits(in, d)) {
-            sb.append(skipM ? " M=~" : " M=-"); // the documented reject / the pair-splitting-region skip
-            return sb.toString();
-        }
         java.util.regex.Matcher mm = p.matcher(in);
         regionizeJur(mm, d);
         if (mm.matches()) {
@@ -1404,16 +1373,6 @@ public final class DifferentialFuzzer {
             sb.append(" M=false");
         }
         return sb.toString();
-    }
-
-    /** Whether the region's edges split a surrogate pair — the
-     *  subSequence-view-unsoound shapes (see Matcher.searchRegion): the
-     *  whole-match probe cannot serve them (the find artifact's
-     *  leftmost-first determinization prunes paths java's ENDANCHOR
-     *  backtracker explores; the whole artifact has no region walk), so
-     *  the M probe skips on both sides there. */
-    static boolean regionSplitsUnits(CharSequence input, RegionDraw d) {
-        return Alphabet.cutPairAt(input, d.to() - 1, d.to()) || Alphabet.splitPairStart(input, d.from());
     }
 
     static void regionize(io.github.jemmix.tdfa.core.engine.Matcher m, RegionDraw d) {
@@ -1426,14 +1385,6 @@ public final class DifferentialFuzzer {
         m.region(d.from(), d.to());
         m.useAnchoringBounds(d.anchoring());
         m.useTransparentBounds(d.transparent());
-    }
-
-    /** The one documented machinery rejection in the region family:
-     *  matches() over non-default bounds needs position predicates the
-     *  whole engine cannot bound (Matcher.matchesInRegion's contract). */
-    static boolean isDocumentedRegionReject(UnsupportedOperationException e) {
-        String msg = e.getMessage();
-        return msg != null && msg.startsWith("matches() over a region with non-default bounds");
     }
 
     // ---- the multi-valued lane (BT22 §3.1; docs/fuzz-multi-valued-tags.md) ----
@@ -3098,9 +3049,6 @@ public final class DifferentialFuzzer {
         boolean regionRan;
         /** The region axis's oracle comparison executed (jur lane). */
         boolean regionOracleRan;
-        /** The documented matches()-rejection fired (counted per tier,
-         *  never a finding). */
-        int regionDocRejects;
         /** The region'd oracle blew up with its one limit (the backtracker's
          *  StackOverflowError, or the stock JDK's known exception — counted
          *  not failed). Any other class is a REGION_ORACLE_EXCEPTION
@@ -3163,10 +3111,9 @@ public final class DifferentialFuzzer {
         final Map<Layer, Integer> layerCounts = new EnumMap<>(Layer.class);
         long hangs, hangsOurs, hangsOracle;
         /** Region/bounds axis: cases the probes ran, cases the jur-oracle
-         *  comparison served, the documented matches()-rejections
-         *  (counted per tier, never findings), the oracle-threw family,
-         *  and findings (REGION_MISMATCH/TIER/THREW). */
-        long regionCases, regionOracleCases, regionDocRejects, regionOracleThrew, regionFailures;
+         *  comparison served, the oracle-threw family, and findings
+         *  (REGION_MISMATCH/TIER/THREW). */
+        long regionCases, regionOracleCases, regionOracleThrew, regionFailures;
         /** Failure records pre-shrunk into shrunkPattern/shrunkInput
          *  (soak opt-in -Pfuzz.shrink=1; see shrinkInto). */
         long shrunkRecords;
@@ -3227,7 +3174,6 @@ public final class DifferentialFuzzer {
             }
             if (o.regionRan) {
                 regionCases++;
-                regionDocRejects += o.regionDocRejects;
             }
             if (o.regionOracleRan) {
                 regionOracleCases++;
@@ -3764,8 +3710,7 @@ public final class DifferentialFuzzer {
                 w.println("mvt lane: cases=" + r.mvtCases + "  simCases=" + r.mvtSimCases + "  failures="
                     + r.mvtFailures + "  budgetSkips=" + r.mvtBudgetSkips + " (plain fits, multi too large)");
                 w.println("region axis: cases=" + r.regionCases + "  oracleCases=" + r.regionOracleCases
-                    + "  docRejects=" + r.regionDocRejects + "  oracleThrew=" + r.regionOracleThrew + "  failures="
-                    + r.regionFailures);
+                    + "  oracleThrew=" + r.regionOracleThrew + "  failures=" + r.regionFailures);
                 w.printf("rate: %.1f cases/min%n", r.casesPerMinute);
                 w.println("shrunk records: " + r.shrunkRecords
                     + (SHRINK_RECORD ? "" : "  (off — -Pfuzz.shrink=1 pre-shrinks recorded failures)"));

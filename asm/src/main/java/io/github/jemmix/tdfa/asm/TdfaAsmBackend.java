@@ -436,7 +436,7 @@ public final class TdfaAsmBackend {
         mv.visitInsn(Opcodes.ARETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "probeEndFlags", "(" + CS_D + "IIZZIIZZII)I", null, null);
+        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "probeEndFlags", "(" + CS_D + "IIZZIIZZZII)I", null, null);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
@@ -451,7 +451,8 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, 9);
         mv.visitVarInsn(Opcodes.ILOAD, 10);
         mv.visitVarInsn(Opcodes.ILOAD, 11);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "probeEndFlags", "(" + CS_D + "IIZZIIZZII)I", false);
+        mv.visitVarInsn(Opcodes.ILOAD, 12);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "probeEndFlags", "(" + CS_D + "IIZZIIZZZII)I", false);
         mv.visitInsn(Opcodes.IRETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();

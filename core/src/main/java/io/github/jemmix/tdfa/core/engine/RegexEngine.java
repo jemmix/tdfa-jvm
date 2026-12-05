@@ -170,9 +170,16 @@ public interface RegexEngine {
      * entry — the anchored walk's own flags only; a failed anchored op
      * never reports the scan rule). Consulted on the failure path only;
      * the success replay is the winning walk either way.
+     *
+     * <p>{@code wholeOp} names the tail discipline of a matched
+     * {@code anchoredOp}: {@code true} for {@code matches()} (the accept
+     * must land at {@code to} — java's ENDANCHOR backtracker explores
+     * the alternatives that find() and lookingAt() cut as leftmost-first
+     * dead markers, so the replay and the failure walk read the
+     * artifact's uncut whole relation), {@code false} for the rest.
      */
     default int probeEndFlags(CharSequence input, int from, int to, boolean anchoringBounds, boolean transparentBounds,
-        int matchStart, int matchEnd, boolean matched, boolean anchoredOp, int gBase, int gbO) {
+        int matchStart, int matchEnd, boolean matched, boolean anchoredOp, boolean wholeOp, int gBase, int gbO) {
         throw new UnsupportedOperationException("hitEnd/requireEnd probing is not supported by engine "
             + getClass().getName() + " — override RegexEngine.probeEndFlags to serve it");
     }
