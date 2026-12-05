@@ -140,6 +140,9 @@ public final class ShellEmitter {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpAnchored", "Z");
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpWhole", "Z");
             // Region routing: an active region leaves the inlined fast path —
             // the machinery find() owns the bounds family (one predictable
             // never-taken branch on the hot path).
@@ -235,6 +238,9 @@ public final class ShellEmitter {
             mv.visitInsn(Opcodes.ICONST_1);
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpAnchored", "Z");
             mv.visitVarInsn(Opcodes.ALOAD, 0);
+            mv.visitInsn(Opcodes.ICONST_1);
+            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpWhole", "Z");
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "searchSkipped", "Z");
             mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -307,6 +313,9 @@ public final class ShellEmitter {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitInsn(Opcodes.ICONST_1);
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpAnchored", "Z");
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpWhole", "Z");
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "searchSkipped", "Z");

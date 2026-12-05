@@ -106,6 +106,16 @@ public class Matcher implements java.util.regex.MatchResult {
     @EmittedSurface // emitted find()/matches()/lookingAt() store their op mode
     protected boolean lastOpAnchored;
 
+    /** Whether the LAST operation was {@code matches()} — the whole-tail
+     *  discipline. The cold derivation replays a winning walk on the
+     *  artifact's UNcut whole relation for it (java's ENDANCHOR
+     *  backtracker explores the alternatives that find() and lookingAt()
+     *  cut as leftmost-first dead markers) and on the pruned relation
+     *  otherwise. Emitted shells maintain it beside
+     *  {@link #lastOpAnchored}. */
+    @EmittedSurface // emitted find()/matches()/lookingAt() store their op mode
+    protected boolean lastOpWhole;
+
     /** The start position of the LAST find()'s search (the failed-search
      *  probe's scan origin — java's {@code Start} scan began there, not
      *  at the region head). Maintained by {@link #find()} only; the
@@ -169,6 +179,7 @@ public class Matcher implements java.util.regex.MatchResult {
         match = null;
         appendPos = 0;
         lastOpAnchored = false;
+        lastOpWhole = false;
         lastSearchFrom = 0;
         searchSkipped = false;
         // java.util.regex: reset() returns the matcher to the DEFAULT
@@ -269,6 +280,7 @@ public class Matcher implements java.util.regex.MatchResult {
 
     public boolean matches() {
         lastOpAnchored = true;
+        lastOpWhole = true;
         searchSkipped = false; // this op executes — the flags become its own
         if (regionTo >= 0) {
             return matchesInRegion();
@@ -286,6 +298,7 @@ public class Matcher implements java.util.regex.MatchResult {
 
     public boolean lookingAt() {
         lastOpAnchored = true;
+        lastOpWhole = false;
         searchSkipped = false; // this op executes — the flags become its own
         if (regionTo >= 0) {
             return lookingAtInRegion();
@@ -305,6 +318,7 @@ public class Matcher implements java.util.regex.MatchResult {
 
     public boolean find() {
         lastOpAnchored = false;
+        lastOpWhole = false;
         if (regionTo >= 0) {
             return findInRegion();
         }
@@ -331,6 +345,7 @@ public class Matcher implements java.util.regex.MatchResult {
         // before the restart index stays in the append output.
         reset();
         lastOpAnchored = false;
+        lastOpWhole = false;
         return scanFrom(start);
     }
 
@@ -611,9 +626,9 @@ public class Matcher implements java.util.regex.MatchResult {
         // genuinely lone — matchable as one unit — where java's nodes
         // read the full codepoint and require both units inside the
         // region): those regions take the seam's bounded whole walk
-        // whenever the artifact can bound the flags. Nor can the view
-        // carry a \b{g} whose scan origin precedes the region
-        // (gbOriginBeforeView): java scans the full text from it.
+        // under every bounds combo. Nor can the view carry a \b{g} whose
+        // scan origin precedes the region (gbOriginBeforeView): java
+        // scans the full text from it.
         boolean cut = viewUnsound(from, to) || gbOriginBeforeView(from);
         boolean defaultBounds = anchoringBounds && !transparentBounds;
         MatchResult m;
@@ -627,12 +642,15 @@ public class Matcher implements java.util.regex.MatchResult {
             if (m != null) {
                 m = MatchResult.shifted(m, from);
             }
-        } else if (cut && (defaultBounds || !engine.usesPositionPredicates())) {
-            m = engine.matchRegionWhole(input, from, to, anchoringBounds, transparentBounds, scratch);
         } else {
-            throw new UnsupportedOperationException("matches() over a region with non-default bounds needs "
-                + "position predicates the whole engine cannot bound — use the default bounds, a predicate-free "
-                + "pattern, or normalize the region (subSequence) first");
+            // The seam's bounded whole walk, over the full input with the
+            // predicate bases per the flags — as lookingAt()'s: every
+            // bounds combo, position predicates included, and the cut or
+            // origin-shifted regions the view cannot carry (the walk
+            // encodes the cut-pair rule). It used to throw here for a
+            // non-default combo over a predicate artifact, where java
+            // simply runs its one anchored attempt under those bounds.
+            m = engine.matchRegionWhole(input, from, to, anchoringBounds, transparentBounds, scratch);
         }
         if (m == null) {
             hasMatch = false;
@@ -723,7 +741,8 @@ public class Matcher implements java.util.regex.MatchResult {
         boolean matched = hasMatch || searchSkipped;
         return engine.probeEndFlags(input, from, to, regionTo >= 0 ? anchoringBounds : true,
             regionTo >= 0 ? transparentBounds : false, matched ? lastMatchStart : lastSearchFrom,
-            matched ? lastMatchEnd : -1, matched, lastOpAnchored, lastOpGBase, scratch != null ? scratch.gbOrigin : 0);
+            matched ? lastMatchEnd : -1, matched, lastOpAnchored, lastOpWhole, lastOpGBase,
+            scratch != null ? scratch.gbOrigin : 0);
     }
 
     // ---- match results ----

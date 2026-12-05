@@ -85,6 +85,8 @@ class EmittedSurfaceConformanceTest {
         hookM(TdfaRunner.class, "find", CharSequence.class);
         hookM(TdfaRunner.class, "match", CharSequence.class, int.class, MatchScratch.class);
         hookM(TdfaRunner.class, "matchWhole", CharSequence.class, MatchScratch.class);
+        hookM(TdfaRunner.class, "probeEndFlags", CharSequence.class, int.class, int.class, boolean.class, boolean.class,
+            int.class, int.class, boolean.class, boolean.class, boolean.class, int.class, int.class);
         hookM(TdfaRunner.class, "streamingMatcher", ChunkSource.class);
         hookM(TdfaRunner.class, "startBits");
         hookM(TdfaRunner.class, "candScanMax");

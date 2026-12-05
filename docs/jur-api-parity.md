@@ -87,6 +87,15 @@ divergences the cell battery could not see:
 - **`lookingAt` under non-default bounds** — the region seam applied
   the whole-region tail rule to a prefix op; the walk's start and tail
   disciplines split (`runGeneric`'s `anchored`/`whole`).
+- **`matches()` under every bounds combo, and over pair-splitting
+  regions (P3, 2026-12-05)** — it threw under a non-default combo over
+  a position-predicate artifact, and the fuzzer skipped its M probe
+  over a pair-splitting region: the whole (ENDANCHOR) discipline read
+  the PRUNED relation, whose dead markers are find/lookingAt cuts —
+  `\b|a` over `"aa"` with `region(0,1)` lost java's backtrack into `a`
+  (and the flag replay crashed on the marker's -1 target). The walk,
+  the cold probes and the emitted delegate now carry the whole mode:
+  the uncut whole relation, like the whole engine.
 - **Regions cutting surrogate pairs** — java's consuming nodes read
   the full codepoint and require both units inside the region; the
   subSequence view handed the engine a genuinely-lone high surrogate
@@ -135,12 +144,10 @@ cluster atom's own loops read the region end the way a user's loops do,
 where java's `\X` is one node that reads nothing (the triage's E9,
 blocked with E1).
 
-One cell still skips by construction: `matches()` over a pair-splitting
-region needs the whole (ENDANCHOR) artifact's region walk — the find
-artifact's leftmost-first determinization prunes paths java's backtracker
-explores there (a bare lazy star's consuming path), and the whole artifact
-has no region-bases walk; those regions keep F/I/L hard and skip M
-(`M=-`).
+`matches()` is compared under every bounds combo and over a
+pair-splitting region alike since P3 (2026-12-05): the region axis's
+M probe lost both its exclusions (the documented reject and the
+pair-splitting skip), and the fuzzer's soaks keep it at 0 findings.
 
 ## Pattern-surface spellings (the reflection-checked set)
 
