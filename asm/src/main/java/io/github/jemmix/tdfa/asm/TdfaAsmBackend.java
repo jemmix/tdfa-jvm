@@ -30,7 +30,6 @@ public final class TdfaAsmBackend {
     private static final String WHOLE = "io/github/jemmix/tdfa/core/engine/WholeEngine";
     private static final String STREAM_ENGINE = "io/github/jemmix/tdfa/core/dfa/StreamEngine";
     private static final String STREAM_MATCHER = "io/github/jemmix/tdfa/core/dfa/StreamMatcher";
-    private static final String CHUNK_SOURCE = "io/github/jemmix/tdfa/core/engine/ChunkSource";
     private static final String HOLDER = "io/github/jemmix/tdfa/core/dfa/MatchHolder";
     private static final String RESULT = "io/github/jemmix/tdfa/core/engine/MatchResult";
 
@@ -58,6 +57,8 @@ public final class TdfaAsmBackend {
     private static final String RUNNER_D = "L" + RUNNER + ";";
     private static final String TDFA = "io/github/jemmix/tdfa/core/dfa/Tdfa";
     private static final String TDFA_D = "L" + TDFA + ";";
+    /** The generated classes' shared superclass — the cold forward family. */
+    private static final String BASE = "io/github/jemmix/tdfa/asm/DelegateEngineBase";
 
     /** Child loader that can define any number of registered classes for one
      *  pattern. Stays reachable through the generated engine's own Class, so
@@ -158,32 +159,30 @@ public final class TdfaAsmBackend {
         // are unchanged.
         boolean wholeDelegate = delegate || tdfa.wholeRanges() != null;
         FrameClassWriter cw = new FrameClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
-        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, owner, null, "java/lang/Object",
+        // Superclass: DelegateEngineBase owns the cold forwarding family
+        // (matches/find delegates, the region/bounds delegates, streaming,
+        // metadata, the predicate probes) that every generated class used
+        // to re-emit — identical bytecode per pattern. Emission and
+        // verification of those ~10 methods was a measured ENGINE-stage
+        // cost (the 2026-11 region/bounds delegates alone took the
+        // delegate-mode classfile 1.3 → 2.0 KB); the base is loaded once.
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, owner, null, BASE,
             new String[]{ENGINE, WHOLE, STREAM_ENGINE});
         if (delegate) {
-            // Minimal class: just an init storing the runner, and forwarding stubs
-            // for the RegexEngine interface. No static tables, no <clinit>.
-            genDelegateInit(cw, owner);
-            genMatches(cw, owner);
-            genFind(cw, owner);
-            genDelegateMatch(cw, owner);
-            genMatchWhole(cw, owner);
-            genRegionDelegates(cw, owner, tdfa);
-            genStreaming(cw, owner);
-            genMetadataMethods(cw, owner);
+            // Minimal class: one <init> chaining to the base, which carries
+            // the runner and every cold forward. No static tables, no
+            // <clinit>, no emitted methods at all.
+            genDelegateCtor(cw, owner);
         } else {
             genClinit(cw, tdfa);
             genInit(cw, owner, tdfa);
-            genMatches(cw, owner);
-            genFind(cw, owner);
             genMatch(cw, tdfa, owner);
-            if (wholeDelegate) {
-                genMatchWhole(cw, owner);
-            } else {
+            if (!wholeDelegate) {
+                // whole-delegate artifacts inherit the base's whole forward
+                // to the runner; the rest emit the walk leaf
                 genMatchWholeInlined(cw, owner);
                 genWholeOne(cw, tdfa, owner);
             }
-            genRegionDelegates(cw, owner, tdfa);
             genExtractOne(cw, tdfa, owner);
             genToResult(cw, tdfa, owner);
             if (tdfa.stateFinalOpsByMask() != null) {
@@ -204,8 +203,6 @@ public final class TdfaAsmBackend {
                 genIsWordBefore(cw, owner);
                 genIsWordAt(cw, owner);
             }
-            genStreaming(cw, owner);
-            genMetadataMethods(cw, owner);
             // Carrier-free INLINED classes (zero-register leaves): hot
             // paths never take carrier buffers, so tell
             // engine.Matcher not to allocate one at all. The cold fallbacks
@@ -266,11 +263,31 @@ public final class TdfaAsmBackend {
 
     // ===== <init> =====
 
+    /**
+     * DELEGATE-mode {@code <init>(Tdfa)}: chain to the base's constructor,
+     * which builds the embedded runner. The whole cold forwarding family
+     * is inherited — this is the ONLY method a delegate-mode class emits.
+     */
+    private static void genDelegateCtor(ClassWriter cw, String owner) {
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(" + TDFA_D + ")V", null, null);
+        mv.visitCode();
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitVarInsn(Opcodes.ALOAD, 1);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, BASE, "<init>", "(" + TDFA_D + ")V", false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+    }
+
+    /**
+     * INLINED-mode {@code <init>(Tdfa)}: chains to the base's constructor
+     * (which builds the embedded runner), then initializes the emitted
+     * static dispatch tables from the artifact.
+     */
     private static void genInit(ClassWriter cw, String owner, Tdfa tdfa) {
         // Instance field holding the TdfaRunner: the shared strategy brain
         // (ladder hooks are monomorphic final-class calls) and the full
         // delegate path for everything the generated class doesn't own.
-        cw.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL, "runner", RUNNER_D, null, null).visitEnd();
         if (tdfa.unicodeWordBoundary()) {
             // ACC_FINAL: static finals assigned in <init> via PUTSTATIC are the
             // established emitted-class pattern here (ACCEPT_MASK et al., verified
@@ -282,13 +299,8 @@ public final class TdfaAsmBackend {
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(" + TDFA_D + ")V", null, null);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitTypeInsn(Opcodes.NEW, RUNNER);
-        mv.visitInsn(Opcodes.DUP);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, RUNNER, "<init>", "(" + TDFA_D + ")V", false);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, owner, "runner", RUNNER_D);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, BASE, "<init>", "(" + TDFA_D + ")V", false);
         if (tdfa.unicodeWordBoundary()) {
             mv.visitVarInsn(Opcodes.ALOAD, 1);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, "wordRanges", "()[I", false);
@@ -358,125 +370,6 @@ public final class TdfaAsmBackend {
         mv.visitEnd();
     }
 
-    // ===== interface methods =====
-
-    /**
-     * Anchored matches: full delegate to the runner. The flat-table anchored
-     * loop is identical work in both backends (measured equal), so emitting it
-     * buys nothing — and the runner owns the ANCHORED_FAST/ANCHORED/GENERIC
-     * strategy recording, keeping the traces trivially conformant.
-     */
-    private static void genMatches(ClassWriter cw, String owner) {
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "matches", "(" + CS_D + ")Z", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "matches", "(" + CS_D + ")Z", false);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    private static void genFind(ClassWriter cw, String owner) {
-        // Delegate to the runner's find(), which uses the multi-state parallel
-        // simulation — O(n × |states|) instead of an O(n²) outer-loop restart.
-        // The boolean result is identical; only the path
-        // differs. The ASM inlined transitions don't help here because the O(n²)
-        // restart dominates for non-matching haystacks.
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "find", "(" + CS_D + ")Z", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "find", "(" + CS_D + ")Z", false);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    /**
-     * The cold region/bounds family — full delegates to the embedded
-     * runner (same posture as {@link #genMatches}: the runner owns the
-     * strategy, the generated class adds nothing inlining these could
-     * buy), plus the one compile-time fact the matcher's view routing
-     * consults: whether the artifact uses any position predicate.
-     */
-    private static void genRegionDelegates(ClassWriter cw, String owner, Tdfa tdfa) {
-        String regionDesc = "(" + CS_D + "IIZZ" + SCRATCH_D + ")L" + RESULT + ";";
-        for (String name : new String[]{"matchRegionLookingAt", "matchRegionWhole"}) {
-            MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, name, regionDesc, null, null);
-            mv.visitCode();
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitVarInsn(Opcodes.ILOAD, 2);
-            mv.visitVarInsn(Opcodes.ILOAD, 3);
-            mv.visitVarInsn(Opcodes.ILOAD, 4);
-            mv.visitVarInsn(Opcodes.ILOAD, 5);
-            mv.visitVarInsn(Opcodes.ALOAD, 6);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, name, regionDesc, false);
-            mv.visitInsn(Opcodes.ARETURN);
-            mv.visitMaxs(0, 0);
-            mv.visitEnd();
-        }
-        // matchRegion carries the decoupled scan start (three ints)
-        String searchDesc = "(" + CS_D + "IIIZZ" + SCRATCH_D + ")L" + RESULT + ";";
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "matchRegion", searchDesc, null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitVarInsn(Opcodes.ILOAD, 2);
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitVarInsn(Opcodes.ILOAD, 5);
-        mv.visitVarInsn(Opcodes.ILOAD, 6);
-        mv.visitVarInsn(Opcodes.ALOAD, 7);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "matchRegion", searchDesc, false);
-        mv.visitInsn(Opcodes.ARETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "probeEndFlags", "(" + CS_D + "IIZZIIZZZII)I", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitVarInsn(Opcodes.ILOAD, 2);
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitVarInsn(Opcodes.ILOAD, 5);
-        mv.visitVarInsn(Opcodes.ILOAD, 6);
-        mv.visitVarInsn(Opcodes.ILOAD, 7);
-        mv.visitVarInsn(Opcodes.ILOAD, 8);
-        mv.visitVarInsn(Opcodes.ILOAD, 9);
-        mv.visitVarInsn(Opcodes.ILOAD, 10);
-        mv.visitVarInsn(Opcodes.ILOAD, 11);
-        mv.visitVarInsn(Opcodes.ILOAD, 12);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "probeEndFlags", "(" + CS_D + "IIZZIIZZZII)I", false);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "usesPositionPredicates", "()Z", null, null);
-        mv.visitCode();
-        mv.visitInsn(tdfa.posFlagDeps() == 0 ? Opcodes.ICONST_0 : Opcodes.ICONST_1);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "usesPrevMatchEnd", "()Z", null, null);
-        mv.visitCode();
-        mv.visitInsn((tdfa.posFlagDeps() & Tnfa.PREV_MATCH_END) != 0 ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "usesGraphemeBounds", "()Z", null, null);
-        mv.visitCode();
-        mv.visitInsn((tdfa.posFlagDeps() & Tnfa.GRAPH_BOUNDARY) != 0 ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
     /**
      * The emitted strategy ladder — a bytecode transcription of
      * {@code TdfaRunner.runStringExtractFast}, emitted AS the interface's
@@ -509,7 +402,7 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.IFNE, isStr);
         // non-String: full delegate (runner records GENERIC)
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitVarInsn(Opcodes.ILOAD, 2);
         mv.visitVarInsn(Opcodes.ALOAD, 3);
@@ -663,7 +556,7 @@ public final class TdfaAsmBackend {
             ic(mv, TdfaRunner.ADAPTIVE_PREFILTER_AFTER);
             mv.visitJumpInsn(Opcodes.IF_ICMPLT, pfxWalk);
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+            mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
             mv.visitVarInsn(Opcodes.ALOAD, 4);
             mv.visitVarInsn(Opcodes.ILOAD, cand);
             mv.visitVarInsn(Opcodes.ILOAD, 5);
@@ -694,7 +587,7 @@ public final class TdfaAsmBackend {
 
         // --- 1b) short-input candidate scan ---
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "startBits", "()[J", false);
         mv.visitVarInsn(Opcodes.ASTORE, 11);
         Label skipCand = new Label();
@@ -708,7 +601,7 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, 2);
         mv.visitInsn(Opcodes.ISUB);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "candScanMax", "()I", false);
         mv.visitJumpInsn(Opcodes.IF_ICMPGT, skipCand);
         emitTrace(mv, "CAND_SCAN");
@@ -762,7 +655,7 @@ public final class TdfaAsmBackend {
         ic(mv, TdfaRunner.ADAPTIVE_PREFILTER_AFTER);
         mv.visitJumpInsn(Opcodes.IF_ICMPLT, candWalk);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
         mv.visitVarInsn(Opcodes.ALOAD, 4);
         mv.visitVarInsn(Opcodes.ILOAD, 8);
         mv.visitVarInsn(Opcodes.ILOAD, 5);
@@ -803,12 +696,12 @@ public final class TdfaAsmBackend {
             // hook traces RAW_SCAN itself exactly on that bail, where the
             // old triggerScanTop call traced it), then the windowed re-sim.
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+            mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
             mv.visitVarInsn(Opcodes.ALOAD, 4);
             mv.visitVarInsn(Opcodes.ILOAD, 2);
             mv.visitVarInsn(Opcodes.ILOAD, 5);
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+            mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "originSimBudget", "()I", false);
             mv.visitVarInsn(Opcodes.ALOAD, 3);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "originSimRungTop",
@@ -827,7 +720,7 @@ public final class TdfaAsmBackend {
             // max(from + 1, W), mirroring the interpreter's
             // runStringExtractFast routing.
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+            mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
             mv.visitVarInsn(Opcodes.ALOAD, 4);
             mv.visitVarInsn(Opcodes.ILOAD, 2);
             mv.visitVarInsn(Opcodes.ILOAD, 5);
@@ -850,7 +743,7 @@ public final class TdfaAsmBackend {
         //     cold path — the sim/walk agreement fallback) ---
         emitTrace(mv, "WALK_RESTART");
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
         mv.visitVarInsn(Opcodes.ALOAD, 4);
         mv.visitVarInsn(Opcodes.ILOAD, 7);
         mv.visitInsn(Opcodes.ICONST_1);
@@ -2446,89 +2339,6 @@ public final class TdfaAsmBackend {
         }
     }
 
-    // ===== DELEGATE-mode emitters (forward every hot method to the embedded runner) =====
-
-    /**
-     * The {@code StreamEngine} implementation, emitted for EVERY generated
-     * class (INLINED and DELEGATE alike): one forwarding stub to the
-     * embedded runner's driver — the same one-definition move INLINED
-     * classes make for whole-input matching on partial-whole artifacts
-     * (see docs/streaming-input.md: both tiers serve streaming through
-     * the one driver, so their answers are identical by construction).
-     */
-    private static void genStreaming(ClassWriter cw, String owner) {
-        String d = "(L" + CHUNK_SOURCE + ";)L" + STREAM_MATCHER + ";";
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "streamingMatcher", d, null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "streamingMatcher", d, false);
-        mv.visitInsn(Opcodes.ARETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    /**
-     * Emit a minimal {@code <init>(Tdfa)} that stores a fresh {@link TdfaRunner}
-     * in the {@code runner} instance field. No static fields, no caches, no
-     * {@code <clinit>} — the generated class is a thin wrapper for DFAs too
-     * large to inline (e.g. dictionary alternations with 20 K+ states).
-     */
-    private static void genDelegateInit(ClassWriter cw, String owner) {
-        cw.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL, "runner", RUNNER_D, null, null).visitEnd();
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(" + TDFA_D + ")V", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitTypeInsn(Opcodes.NEW, RUNNER);
-        mv.visitInsn(Opcodes.DUP);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, RUNNER, "<init>", "(" + TDFA_D + ")V", false);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, owner, "runner", RUNNER_D);
-        mv.visitInsn(Opcodes.RETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    private static void genDelegateMatch(ClassWriter cw, String owner) {
-        MethodVisitor mv =
-            cw.visitMethod(Opcodes.ACC_PUBLIC, "match", "(" + CS_D + "I" + SCRATCH_D + ")L" + RESULT + ";", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitVarInsn(Opcodes.ILOAD, 2);
-        mv.visitVarInsn(Opcodes.ALOAD, 3);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "match", "(" + CS_D + "I" + SCRATCH_D + ")L" + RESULT + ";",
-            false);
-        mv.visitInsn(Opcodes.ARETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    /**
-     * Override of the {@code RegexEngine.matchWhole} default. DELEGATE-mode
-     * classes forward to the embedded runner's native cut-free whole walk
-     * (the runner holds the same artifact, so the walk is exact). INLINED
-     * classes ({@link #genMatchWholeInlined}) emit the walk itself.
-     */
-    private static void genMatchWhole(ClassWriter cw, String owner) {
-        MethodVisitor mv =
-            cw.visitMethod(Opcodes.ACC_PUBLIC, "matchWhole", "(" + CS_D + SCRATCH_D + ")L" + RESULT + ";", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "matchWhole", "(" + CS_D + SCRATCH_D + ")L" + RESULT + ";",
-            false);
-        mv.visitInsn(Opcodes.ARETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
     /**
      * INLINED-mode {@code matchWhole}, emitted AS the interface's carrier-
      * aware {@code matchWhole(CS, MatchScratch)}: String inputs run the
@@ -2549,7 +2359,7 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.IFNE, isStr);
         emitTrace(mv, "GENERIC");
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitVarInsn(Opcodes.ALOAD, 2);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "matchWhole", "(" + CS_D + SCRATCH_D + ")L" + RESULT + ";",
@@ -2708,38 +2518,6 @@ public final class TdfaAsmBackend {
         mv.visitLabel(noAcc);
         mv.visitInsn(Opcodes.ACONST_NULL);
         mv.visitInsn(Opcodes.ARETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    /** RegexEngine metadata (groupCount/namedGroups/programSize), delegating to
-     *  the final {@code runner} field — monomorphic. Needed by both dispatch
-     *  modes since the generated class implements RegexEngine directly. */
-    private static void genMetadataMethods(ClassWriter cw, String owner) {
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "groupCount", "()I", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "groupCount", "()I", false);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "namedGroups", "()Ljava/util/Map;", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "namedGroups", "()Ljava/util/Map;", false);
-        mv.visitInsn(Opcodes.ARETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "programSize", "()I", null, null);
-        mv.visitCode();
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, owner, "runner", RUNNER_D);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "programSize", "()I", false);
-        mv.visitInsn(Opcodes.IRETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
     }

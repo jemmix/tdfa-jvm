@@ -4954,8 +4954,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return isUnicodeWordCodepoint(((h - 0xD800) << 10) + (c - 0xDC00) + 0x10000);
             }
         }
+        // Order: the CONSTANT range test before the markBaseRule field
+        // load — every ASCII non-word char (the common \b gate case) then
+        // pays one register compare, not a heap load. Same answer: c below
+        // 0x300 can never be a mark, lane or no lane.
         return isWordChar(c)
-            || (markBaseRule && c >= 0x300 && isNonSpacingMark(c) && hasBaseCharacter(s, pos - 1, wFrom));
+            || (c >= 0x300 && markBaseRule && isNonSpacingMark(c) && hasBaseCharacter(s, pos - 1, wFrom));
     }
 
     /**
@@ -4975,7 +4979,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return isUnicodeWordCodepoint(((c - 0xD800) << 10) + (l - 0xDC00) + 0x10000);
             }
         }
-        return isWordChar(c) || (markBaseRule && c >= 0x300 && isNonSpacingMark(c) && hasBaseCharacter(s, pos, wFrom));
+        // Same ordering rule as isWordBefore: constant range test first.
+        return isWordChar(c) || (c >= 0x300 && markBaseRule && isNonSpacingMark(c) && hasBaseCharacter(s, pos, wFrom));
     }
 
     /**
