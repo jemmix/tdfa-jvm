@@ -90,8 +90,10 @@ public final class Semantics implements Serializable {
 
     private static final int SHORTHAND_FOLD_BIT = 256;
 
+    private static final int PLAIN_WORD_PAIR_BIT = 1024;
+
     private static final int POLICY_BITS = UNICODE_CASE_BIT | CODEPOINT_BOUNDARIES_BIT | EMPTY_LAST_LINE_BIT
-        | END_OF_TEXT_ONLY_BIT | EMPTY_ITERATION_SPANS_BIT | SHORTHAND_FOLD_BIT;
+        | END_OF_TEXT_ONLY_BIT | EMPTY_ITERATION_SPANS_BIT | SHORTHAND_FOLD_BIT | PLAIN_WORD_PAIR_BIT;
 
     // ---- retired v1 bits (reserved; translated at the wire boundary) ----
 
@@ -177,6 +179,9 @@ public final class Semantics implements Serializable {
         if ((bits & SHORTHAND_FOLD_BIT) != 0) {
             s = s.shorthandFold();
         }
+        if ((bits & PLAIN_WORD_PAIR_BIT) != 0) {
+            s = s.plainWordPair();
+        }
         if ((bits & UNIX_LINES_BIT) != 0) {
             s = s.terminators(Terminators.NL_ONLY);
         }
@@ -246,6 +251,16 @@ public final class Semantics implements Serializable {
      */
     public Semantics endOfTextOnly() {
         return with(END_OF_TEXT_ONLY_BIT);
+    }
+
+    /**
+     * Axis: the word pair is plain table membership — a NON-SPACING
+     * MARK is non-word (the RE2 reading). Unset counts a mark with a
+     * base character as word, java.util.regex's {@code Bound} rule
+     * ({@code hasBaseCharacter}).
+     */
+    public Semantics plainWordPair() {
+        return with(PLAIN_WORD_PAIR_BIT);
     }
 
     /**
@@ -374,6 +389,12 @@ public final class Semantics implements Serializable {
     /** Axis set? ({@code $} matches only at end of input, exactly {@code \z}.) */
     public boolean isEndOfTextOnly() {
         return (bits & END_OF_TEXT_ONLY_BIT) != 0;
+    }
+
+    /** Axis set? (The word pair is plain table membership — no
+     *  mark-with-base rule.) */
+    public boolean isPlainWordPair() {
+        return (bits & PLAIN_WORD_PAIR_BIT) != 0;
     }
 
     /** Axis set? (Zero-width final loop iterations report their group spans.) */

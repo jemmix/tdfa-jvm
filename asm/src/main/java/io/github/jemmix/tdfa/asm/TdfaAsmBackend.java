@@ -196,7 +196,8 @@ public final class TdfaAsmBackend {
             // phiMasked path (stateFinalOpsByMask != null) — every INLINED
             // class without the mask table would carry a caller-less method.
             if (tdfa.stateFinalOpsByMask() != null) {
-                genPositionFlagsC(cw, owner, tdfa.unicodeWordBoundary(), pfAxes(tdfa), tdfa.posFlagDeps());
+                genPositionFlagsC(cw, owner, tdfa.unicodeWordBoundary(), !tdfa.semantics().isPlainWordPair(),
+                    pfAxes(tdfa), tdfa.posFlagDeps());
             }
             if (tdfa.unicodeWordBoundary()) {
                 genIsUnicodeWordChar(cw, owner);
@@ -975,7 +976,8 @@ public final class TdfaAsmBackend {
      * the unconditional word pair (and line predicates) ran per mask check
      * on artifacts whose masks only ever read {@code \A}.
      */
-    private static void genPositionFlagsC(ClassWriter cw, String owner, boolean unicodeWord, PfAxes ax, int deps) {
+    private static void genPositionFlagsC(ClassWriter cw, String owner, boolean unicodeWord, boolean markBase,
+        PfAxes ax, int deps) {
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "positionFlagsC",
             "(IILjava/lang/String;)I", null, null);
         mv.visitCode();
@@ -1049,14 +1051,25 @@ public final class TdfaAsmBackend {
                 mv.visitVarInsn(Opcodes.ALOAD, 2);
                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordBefore", "(IILjava/lang/String;)Z", false);
             } else {
+                // ASCII word check with java's mark fallback: not-word chars
+                // jump to the mark test (a non-spacing mark with a base
+                // character is word — the JDK's Bound rule).
+                Label mk = new Label();
                 mv.visitVarInsn(Opcodes.ALOAD, 2);
                 mv.visitVarInsn(Opcodes.ILOAD, 0);
                 mv.visitInsn(Opcodes.ICONST_1);
                 mv.visitInsn(Opcodes.ISUB);
                 mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
                 mv.visitVarInsn(Opcodes.ISTORE, 4);
-                emitIsWordBranch(mv, 4, pf, false, owner);
-                mv.visitInsn(Opcodes.ICONST_1);
+                if (markBase) {
+                    emitIsWordBranch(mv, 4, mk, false, owner);
+                    mv.visitInsn(Opcodes.ICONST_1);
+                    mv.visitJumpInsn(Opcodes.GOTO, pd); // the word path skips the mark block
+                    emitMarkFallback(mv, 4, mk, pd, pf, 2, 0, true, owner);
+                } else {
+                    emitIsWordBranch(mv, 4, pf, false, owner);
+                    mv.visitInsn(Opcodes.ICONST_1);
+                }
             }
             mv.visitJumpInsn(Opcodes.GOTO, pd);
             mv.visitLabel(pf);
@@ -1075,12 +1088,20 @@ public final class TdfaAsmBackend {
                 mv.visitVarInsn(Opcodes.ALOAD, 2);
                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordAt", "(IILjava/lang/String;)Z", false);
             } else {
+                Label mk = new Label();
                 mv.visitVarInsn(Opcodes.ALOAD, 2);
                 mv.visitVarInsn(Opcodes.ILOAD, 0);
                 mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
                 mv.visitVarInsn(Opcodes.ISTORE, 5);
-                emitIsWordBranch(mv, 5, cf, false, owner);
-                mv.visitInsn(Opcodes.ICONST_1);
+                if (markBase) {
+                    emitIsWordBranch(mv, 5, mk, false, owner);
+                    mv.visitInsn(Opcodes.ICONST_1);
+                    mv.visitJumpInsn(Opcodes.GOTO, cd); // the word path skips the mark block
+                    emitMarkFallback(mv, 5, mk, cd, cf, 2, 0, false, owner);
+                } else {
+                    emitIsWordBranch(mv, 5, cf, false, owner);
+                    mv.visitInsn(Opcodes.ICONST_1);
+                }
             }
             mv.visitJumpInsn(Opcodes.GOTO, cd);
             mv.visitLabel(cf);
@@ -1210,7 +1231,8 @@ public final class TdfaAsmBackend {
 
         // pf = positionFlags(pos, len, input) — skip when never needed
         if (pfNeeded) {
-            emitPFInline(mv, owner, IN, POS, LEN, PF, T1, T2, tdfa.unicodeWordBoundary(), pfAxes(tdfa));
+            emitPFInline(mv, owner, IN, POS, LEN, PF, T1, T2, tdfa.unicodeWordBoundary(),
+                !tdfa.semantics().isPlainWordPair(), pfAxes(tdfa));
         } else {
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitVarInsn(Opcodes.ISTORE, PF);
@@ -1594,7 +1616,7 @@ public final class TdfaAsmBackend {
     // ===== position flags (inline) =====
 
     private static void emitPFInline(MethodVisitor mv, String owner, int IN, int POS, int LEN, int RESULT, int T1,
-        int T2, boolean unicodeWord, PfAxes ax) {
+        int T2, boolean unicodeWord, boolean markBase, PfAxes ax) {
         // pf = 0
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitVarInsn(Opcodes.ISTORE, RESULT);
@@ -1652,14 +1674,23 @@ public final class TdfaAsmBackend {
             mv.visitVarInsn(Opcodes.ALOAD, IN);
             mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordBefore", "(IILjava/lang/String;)Z", false);
         } else {
+            // ASCII word check with java's mark fallback (see the String path).
+            Label mk = new Label();
             mv.visitVarInsn(Opcodes.ALOAD, IN);
             mv.visitVarInsn(Opcodes.ILOAD, POS);
             mv.visitInsn(Opcodes.ICONST_1);
             mv.visitInsn(Opcodes.ISUB);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
             mv.visitVarInsn(Opcodes.ISTORE, T1);
-            emitIsWordBranch(mv, T1, prevFalse, false, owner);
-            mv.visitInsn(Opcodes.ICONST_1);
+            if (markBase) {
+                emitIsWordBranch(mv, T1, mk, false, owner);
+                mv.visitInsn(Opcodes.ICONST_1);
+                mv.visitJumpInsn(Opcodes.GOTO, prevDone); // the word path skips the mark block
+                emitMarkFallback(mv, T1, mk, prevDone, prevFalse, IN, POS, true, owner);
+            } else {
+                emitIsWordBranch(mv, T1, prevFalse, false, owner);
+                mv.visitInsn(Opcodes.ICONST_1);
+            }
         }
         mv.visitJumpInsn(Opcodes.GOTO, prevDone);
         mv.visitLabel(prevFalse);
@@ -1682,8 +1713,16 @@ public final class TdfaAsmBackend {
             mv.visitVarInsn(Opcodes.ILOAD, POS);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
             mv.visitVarInsn(Opcodes.ISTORE, T2);
-            emitIsWordBranch(mv, T2, currFalse, false, owner);
-            mv.visitInsn(Opcodes.ICONST_1);
+            Label mk = new Label();
+            if (markBase) {
+                emitIsWordBranch(mv, T2, mk, false, owner);
+                mv.visitInsn(Opcodes.ICONST_1);
+                mv.visitJumpInsn(Opcodes.GOTO, currDone); // the word path skips the mark block
+                emitMarkFallback(mv, T2, mk, currDone, currFalse, IN, POS, false, owner);
+            } else {
+                emitIsWordBranch(mv, T2, currFalse, false, owner);
+                mv.visitInsn(Opcodes.ICONST_1);
+            }
         }
         mv.visitJumpInsn(Opcodes.GOTO, currDone);
         mv.visitLabel(currFalse);
@@ -2011,6 +2050,38 @@ public final class TdfaAsmBackend {
     }
 
     // ===== isWord (branch to notWord if false) =====
+
+    /**
+     * The ASCII word check's mark fallback, emitted: {@code mark} is where
+     * {@link #emitIsWordBranch} sends a NOT-word char; a non-spacing mark
+     * with a base character is word (java's {@code Bound} rule —
+     * {@code TdfaRunner.markWithBase}), anything else falls to
+     * {@code notWordEnd}. {@code idxIsPosMinus1} picks the mark's index
+     * ({@code pos - 1} for the left read, {@code pos} for the right); the
+     * inlined fast paths run with the window start 0.
+     */
+    private static void emitMarkFallback(MethodVisitor mv, int lvChar, Label mark, Label doneLabel, Label notWordEnd,
+        int IN, int POS, boolean idxIsPosMinus1, String owner) {
+        mv.visitLabel(mark);
+        // if (c < 0x300) not word
+        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
+        mv.visitIntInsn(Opcodes.SIPUSH, 0x300);
+        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notWordEnd);
+        // if (markWithBase(input, idx, 0)) word
+        mv.visitVarInsn(Opcodes.ALOAD, IN);
+        if (idxIsPosMinus1) {
+            mv.visitVarInsn(Opcodes.ILOAD, POS);
+            mv.visitInsn(Opcodes.ICONST_1);
+            mv.visitInsn(Opcodes.ISUB);
+        } else {
+            mv.visitVarInsn(Opcodes.ILOAD, POS);
+        }
+        mv.visitInsn(Opcodes.ICONST_0);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "markWithBase", "(Ljava/lang/CharSequence;II)Z", false);
+        mv.visitJumpInsn(Opcodes.IFEQ, notWordEnd);
+        mv.visitInsn(Opcodes.ICONST_1);
+        mv.visitJumpInsn(Opcodes.GOTO, doneLabel);
+    }
 
     private static void emitIsWordBranch(MethodVisitor mv, int lvChar, Label notWord, boolean unicodeWord,
         String owner) {

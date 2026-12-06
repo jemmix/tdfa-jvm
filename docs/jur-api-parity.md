@@ -107,6 +107,16 @@ divergences the cell battery could not see:
   head and the scan start separately.
 - **Word-boundary reads** — the right-side read decodes pairs across
   the window end (java's unbounded `codePointAt`).
+- **`\b` counts a mark's base character (F12, 2026-12-05)** — java's
+  `Bound.check` reads a NON-SPACING MARK as word when
+  `hasBaseCharacter` finds its base (a letter-or-digit over marks,
+  down to the read window's start); the pair treated every mark as
+  non-word on every tier, so `\b` on decomposed text split at the
+  marks. The pair functions carry the window start; the emitted ASCII
+  checks call a static mark fallback (a `plainWordPair` semantics
+  axis gates it off on the RE2 lane, whose word pair is plain table
+  membership). The `(?u)` word table already mirrored java's WORD
+  (marks included) — only the default class was wrong.
 - **The stale-search flags** — java's early-return `find()`
   (`nextSearchIndex > to`) keeps the last executed search's flags.
 - **The Start rule's exception** — only the BARE root begin anchor

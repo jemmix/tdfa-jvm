@@ -222,6 +222,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * (java.util.regex) never does — BEGIN_TEXT dies at {@code pos == len}.
      */
     private final boolean emptyLastLine;
+    /** Whether the word pair counts a NON-SPACING MARK with a base
+     *  character as word (java.util.regex's Bound rule — see
+     *  {@link #hasBaseCharacter}); the RE2-lane word pair is plain
+     *  table membership. */
+    private final boolean markBaseRule;
     /**
      * CODEPOINT_BOUNDARIES axis (set = RE2 side) OR java's
      * hasSupplementary(pattern) (frozen on the artifact): candidate scans
@@ -439,6 +444,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // in the walks.
         this.terminators = semantics.terminators();
         this.emptyLastLine = semantics.isEmptyLastLine();
+        this.markBaseRule = !semantics.isPlainWordPair();
         this.scanSkipsPairs = semantics.isCodepointBoundaries() || tdfa.hasSupplementaryStarts;
         this.posCells = tdfa.posFlagCells();
         this.stopOnAcceptMask = tdfa.stopOnAcceptMask;
@@ -3679,7 +3685,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (wb == (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) {
             return false;
         }
-        if (wb != 0 && (isWordBefore(s, pos) != isWordAt(s, pos, len)) != (wb == Tnfa.WORD_BOUNDARY)) {
+        if (wb != 0 && (isWordBefore(s, pos, 0) != isWordAt(s, pos, len, 0)) != (wb == Tnfa.WORD_BOUNDARY)) {
             return false;
         }
         return true;
@@ -3706,7 +3712,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (wb == (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) {
             return false;
         }
-        if (wb != 0 && (isWordBefore(s, pos) != isWordAt(s, pos, len)) != (wb == Tnfa.WORD_BOUNDARY)) {
+        if (wb != 0 && (isWordBefore(s, pos, 0) != isWordAt(s, pos, len, 0)) != (wb == Tnfa.WORD_BOUNDARY)) {
             return false;
         }
         return true;
@@ -3737,8 +3743,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             flags |= Tnfa.FINAL_END;
         } // plain $ (END_OF_TEXT_ONLY unset): end, or before the final terminator run
         if (needsWordFlags) {
-            boolean prevWord = isWordBefore(s, pos);
-            boolean currWord = isWordAt(s, pos, len);
+            boolean prevWord = isWordBefore(s, pos, 0);
+            boolean currWord = isWordAt(s, pos, len, 0);
             if (prevWord != currWord) {
                 flags |= Tnfa.WORD_BOUNDARY;
             } else {
@@ -3775,8 +3781,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             flags |= Tnfa.FINAL_END;
         }
         if (needsWordFlags) {
-            boolean prevWord = isWordBefore(s, pos);
-            boolean currWord = isWordAt(s, pos, len);
+            boolean prevWord = isWordBefore(s, pos, 0);
+            boolean currWord = isWordAt(s, pos, len, 0);
             if (prevWord != currWord) {
                 flags |= Tnfa.WORD_BOUNDARY;
             } else {
@@ -3856,11 +3862,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             }
         }
         if (needsWordFlags) {
-            boolean prevWord = pos > wFrom && isWordBefore(s, pos);
+            boolean prevWord = pos > wFrom && isWordBefore(s, pos, wFrom);
             // The right-side read decodes against the FULL input (java's
             // codePointAt is unbounded — a pair whose low sits past the
             // window end still forms); only the position gate uses wTo.
-            boolean currWord = pos < wTo && isWordAt(s, pos, s.length());
+            boolean currWord = pos < wTo && isWordAt(s, pos, s.length(), wFrom);
             if (prevWord != currWord) {
                 flags |= Tnfa.WORD_BOUNDARY;
             } else {
@@ -4937,8 +4943,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * so boundaries adjacent to supplementary word chars are computed on the
      * full codepoint. In ASCII mode surrogate halves are simply non-word.
      */
-    private boolean isWordBefore(CharSequence s, int pos) {
-        if (pos <= 0) {
+    private boolean isWordBefore(CharSequence s, int pos, int wFrom) {
+        if (pos <= wFrom) {
             return false;
         }
         char c = s.charAt(pos - 1);
@@ -4948,7 +4954,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return isUnicodeWordCodepoint(((h - 0xD800) << 10) + (c - 0xDC00) + 0x10000);
             }
         }
-        return isWordChar(c);
+        return isWordChar(c)
+            || (markBaseRule && c >= 0x300 && isNonSpacingMark(c) && hasBaseCharacter(s, pos - 1, wFrom));
     }
 
     /**
@@ -4956,7 +4963,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * at {@code pos} paired with a low surrogate at {@code pos+1} is decoded to
      * the full codepoint under {@code (?u)}.
      */
-    private boolean isWordAt(CharSequence s, int pos, int len) {
+    private boolean isWordAt(CharSequence s, int pos, int len, int wFrom) {
         if (pos >= len) {
             return false;
         }
@@ -4968,7 +4975,54 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return isUnicodeWordCodepoint(((c - 0xD800) << 10) + (l - 0xDC00) + 0x10000);
             }
         }
-        return isWordChar(c);
+        return isWordChar(c) || (markBaseRule && c >= 0x300 && isNonSpacingMark(c) && hasBaseCharacter(s, pos, wFrom));
+    }
+
+    /**
+     * Whether {@code c} is a NON-SPACING MARK — the one category java's
+     * {@code Bound.check} counts as a word character when it has a base
+     * character (the default word class; under {@code (?u)} java's WORD
+     * predicate already includes every mark). Static, like the rule: no
+     * artifact state.
+     */
+    private static boolean isNonSpacingMark(char c) {
+        return Character.getType(c) == Character.NON_SPACING_MARK;
+    }
+
+    /**
+     * The emitted ASCII word checks' mark fallback: whether the unit at
+     * {@code from} is a NON-SPACING MARK with a base character (java's
+     * {@code Bound} rule — see {@link #hasBaseCharacter}). The inlined
+     * fast paths call it with the window start 0 they run under.
+     */
+    @EmittedSurface // emitted ASCII word checks call it by name
+    public static boolean markWithBase(CharSequence s, int from, int wFrom) {
+        char c = s.charAt(from);
+        return c >= 0x300 && Character.getType(c) == Character.NON_SPACING_MARK && hasBaseCharacter(s, from, wFrom);
+    }
+
+    /**
+     * java's {@code Bound} base-character scan, mirrored: a mark at
+     * {@code from} is word-like when a letter-or-digit stands at or before
+     * it over marks — reading codepoints INDEX-WISE from {@code from} down
+     * to the read window's start {@code wFrom} (the region head under
+     * opaque bounds, 0 under transparent — java's own choice of index),
+     * exactly as the JDK's {@code hasBaseCharacter} walks it. A
+     * supplementary mark reads its low half at the second step and dies
+     * there — the JDK's quirk, kept: a mark past the BMP never has a
+     * base.
+     */
+    private static boolean hasBaseCharacter(CharSequence s, int from, int wFrom) {
+        for (int x = from; x >= wFrom; x--) {
+            int ch = Character.codePointAt(s, x);
+            if (Character.isLetterOrDigit(ch)) {
+                return true;
+            }
+            if (Character.getType(ch) != Character.NON_SPACING_MARK) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /**

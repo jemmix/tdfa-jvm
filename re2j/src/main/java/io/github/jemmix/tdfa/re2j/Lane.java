@@ -33,9 +33,10 @@ import io.github.jemmix.tdfa.core.unicode.UnicodeDataProvider;
 final class Lane {
 
     /** The RE2-lineage lane: every axis at its RE2-side value. */
-    static final Semantics DEFAULT_SEMANTICS = Semantics.of().unixLines().unicodeCase().codepointBoundaries()
-        .emptyLastLine().endOfTextOnly().emptyIterationSpans().shorthandFold().terminators(Terminators.NL_ONLY)
-        .spaceTable(ClassTable.SPACE_RE2).escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
+    static final Semantics DEFAULT_SEMANTICS =
+        Semantics.of().unixLines().unicodeCase().codepointBoundaries().emptyLastLine().endOfTextOnly()
+            .emptyIterationSpans().shorthandFold().plainWordPair().terminators(Terminators.NL_ONLY)
+            .spaceTable(ClassTable.SPACE_RE2).escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
 
     static final int VALID_FLAGS = PatternCompiler.CASE_INSENSITIVE | PatternCompiler.DOTALL | PatternCompiler.MULTILINE
         | PatternCompiler.DISABLE_UNICODE_GROUPS | PatternCompiler.LONGEST_MATCH | PatternCompiler.FIND_ONLY
