@@ -28,11 +28,14 @@ final class Config {
      */
     int emptyMask;
     /**
-     * Possessive-fork arrival bits (docs/possessive-quantifiers.md): bit
-     * {@code role} set when the closure traversed a fork ε-edge with that
-     * role ((forkId << 1) | rank — BODY entry vs EXIT). Lives exactly one
-     * closure: reset to 0 by the symbol step (the fork choice resolves at
-     * the choice kernel; downstream kernels are survivors only).
+     * Possessive-fork membership bits (docs/atomic-groups.md,
+     * docs/possessive-quantifiers.md): bit {@code 2f} = body member of fork
+     * {@code f}, bit {@code 2f+1} = exit member. Set by the closure when it
+     * traverses a fork ε-edge with that role ((forkId << 1) | rank — BODY
+     * entry vs EXIT). The bits SURVIVE the symbol step (the fork spans its
+     * construct): the EXIT-stamped edges do the resetting, and every Config
+     * rebuild site must carry {@code forkArr} or the rule silently vanishes
+     * for the affected kernels (see TdfaFinalVariants' register rebuilds).
      */
     int forkArr;
 

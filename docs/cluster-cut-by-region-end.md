@@ -76,7 +76,9 @@ of what follows (GB4, GB5).
   cut unit and then dies looks right, but the tail is a star with an
   optional exit: the walk backtracks past the dead end and takes the
   exit. Any such encoding needs the tail to be atomic — which is F1,
-  blocked on [the fork rule](atomic-groups.md#known-defect-the-commit-fires-on-the-first-step).
+  whose fork rule landed 2026-12-06
+  ([atomic-groups.md](atomic-groups.md#the-commit-on-exit-rule-the-2026-12-06-fix-of-the-first-step-defect));
+  this design is now unblocked.
 - **A new position predicate**, "the cluster ending here is not cut" —
   the natural encoding, exact for the tail and (with a backward scan for
   `ExtPict Extend* ZWJ`) for GB11. Inadmissible as the engine stands: the

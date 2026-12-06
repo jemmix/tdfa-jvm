@@ -117,7 +117,13 @@ final class TdfaFinalVariants {
                 }
                 newRegs[t - 1] = reg;
             }
-            configs.set(ci, new Config(c.state, newRegs, c.h, c.l, c.emptyMask, c.pri));
+            // The register rebuild must carry the fork bits: this runs on
+            // the kernel's closure AFTER the fork rule stamped it, and the
+            // rebuilt config becomes the REGISTERED kernel's member —
+            // dropping forkArr here silently disables the rule for every
+            // TAGGED pattern (any capture), which is exactly where the
+            // give-back witnesses live.
+            configs.set(ci, new Config(c.state, newRegs, c.h, c.l, c.emptyMask, c.pri, c.forkArr));
         }
         return flatten(opList);
     }
@@ -165,7 +171,9 @@ final class TdfaFinalVariants {
                 }
                 newRegs[t - 1] = dst;
             }
-            configs.set(ci, new Config(c.state, newRegs, c.h, c.l, c.emptyMask, c.pri));
+            // Same as the single-valued path: the fork bits must ride the
+            // register rebuild or every tagged kernel loses the fork rule.
+            configs.set(ci, new Config(c.state, newRegs, c.h, c.l, c.emptyMask, c.pri, c.forkArr));
         }
         return flatten(opList);
     }
