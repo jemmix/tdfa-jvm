@@ -201,11 +201,20 @@ superclass (delegate-mode classfiles 2044 → 368 bytes), plus #224's
 word-gate constant-first reordering. ENGINE 215 → 50 µs, total ASM
 compile 595 → 375 µs — under the #172 baseline. QuickBench cells vs
 pre-fix main: compile.asm −11 %, compile.re2j −13 %, compile.vm −47 %;
-the anchored short-input cell −58 %. The scan-corpus ratio drift
-(unicode wide-class rows — the QuickBench scan rows and an isolated
-Latin-1 probe show no code delta; the corpus shapes need their own
-bisect) and the within-process rounds effect (§6) remain open,
-tracked in TODO.md.
+the anchored short-input cell −58 %.
+
+**The scan-corpus half, closed the same day** (the QuickBench scan rows
+are prefix-strategy shapes and could not see it;
+[`docs/scan-corpus-regression.md`](docs/scan-corpus-regression.md)):
+a same-day rebar pair isolated the drift to the non-prefix scan ladder
+— the words rows 2.5–5× — from two window-1 causes: the lane flip's
+terminator set turning `positionFlags`' UNCONDITIONAL line computation
+into a top self-time frame for word-gate-only patterns (fixed:
+`needsLineFlags` now gates it off `posFlagDeps`, −14 % on the words
+rows, `Terminators.isUnit` gone from the profile), and #97's search-DFA
+memo deletion replacing one-load scan dispatch with the raw live-set
+simulation (the dominant remaining ~2–3× on those rows — open in
+TODO.md, a design decision, not a patch).
 
 ## 4. Log-pipeline extraction — `LogExtractMacro` (200 k logfmt lines)
 
