@@ -280,6 +280,18 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      */
     private final boolean needsWordFlags;
     /**
+     * Whether any mask / cell consults the line-boundary flags (BEGIN_TEXT /
+     * END_TEXT, the {@code ^}/{@code $} family) — when false (word-gate-only
+     * patterns, the common word-scan shape), positionFlags skips both
+     * lineBegin/lineEnd computations. Same derivation rule as
+     * {@link #needsWordFlags}: the tables declare which bits they distinguish
+     * ({@code Tdfa.posFlagDeps}); a bit no cell reads is free to leave
+     * unset. Measured on the rebar words rows: the JDK terminator set's
+     * multi-char lookback per accept position was a top self-time frame for
+     * patterns with no line gate at all.
+     */
+    private final boolean needsLineFlags;
+    /**
      * Whether any mask / cell consults {@code \G} (the previous-match base) —
      * such artifacts route every walk through the region-generalized generic
      * walk (the base is threaded like the region's bounds projections; the
@@ -461,6 +473,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // Derived, not inferred: the tables themselves declare which posFlag bits
         // they distinguish (see Tdfa.posFlagDeps) — no per-consumer model to keep in sync.
         this.needsWordFlags = (tdfa.posFlagDeps() & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0;
+        this.needsLineFlags = (tdfa.posFlagDeps() & (Tnfa.BEGIN_TEXT | Tnfa.END_TEXT)) != 0;
         this.needsFinalEnd = (tdfa.posFlagDeps() & Tnfa.FINAL_END) != 0;
         this.needsPrevEnd = (tdfa.posFlagDeps() & Tnfa.PREV_MATCH_END) != 0;
         this.needsGraphBound = (tdfa.posFlagDeps() & Tnfa.GRAPH_BOUNDARY) != 0;
@@ -3727,11 +3740,13 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // of input — not even at position 0 of an EMPTY input ("Perl does
         // not match ^ at end of input even after newline"); the RE2 side
         // (axis set) keeps today's unconditional position-0 begin.
-        if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
-            flags |= Tnfa.BEGIN_TEXT;
-        }
-        if (pos == len || lineEnd(s, pos, len)) {
-            flags |= Tnfa.END_TEXT;
+        if (needsLineFlags) {
+            if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
+                flags |= Tnfa.BEGIN_TEXT;
+            }
+            if (pos == len || lineEnd(s, pos, len)) {
+                flags |= Tnfa.END_TEXT;
+            }
         }
         if (pos == 0) {
             flags |= Tnfa.ABS_BEGIN;
@@ -3765,11 +3780,13 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // of input — not even at position 0 of an EMPTY input ("Perl does
         // not match ^ at end of input even after newline"); the RE2 side
         // (axis set) keeps today's unconditional position-0 begin.
-        if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
-            flags |= Tnfa.BEGIN_TEXT;
-        }
-        if (pos == len || lineEnd(s, pos, len)) {
-            flags |= Tnfa.END_TEXT;
+        if (needsLineFlags) {
+            if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
+                flags |= Tnfa.BEGIN_TEXT;
+            }
+            if (pos == len || lineEnd(s, pos, len)) {
+                flags |= Tnfa.END_TEXT;
+            }
         }
         if (pos == 0) {
             flags |= Tnfa.ABS_BEGIN;
