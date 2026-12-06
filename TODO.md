@@ -23,7 +23,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Fork rule: commit on body success, not first step ([atomic](docs/atomic-groups.md#known-defect-the-commit-fires-on-the-first-step))
 - [ ] Atomic groups: Resolve crashes on a rebuilt class body ([atomic](docs/atomic-groups.md#known-defect-resolve-cannot-rebuild-an-atomic))
 - [ ] \X at a cut region end: pick a design ([design](docs/cluster-cut-by-region-end.md))
-- [ ] \b: mark with base character is word ([triage](docs/fuzz-jur-2026-11-25.md#f12-b-ignores-a-marks-base-character))
 - [ ] \X loops read region end: mark atom transitions ([triage](docs/fuzz-jur-2026-11-25.md#engine))
 - [ ] Watch JDK-8381696; leak skips auto-retire via probe ([analysis](docs/jdk-8381696-restart-tag-leak-fix.md))
 - [ ] Local overnight cross-rung soak; refresh README numbers

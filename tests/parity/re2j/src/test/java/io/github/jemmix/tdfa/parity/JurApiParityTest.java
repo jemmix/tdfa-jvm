@@ -784,6 +784,55 @@ class JurApiParityTest {
         assertThat(cells).as("the grid's size — a silently empty grid must fail").isEqualTo(7276);
     }
 
+    /**
+     * F12 (found 2026-12-05, while gridding P3): java's {@code \b} counts a
+     * NON-SPACING MARK with a base character as a word character —
+     * {@code Bound.check}'s {@code hasBaseCharacter} scans back over marks
+     * to a letter-or-digit, down to the read window's start (the region
+     * head under opaque bounds, 0 under transparent). The engine's word
+     * pair treated every mark as non-word: on the identity region,
+     * {@code \b} on {@code "e\u0301"} matched 0 and 1 here against 0 and
+     * 2 in java — every decomposed text, every tier. Spans and flags over
+     * the mark corpus (Latin, Devanagari, Arabic, Thai, Hangul), both
+     * word modes ({@code (?u)} here is java's {@code (?U)} — the lane's
+     * documented spelling swap), {@code \B} as the complement, regions
+     * and all four bounds combos.
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
+    void wordBoundariesCountAMarksBaseCharacter(RegexEngineFactory f) {
+        String[] pats = {"\\b", "\\B", "\\ba\\b", "x\\b", "\\bx", "\\b\\w+", "(?u)\\b", "(?u)\\B", "(?u)\\w"};
+        String[] ins = {"e\u0301", "e\u0301x", "x e\u0301", "\u0301e", "a\u0301\u0302b", "1\u0301", " \u0301a",
+            "\u0301", "e\u0301 ", "क्ष", "हिन्दी", "क्ष\u094D", "अ\u093C", "ا\u064Bل", "กั", "e\u0301\u0301f"};
+        int cells = 0;
+        for (String p : pats) {
+            java.util.regex.Pattern jp = java.util.regex.Pattern.compile(p.replace("(?u)", "(?U)"));
+            TDFAPattern compiled = (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(p, 0, f);
+            for (String in : ins) {
+                int len = in.length();
+                int[][] regs = {{0, len}, {1, len}, {0, Math.max(0, len - 1)}, {1, Math.max(1, len - 1)}, {0, 1},
+                    {1, 1}, {0, 2}, {2, len}};
+                for (int[] reg : regs) {
+                    if (reg[0] > reg[1] || reg[1] > len) {
+                        continue;
+                    }
+                    for (boolean anch : new boolean[]{true, false}) {
+                        for (boolean tr : new boolean[]{false, true}) {
+                            cells++;
+                            Matcher jm =
+                                jp.matcher(in).region(reg[0], reg[1]).useAnchoringBounds(anch).useTransparentBounds(tr);
+                            io.github.jemmix.tdfa.core.engine.Matcher om = compiled.matcher(in).region(reg[0], reg[1])
+                                .useAnchoringBounds(anch).useTransparentBounds(tr);
+                            assertThat(endFlagRun(ops(om), 0)).as("%s on %s region(%d,%d) %s%s", p, vis(in), reg[0],
+                                reg[1], anch ? "a" : "A", tr ? "t" : "T").isEqualTo(endFlagRun(ops(jm), 0));
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(cells).as("the corpus's size — a silently empty grid must fail").isEqualTo(4536);
+    }
+
     // ---- usePattern / snapshot / function replace ----
 
     @ParameterizedTest
