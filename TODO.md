@@ -17,7 +17,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 ## Correctness
 
 
-- [ ] JUR-compat re-base tail: local soak, README numbers
 - [ ] File upstream: JDK grapheme bugs, four issues ([record](docs/jdk-grapheme-bugs.md))
 - [ ] \X atomic: never gives back its cluster tail ([triage](docs/fuzz-jur-2026-11-25.md#f1-the-cluster-atom-is-not-atomic))
 - [ ] Fork rule: commit on body success, not first step ([atomic](docs/atomic-groups.md#known-defect-the-commit-fires-on-the-first-step))
