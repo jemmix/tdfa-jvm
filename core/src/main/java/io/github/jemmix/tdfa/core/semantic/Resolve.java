@@ -542,13 +542,21 @@ public final class Resolve {
                 List<Ast> ch = new ArrayList<>(n);
                 Collections.addAll(ch, resolved);
                 out = node instanceof Ast.Concat ? new Ast.Concat(ch)
-                    : node instanceof Ast.Alt ? new Ast.Alt(ch) : new Ast.Repeat(resolved[0], ((Ast.Repeat) node).min,
-                        ((Ast.Repeat) node).max, ((Ast.Repeat) node).greedy);
+                    : node instanceof Ast.Alt ? new Ast.Alt(ch)
+                        : node instanceof Ast.Atomic ? new Ast.Atomic(resolved[0]) : new Ast.Repeat(resolved[0],
+                            ((Ast.Repeat) node).min, ((Ast.Repeat) node).max, ((Ast.Repeat) node).greedy);
                 if (out instanceof Ast.Repeat) {
-                    // carry the parser's structural fact onto the rebuild
+                    // carry the parser's structural facts onto the rebuild
                     // (a Repeat is rebuilt only when its body changed — a
                     // body with a dot is a consumer, so the marks below
-                    // stay off either way, but the fact must not rot).
+                    // stay off either way, but the facts must not rot).
+                    // possessive is a SYNTAX fact (the '+' suffix), never
+                    // re-derivable: dropping it here silently turned every
+                    // possessive quantifier over a resolvable body (a
+                    // class, a group around one) into a plain greedy one —
+                    // [ab]++a matched [0,2) where java fails. zeroWidthExit
+                    // IS re-derived (markRepeat below).
+                    ((Ast.Repeat) out).possessive = ((Ast.Repeat) node).possessive;
                     ((Ast.Repeat) out).quantifiedCapture = ((Ast.Repeat) node).quantifiedCapture;
                 }
             }

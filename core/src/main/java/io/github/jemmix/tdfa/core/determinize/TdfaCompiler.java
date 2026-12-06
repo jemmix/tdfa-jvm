@@ -17,6 +17,7 @@ import java.util.BitSet;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
@@ -202,6 +203,14 @@ final class TdfaCompiler {
      *  majority of patterns, and every fork-mechanism site fast-paths on
      *  it (docs/possessive-quantifiers.md). */
     final int possessiveForks;
+    /** Forks whose construct is a REPEATED loop (a possessive +/* / {n,}
+     *  tail: they own an ITERATE-stamped back edge). Their give-back fires
+     *  at the CLOSURE's iterate-edge crossing (an iteration completing),
+     *  not at the step — a body member merely stepping is not completion
+     *  (the iteration may still fail mid-way, and the exit must live:
+     *  {@code (?:(?>[ab])a)++b} on "aab"). Non-loop forks (atomic groups,
+     *  QUEST bodies, the bounded wrap) keep the step-time fire. */
+    int loopForks;
     /**
      * Number of distinct active edge sets.
      */
@@ -408,6 +417,15 @@ final class TdfaCompiler {
         // FINAL_END — 2^8 covers both).
         this.posFlagCells = posFlagCellsOf(nfa);
         this.possessiveForks = nfa.possessiveForks;
+        // LOOP forks: those with an ITERATE-stamped (rank 2) back edge. The
+        // scan is over ε-edges once per compile; the give-back's firing site
+        // differs per fork kind (see loopForks' javadoc).
+        for (int e = 0; e < nfa.epsForkRole.length; e++) {
+            int role = nfa.epsForkRole[e] - 1;
+            if (role >= 0 && (role & 3) == 2) {
+                this.loopForks |= 1 << (role >>> 2);
+            }
+        }
     }
 
     /** Whether any ε-edge of {@code nfa} is gated on {@link Tnfa#FINAL_END}
@@ -1728,6 +1746,22 @@ final class TdfaCompiler {
         long[] visitedSM = new long[Math.max(16, Integer.highestOneBit(seed.size() * 2 - 1) << 1)];
         int visitedMask = visitedSM.length - 1;
         int visitedCount = 0;
+        // The fork's ALTERNATION COMMIT (atomic groups, possessive bodies):
+        // java commits the fork to the first alternative that COMPLETES,
+        // not the first that steps. The closure pops in priority order, so
+        // a PURE EXIT (bit 2f+1 set, 2f clear — past the fork's exit edge)
+        // marks the fork committed here, and every LATER PURE BODY member
+        // (bit 2f set, 2f+1 clear — inside the body, never exited) of a
+        // committed fork is dead: the backtracker's lower-priority
+        // alternatives it would only reach after the committed one's body
+        // succeeded. A member carrying BOTH bits re-entered the body
+        // (a loop's next iteration) — the alternation reset, alive.
+        int committedForks = 0;
+        // Forks whose loop ENTRY (rank 3 — the s0→hub routing) was crossed in
+        // THIS closure: the hub's ITERATE edge crossed right after is the
+        // first body entry, not a completed iteration — the iterate-fire is
+        // suppressed for them here. Reset per closure.
+        int enteredNow = 0;
         ArrayDeque<Config> stack = new ArrayDeque<>();
         // Push seed configs in reverse so the first seed config is on top (popped first).
         // A pre-push membership check skips seeds whose (state,mask) was already
@@ -1751,6 +1785,30 @@ final class TdfaCompiler {
         while (!stack.isEmpty()) {
             meter.tick();
             Config c = stack.pop();
+            // The stack watermark when this config was popped: everything
+            // pushed ABOVE it belongs to this config's own ε-expansion (the
+            // sibling children of the edge being traversed) and is protected
+            // from an ITERATE-crossing give-back kill; everything below was
+            // minted earlier and is killable.
+            final int expandBase = stack.size();
+            if (possessiveForks > 0 && c.forkArr != 0) {
+                for (int f = 0; f < possessiveForks; f++) {
+                    // PER-FORK bits, regardless of other forks' bits: a
+                    // nested construct's config carries the outer fork's
+                    // membership beside the inner's, and the inner's
+                    // commit must still kill its uncompleted alternatives.
+                    int fa = (c.forkArr >> (2 * f)) & 3;
+                    if (fa == 2) {
+                        committedForks |= 1 << f;
+                    } else if (fa == 1 && (committedForks & (1 << f)) != 0) {
+                        c = null; // body-only member of a committed fork: dead
+                        break;
+                    }
+                }
+                if (c == null) {
+                    continue;
+                }
+            }
             long key = visitKey(c.state, c.emptyMask, c.forkArr);
             int slot = (int) (mix(key) & visitedMask);
             while (visitedSM[slot] != 0) {
@@ -1818,14 +1876,52 @@ final class TdfaCompiler {
                 int edgeFork = nfa.epsForkRole[idx];
                 int newFork = c.forkArr;
                 if (edgeFork != 0) {
+                    // The role encoding: (forkId << 2) | rank — rank 0 = BODY
+                    // (the construct's entry edge: set the fork's body bit),
+                    // 1 = EXIT (the possessive skip edge, the atomic's hub
+                    // edge, the bounded wrap's exit hub: clear the fork's
+                    // bits and set the exit bit — leaving the construct is
+                    // committing out, and the continuation carries the exit
+                    // bit so the step's give-back can drop it), 2 = ITERATE
+                    // (the loop's back edge: an iteration COMPLETED — set
+                    // the body bit and fire the give-back HERE, killing the
+                    // fork's pure-exit configs minted before this crossing.
+                    // For a repeated body the exit-after-k dies exactly when
+                    // iteration k+1 completes — java's backtracker — and a
+                    // body member merely STEPPING is not completion: the
+                    // iteration may still fail mid-way and the exit must
+                    // live, (?:(?>[ab])a)++b on "aab"), 3 = ENTER (the
+                    // STAR_PLAIN initial entry's s0→hub routing: the iterate
+                    // crossing that follows in the same closure is the first
+                    // body entry, not a completion — suppress the fire). A
+                    // config crossing BODY while already exit-marked keeps
+                    // BOTH bits: a re-entry (a loop's next iteration past a
+                    // previous exit), which neither fires nor is dropped.
                     int role = edgeFork - 1;
-                    if ((role & 1) == 0) {
-                        newFork |= 1 << role; // BODY: join/continue the fork's body side
+                    int fork = role >>> 2;
+                    int rank = role & 3;
+                    if (rank == 0 || rank == 2 || rank == 3) {
+                        newFork |= 1 << (2 * fork); // BODY/ITERATE/ENTER: join/continue the fork's body side
+                        // The fork's ENTRY resets its commit — a re-entry (a
+                        // loop's next iteration, the + hub iterating back to
+                        // the body start) is a FRESH alternation, not a
+                        // lower-priority alternative the previous exit's
+                        // commit should kill. The alternatives within the
+                        // body enter through the body's own ε-children,
+                        // never this edge, so the reset is invisible to them.
+                        committedForks &= ~(1 << fork);
+                        if (rank == 2) {
+                            if ((enteredNow & (1 << fork)) == 0) {
+                                fireIteration(fork, out, stack, expandBase);
+                            }
+                        } else if (rank == 3) {
+                            enteredNow |= 1 << fork;
+                        }
                     } else {
                         // EXIT: leaving the fork is committing OUT — clear the
                         // fork's bits (an entry-wrap context must not pollute
                         // the exit path) and mark the exit side.
-                        newFork = (newFork & ~(3 << (role - 1))) | (1 << role);
+                        newFork = (newFork & ~(3 << (2 * fork))) | (1 << (2 * fork + 1));
                     }
                 }
                 if (newFork == 0 && maskEpoch[to] == epoch
@@ -1856,6 +1952,39 @@ final class TdfaCompiler {
             }
         }
         return out;
+    }
+
+    /**
+     * The give-back for a LOOP fork, fired at the ITERATE-edge crossing: an
+     * iteration of the fork's loop just completed, so every PURE-EXIT member
+     * of the fork minted BEFORE this crossing dies — java's exit-after-k
+     * lives only while iteration k+1 has not completed. The sibling SKIP
+     * child minted by the SAME hub crossing (the exit-after-k+1, pushed
+     * above {@code base} during this config's expansion) is protected; so
+     * is anything this expansion already pushed. The kill reaches both the
+     * already-popped configs in {@code out} (they would step) and the
+     * pending ones on {@code stack} below the watermark (they would pop).
+     */
+    private void fireIteration(int fork, List<Config> out, ArrayDeque<Config> stack, int base) {
+        meter.tick();
+        int mask = 3 << (2 * fork);
+        int exitOnly = 2 << (2 * fork);
+        for (int i = out.size() - 1; i >= 0; i--) {
+            if ((out.get(i).forkArr & mask) == exitOnly) {
+                out.remove(i);
+            }
+        }
+        // Scan the pre-expansion region of the stack (the oldest `base`
+        // entries, from the deque's tail) without disturbing order.
+        Iterator<Config> it = stack.descendingIterator();
+        int seen = 0;
+        while (it.hasNext() && seen < base) {
+            Config s = it.next();
+            seen++;
+            if ((s.forkArr & mask) == exitOnly) {
+                it.remove();
+            }
+        }
     }
 
     /**
@@ -1986,12 +2115,16 @@ final class TdfaCompiler {
             }
         }
         List<Config> out = new ArrayList<>();
-        // The possessive fork rule (docs/possessive-quantifiers.md), applied
+        // The possessive fork rule's GIVE-BACK half, applied
         // per range in closure-priority order: the FIRST config carrying a
         // fork's BODY bit that steps on this range marks the fork fired;
-        // every later config carrying that fork (a lower body alternative
-        // or the exit) is dropped for this range. Java's per-iteration
-        // alternation commit and the no-give-back rule in one pass.
+        // every later PURE EXIT config of that fork is dropped for this
+        // range (the body consumed, the exit cannot compete here). The
+        // lower-priority BODY alternatives are NOT dropped — they are the
+        // alternation's other candidates, and they die at CLOSURE time
+        // when the fork commits to the first completing alternative
+        // (the alternation commit above), mirroring java's
+        // try-in-order-until-success backtracker.
         int fired = possessiveForks > 0 ? 0 : -1;
         if (Boolean.getBoolean("tdfa.debugfork") && possessiveForks > 0) {
             StringBuilder db = new StringBuilder("[step] n=" + configs.size());
@@ -2010,8 +2143,14 @@ final class TdfaCompiler {
                 int fa = c.forkArr;
                 for (int f = 0; f < possessiveForks; f++) {
                     int bodyBit = 1 << (2 * f);
-                    if ((fa & (bodyBit | (bodyBit << 1))) != 0 && (fired & bodyBit) != 0) {
-                        c = null; // a later fork member: dropped for this range
+                    // Only the PURE EXIT is dropped (the give-back: the
+                    // body stepped, the exit cannot compete on this range).
+                    // Pure body members are the alternation's other
+                    // alternatives — they die at closure time when the
+                    // fork commits to the first completing alternative,
+                    // not here at step time.
+                    if (((fa >> (2 * f)) & 3) == 2 && (fired & bodyBit) != 0) {
+                        c = null; // a later exit-only member: the give-back drop
                         break;
                     }
                 }
@@ -2034,7 +2173,21 @@ final class TdfaCompiler {
             }
             if (stepped && fired != -1 && c.forkArr != 0) {
                 for (int f = 0; f < possessiveForks; f++) {
-                    if ((c.forkArr & (1 << (2 * f))) != 0) {
+                    // Only a PURE BODY member (bit 2f set, 2f+1 clear) of a
+                    // NON-LOOP fork fires the give-back at step time (atomic
+                    // groups, QUEST bodies, the bounded wrap — their exit
+                    // continuations exist only after a completion, so a
+                    // stepping body member means the construct is still
+                    // eating). LOOP forks fire at the closure's ITERATE
+                    // crossing instead (fireIteration): a body member merely
+                    // stepping is not completion — the iteration may still
+                    // fail mid-way and the exit must live. A BOTH-bits member
+                    // re-entered the body (a loop's next iteration past a
+                    // previous exit) — its step is a new iteration, and the
+                    // fork's exit continuation beside it is a FOLLOWING
+                    // construct's path (\X+\X's second \X), not the
+                    // give-back the fork must prevent.
+                    if (((c.forkArr >> (2 * f)) & 3) == 1 && (loopForks & (1 << f)) == 0) {
                         fired |= 1 << (2 * f);
                     }
                 }

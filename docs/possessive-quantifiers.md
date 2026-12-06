@@ -95,8 +95,13 @@ suffix, not a change to the default readings).
 
 2026-11-30: over a body with alternatives, the fork commits on the first
 alternative that **steps**, not the first that completes — the defect,
-its witnesses and what a fix needs are recorded in
-[atomic-groups.md](atomic-groups.md#known-defect-the-commit-fires-on-the-first-step)
-(`(?:ab|a)++c` on `aac`: the JDK matches `[0,3)`, the engine finds
-nothing). The language cells above all have single-alternative bodies,
-which is why the battery stayed green. A TODO item carries it.
+its witnesses and the fix are recorded in
+[atomic-groups.md](atomic-groups.md#the-commit-on-exit-rule-the-2026-12-06-fix-of-the-first-step-defect)
+(`(?:ab|a)++c` on `aac`: the JDK matches `[0,3)`, the engine found
+nothing). **Fixed 2026-12-06** by the commit-on-exit rule: the closure
+commits on the first completing path, the step's give-back drops only
+pure-exit continuations, and the bounded `{min,max}+`/`{n,}+` desugars
+ride the possessive wrap's new EXIT hub (`x{m,n}+` = `(?>x{m,n})`, the
+atomic shape) so their continuations are droppable too. The language
+cells above all have single-alternative bodies, which is why the battery
+stayed green through the defect.

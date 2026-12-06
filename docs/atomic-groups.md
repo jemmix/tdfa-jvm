@@ -99,14 +99,14 @@ The `\G`/`\b{g}` landings removed the other historic risk (the
 compile time and needs no runtime state beyond what a plain
 alternation consumes.
 
-## Known defect: the commit fires on the first step
+## The commit-on-exit rule (the 2026-12-06 fix of the first-step defect)
 
 Found 2026-11-30, starting the `\X` atomic lowering (the fuzz triage's
 E1): wrapping `\X`'s translation in `(?>…)` turned the grapheme battery
 and the seeded differential red. The cause is the fork rule itself, and it
 reaches possessive quantifiers too.
 
-The rule commits a fork when the first config carrying its BODY bit
+The old rule commits a fork when the first config carrying its BODY bit
 **steps** on a range, dropping every later config of the fork for that
 range. That is "commit to the first alternative that consumes", which is
 right only when consuming completes the alternative. Java commits to the
@@ -114,15 +114,15 @@ first alternative that **completes**: the body's own alternation is
 explored until the body succeeds, and atomicity only forbids re-entering
 it afterwards.
 
-| pattern | input | JDK 26.0.2 | engine (both tiers) |
-|---|---|---|---|
-| `(?>ab\|a)` | `a` | `[0,1)` | no match |
-| `(?>a*b\|a)c` | `aac` | `[1,3)` | no match |
-| `(?>\r\n\|\r)` | `\r\n\r` | `[0,2)`, `[2,3)` | `[0,2)` |
-| `(?>(?:ab\|a))+c` | `aac` | `[0,3)` | no match |
-| `(?:ab\|a)++c` | `aac` | `[0,3)` | no match |
-| `(?:ab\|a)*+c` | `aac` | `[0,3)` | `[2,3)` |
-| `(?:ab\|a){2,}+c` | `aac` | `[0,3)` | no match |
+| pattern | input | JDK 26.0.2 | engine (before) | engine (now) |
+|---|---|---|---|---|
+| `(?>ab\|a)` | `a` | `[0,1)` | no match | `[0,1)` |
+| `(?>a*b\|a)c` | `aac` | `[1,3)` | no match | `[1,3)` |
+| `(?>\r\n\|\r)` | `\r\n\r` | `[0,2)`, `[2,3)` | `[0,2)` | `[0,2)`, `[2,3)` |
+| `(?>(?:ab\|a))+c` | `aac` | `[0,3)` | no match | `[0,3)` |
+| `(?:ab\|a)++c` | `aac` | `[0,3)` | no match | `[0,3)` |
+| `(?:ab\|a)*+c` | `aac` | `[0,3)` | `[2,3)` | `[0,3)` |
+| `(?:ab\|a){2,}+c` | `aac` | `[0,3)` | no match | `[0,3)` |
 
 The last three are possessive quantifiers — the same rule, one front-end
 apart ([possessive-quantifiers.md](possessive-quantifiers.md#known-defect-an-alternation-body)).
@@ -130,19 +130,129 @@ The cells whose first alternative completes on the symbol it consumes stay
 right: `ab|a` and `(ab|a)c` plain, `(?>a|ab)c`, `(?>a+)a`, `a*+`,
 `(?:a|aa)++b`.
 
-**What a fix needs.** Java's body match is the body's first *completing*
-path in its own preference order. When the first alternative steps and then
-dies, the next must run **from the kernel position** — a forward-only
-determinization cannot get that by dropping configs at step time. Either
-the runner holds the lower-priority alternatives at the kernel and
-restarts them there when every higher-priority path of the fork dies
-without completing (position and registers snapshotted at fork entry; the
-state key already carries the fork bits), or the body is resolved
-standalone, like a sub-match. Determinizer, runner and the ASM tier are
-involved. It is its own TODO item, and the `\X` atomic lowering waits for
-it: `\X`'s translation has alternatives that share a first symbol (CRLF
-and a lone CR; an RI pair and a lone RI) and a nested star whose iteration
-starts on symbols its exit also accepts.
+**The fix (2026-12-06): the commit is closure-time, the give-back is
+step-time, and the two read different bits.** The forward-only worry above
+turned out not to apply: the first *completing* path in the body's own
+preference order is just the closure's priority order — the lower-priority
+alternatives are already alive at the kernel, and the DFA's closure pops
+them in the body's order without consulting the continuation. What the old
+rule got wrong was only *when* the alternation commits, and what the
+give-back is allowed to kill. Three changes, all determinizer-level (the
+#195 result held — runner and ASM tier see ordinary tables):
+
+1. **The closure commits a fork when a config *pops as a pure EXIT***
+   (the exit bit set, the body bit clear — a config that left the
+   construct). The alternation commits when its first path *completes and
+   leaves*, not when it consumes. A config popping as a pure *BODY* member
+   of an already-committed fork dies in the closure — java's
+   try-branch-two-after-branch-one-failed is exactly the closure's
+   remaining priority order, with the completed branch's exit already
+   ahead of it.
+
+2. **A fork's BODY edge resets its commit.** A re-entry (a loop's next
+   iteration, a `+` hub iterating back to the body start) is a FRESH
+   alternation, not a lower-priority alternative of the previous
+   iteration's exit. The alternatives within a body enter through the
+   body's own ε-children, never the stamped entry edge, so the reset is
+   invisible to them.
+
+3. **The step's give-back fires only on a PURE BODY member stepping and
+   drops only PURE EXIT members** of the fired fork. This separates the
+   two halves the old rule had merged: the exit-side continuation (the
+   skip path, the construct's successor) is what the give-back must kill
+   — `(?>a+)a`'s trailing `a` dies when the loop body steps — while the
+   body's own lower-priority alternatives survive the step and die at
+   closure time under rule 1 instead. A config carrying BOTH bits is a
+   re-entry (a new iteration past a previous exit); it neither fires nor
+   is dropped, which is what keeps `\X+\X`'s second `\X` alive beside
+   the first's re-iterations.
+
+The shape change that made the bounded possessive forms behave: **the
+bounded desugar's wrap now owns an EXIT hub.** The loop shapes
+(`x?+`, `x*+`, `x++`) stamp the fork's EXIT role on their own skip edges —
+the loop's exit is the construct's exit. The bounded desugar (`x{n}+`,
+`x{n,}+` n≥2, `x{n,m}+`) had no such edge: its copies and tail complete
+into the continuation through plain or inner-fork edges, so the
+continuation kept the wrap's BODY bit and the give-back could not drop it
+(`a{1,2}+a` on `"aa"` matched `[0,2)`, java fails). The wrap now mints an
+exit hub stamped with the fork's EXIT role — java's own desugar,
+`x{m,n}+` = `(?>x{m,n})`, the atomic group's shape. The BOUNDED_ZWE path
+(marked repeats over nullable-with-choice bodies) still lacks its exit
+stamps; the battery has no possessive-ZWE cell, and it is unchanged by
+this rule.
+
+Witnesses: the 26-cell fork probe (the ten defective cells above, the
+sixteen that were already right — `(?>a+)a`, `a?+a`, `a{1,2}+a`,
+`a{2,3}+a`, the nested `(?>(?:ab|a))+c`), the grapheme set
+(`\X+`, `\X\X`, `\X+\X`, `\X\X+`, `\X{2,}` over the cluster corpus), and
+the 130k-cell suite, both tiers. The `\X` atomic lowering itself —
+`Ast.Atomic` around `\X`'s translation in the parser — rides this rule
+(the fuzz triage's E1).
+
+**The 2026-12-06 short-burst pass: three defects the single-construct
+probes missed, found by a generative battery.** A 254 070-cell
+differential over the fork grammar itself — one to three constructs
+deep, give-back-sensitive bodies, continuations and inputs, both tiers,
+the stock JDK as the oracle (plain patterns: stock == patched) —
+exposed what the witness probe and the suite do not cover:
+
+1. **Tagged patterns lost the rule entirely.** TdfaFinalVariants'
+   register rebuild (`transitionRegops`, both the single- and
+   multi-valued paths) rewrote each config as
+   `new Config(state, newRegs, h, l, mask, pri)` — dropping `forkArr`.
+   Tagless patterns return before that code, so every TAGLESS fork cell
+   passed while every pattern with a capture ran the rule on zeroed
+   bits: `((?>ab|a))b` on "abab" matched `[0,2)` where java fails. All
+   26 witnesses are tagless; the closure was right and the kernel was
+   wrong — the registered DFA state silently carried bit-free configs.
+2. **Possessive quantifiers over resolvable bodies were silently
+   plain.** `Resolve.Frame.resume` rebuilds a Repeat whose body changed,
+   carrying `min/max/greedy/quantifiedCapture` — but not `possessive`.
+   A literal body does not change under meaning resolution (`a++`
+   worked); a class body does (`[ab]` resolves to ranges), so
+   `[ab]++a`, `(?:[ab])++a`, `\d++a`, `[b]++a`, `[ab]{1,2}+a`,
+   `[ab]{0,2}+a` all ran as plain greedy loops — a long-standing bug
+   that owned most of the 2 240 differing cells the battery measured on
+   the pre-E1 base.
+3. **The give-back fired on stepping, not completion.** For possessive
+   LOOPS the exit-after-k dies when iteration k+1 COMPLETES (java's
+   backtracker semantics), not when a body member steps:
+   `(?:(?>[ab])a)++b` on "aab" — iteration 2's atomic steps 'b', the
+   iteration then fails mid-way, and java's `[0,3)` match rides exactly
+   the exit the step-time fire would have dropped. The loop shapes now
+   stamp their back edges ITERATE (a third role) and the closure fires
+   the give-back at that crossing — killing the fork's pure-exit
+   configs minted before it, with a stack watermark protecting the
+   sibling skip child the same hub crossing mints. STAR_PLAIN's initial
+   entry routes through the shared hub (the topology the capture/reset
+   semantics need), so its enter edge carries a fourth role, ENTER, and
+   suppresses the fire for the iterate crossing that follows in the
+   same closure — an entry is not a completion. Non-loop forks (atomic
+   groups, QUEST bodies, the bounded wrap) keep the step-time fire:
+   their exit continuations exist only after a completion, so a
+   stepping body member means the construct is still eating.
+
+Measured, same battery both sides: 2 240 → 296 differing cells (3 456
+fixed). The 56 that remain are NEWLY-RUNNING cells — 42 of them crashed
+the base outright on `(?>[class])` shapes (the Resolve Atomic defect
+fixed with this change set), 5 ran non-possessive — none regressed from
+a working base. They sit at the boundary below.
+
+## The boundary: the exit's accept can precede the iteration's completion
+
+`(?:(?>[ab])[ab])++a` on "abab": java's exit-after-1 dies because
+iteration 2 completes (position 4) — but the exit's continuation
+accepts at position 3, one step EARLIER in the pike model, and the DFA
+reports the match before the completing iteration's fire can kill it.
+The symmetric family, `(?:(?>[ab])a)++b` on "aab", needs the opposite:
+the exit lives because the iteration fails mid-way. Both are decided by
+the iteration's FULL outcome — future knowledge. Every compile-time-only
+rule trades one family for the other: the step-time fire kills the
+mid-way exits; the completion fire reports the early accepts. The
+runner would need deferred-accept state to be exact — runtime state the
+#195 compile-time-only design excludes. The 56-cell residue is this
+boundary, recorded here; it is engine-row material, not a fork-rule
+defect to fix in place.
 
 ## Known defect: Resolve cannot rebuild an Atomic
 
@@ -151,4 +261,6 @@ starts on symbols its exit also accepts.
 changed falls into the cast, so these throw `ClassCastException` at compile
 time on both tiers: `(?>ab|[a])`, `(?>a|[ab])`, `(?>\r\n|[\r\n])`. The fix
 is the missing branch (`new Ast.Atomic(resolved[0])`) and an audit of the
-other child-carrying node kinds the resolver frames.
+other child-carrying node kinds the resolver frames. **Fixed 2026-12-06**
+with the same change set as the commit-on-exit rule: the branch is in, and
+the three cells compile and match on both tiers.

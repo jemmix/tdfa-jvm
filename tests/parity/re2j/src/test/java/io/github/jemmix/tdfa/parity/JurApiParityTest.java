@@ -1178,11 +1178,42 @@ class JurApiParityTest {
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void possessiveQuantifiersMirrorTheJdk(RegexEngineFactory f) {
         // Never give back: the quantifier ate what the continuation needed.
+        // The bounded {min,max}+ shapes ride the possessive wrap's exit hub
+        // (x{m,n}+ == (?>x{m,n}), the atomic shape) so the give-back sees
+        // their continuations too.
         JurOracle.assertSameFind("a++a", "aa", f);
         JurOracle.assertSameFind("a*+a", "aa", f);
         JurOracle.assertSameFind("a*+a", "b", f);
         JurOracle.assertSameFind("a?+a", "a", f);
         JurOracle.assertSameFind("a{1,2}+a", "aa", f);
+        JurOracle.assertSameFind("a{2,3}+a", "aaa", f);
+        // The generative fork-grammar battery (docs/atomic-groups.md, the
+        // 2026-12-06 short-burst pass) — three compositional defects the
+        // single-construct cells above cannot see:
+        // (1) the possessive flag rides Resolve's Repeat rebuild (class and
+        //     group bodies resolve; literal bodies never do, which is why
+        //     only these shapes were silently plain):
+        JurOracle.assertSameFind("[ab]++a", "aa", f);
+        JurOracle.assertSameFind("[b]++a", "ab", f);
+        JurOracle.assertSameFind("(?:[ab])++a", "aa", f);
+        JurOracle.assertSameFind("[ab]*+a", "aa", f);
+        JurOracle.assertSameFind("[ab]{1,2}+a", "aa", f);
+        JurOracle.assertSameFind("[ab]{0,2}+b", "b", f);
+        JurOracle.assertSameFind("\\d++\\d", "11", f);
+        // (2) the fork bits ride the register rebuild in TdfaFinalVariants —
+        //     a capture anywhere in the pattern makes the compile tagged,
+        //     and the rebuilt configs must keep forkArr or the rule runs on
+        //     zeroed bits (tagless patterns return before that code):
+        JurOracle.assertSameFind("((?>ab|a))b", "abab", f);
+        JurOracle.assertSameFind("((?>ab|a))c", "ac", f);
+        // (3) the loop give-back fires on iteration COMPLETION (the ITERATE
+        //     crossing), not on a body member stepping — iteration 2's
+        //     atomic steps 'b' but fails mid-way, and java's match rides
+        //     the exit; and STAR_PLAIN's shared-hub entry must not fire
+        //     (the ENTER suppression):
+        JurOracle.assertSameFind("(?:(?>[ab])a)++b", "aab", f);
+        JurOracle.assertSameFind("a*b*+a", "aa", f);
+        JurOracle.assertSameFind("a*b*+a", "ab", f);
         // Pass-through: no give-back required, the possessive form agrees.
         JurOracle.assertSameFind("a*+b", "aaab", f);
         JurOracle.assertSameFind("a?+b", "b", f);

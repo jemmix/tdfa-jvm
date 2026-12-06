@@ -654,8 +654,15 @@ public final class Tnfa {
             // possessive fork roles for this construct (0 = none — fork 0's
             // BODY role is 0, so the frames carry the ENCODED roles and the
             // stamping sites pass them through forkEps, whose +1 storage
-            // keeps 0 = unstamped)
+            // keeps 0 = unstamped). The encoding: (forkId << 2) | rank —
+            // rank 0 = BODY (entry), 1 = EXIT (skip/hub), 2 = ITERATE (the
+            // loop's back edge: an iteration completed — the closure's
+            // give-back fires there); the ITERATE stamps add | 2 at the
+            // stamping site.
             int forkBody, forkExit;
+            // WRAP_FORK: the bounded desugar's exit hub (-1 = the loop shapes,
+            // whose skip edges already carry the fork's EXIT role)
+            int exitHub = -1;
             int zweDone; // completed units
             int zweUnits; // total units (mandatory + optional + the {n,} plus tail)
             int zweMandatory; // mandatory split units
@@ -743,7 +750,7 @@ public final class Tnfa {
                         if (possessiveForks >= 12) {
                             throw new PatternSyntaxException("too many atomic/possessive forks (max 12 per pattern)");
                         }
-                        int fb = possessiveForks << 1;
+                        int fb = possessiveForks << 2;
                         f.kind = BuildFrame.ATOMIC;
                         f.node = ((Ast.Atomic) e).body;
                         f.forkBody = fb;
@@ -769,19 +776,35 @@ public final class Tnfa {
                         if (possessiveForks >= 12) {
                             throw new PatternSyntaxException("too many possessive quantifiers (max 12 per pattern)");
                         }
-                        f.forkBody = possessiveForks << 1;
+                        f.forkBody = possessiveForks << 2;
                         f.forkExit = f.forkBody | 1;
                         possessiveForks++;
                         // The entry wrap: the construct's FIRST body iteration is
                         // entered directly (no hub crossing), so its alternation
                         // paths would carry no fork bits and escape the rule.
-                        // Wrapping the entry stamps BODY on everything below;
-                        // every EXIT edge RESETS the fork's bits (leaving the
-                        // fork is committing out), so exit paths stay clean.
+                        // Wrapping the entry stamps BODY on everything below.
+                        // The loop shapes (e?+, e*+, e++) stamp the fork's EXIT
+                        // role on their own skip edges — the loop's exit IS the
+                        // construct's exit. The bounded desugar ({n}, {n,} n>=2,
+                        // {n,m}) has no such edge: its copies and tail complete
+                        // into the continuation through plain or inner-fork
+                        // edges, so the wrap owns the EXIT HUB as well — java's
+                        // own desugar, x{m,n}+ == (?>x{m,n}), the atomic shape.
+                        // The continuation crosses the hub's EXIT edge and
+                        // carries the fork's exit bit, which the step's
+                        // give-back can drop (a{1,2}+a on "aa" would otherwise
+                        // match [0,2) where java fails).
+                        boolean loop = (min == 0 && (max == 1 || max == Integer.MAX_VALUE || max == 0))
+                            || (min == 1 && max == Integer.MAX_VALUE);
+                        if (!loop && !r.zeroWidthExit) {
+                            f.exitHub = fresh();
+                        }
                         BuildFrame wf = new BuildFrame();
                         wf.kind = BuildFrame.WRAP_FORK;
                         wf.forkBody = f.forkBody;
+                        wf.forkExit = f.forkExit;
                         wf.entryTo = f.entryTo;
+                        wf.exitHub = f.exitHub;
                         frames.push();
                         stack.push(wf);
                     }
@@ -946,10 +969,14 @@ public final class Tnfa {
                         cf.ch.add(tail);
                     }
                     cf.idx = cf.ch.size() - 1;
-                    cf.entryTo = f.entryTo;
+                    // The possessive bounded wrap's exit hub: the copies and
+                    // the tail complete INTO the hub; the WRAP_FORK resume
+                    // stamps its edge to the continuation with the fork's
+                    // EXIT role (the atomic shape — see the possessive branch).
+                    cf.entryTo = f.exitHub >= 0 ? f.exitHub : f.entryTo;
                     frames.push();
                     stack.push(cf);
-                    pushNode(stack, cf.ch.get(cf.idx), f.entryTo);
+                    pushNode(stack, cf.ch.get(cf.idx), cf.entryTo);
                     continue;
                 }
                 if (f.kind == BuildFrame.CONCAT) {
@@ -1005,6 +1032,15 @@ public final class Tnfa {
                 if (f.kind == BuildFrame.WRAP_FORK) {
                     int w = fresh();
                     forkEps(w, result, 1, f.forkBody);
+                    if (f.exitHub >= 0) {
+                        // The bounded desugar's exit hub: every completion path
+                        // of the wrapped construct arrives here and crosses one
+                        // EXIT-stamped edge into the continuation — x{m,n}+ is
+                        // (?>x{m,n}), the atomic shape. Without it the
+                        // continuation keeps the fork's BODY bit and the step's
+                        // give-back cannot drop it.
+                        forkEps(f.exitHub, f.entryTo, 1, f.forkExit);
+                    }
                     result = w;
                     frames.pop();
                     continue;
@@ -1038,7 +1074,7 @@ public final class Tnfa {
                     int hub = f.s;
                     boolean pfork = f.forkBody != 0 || f.forkExit != 0;
                     if (pfork) {
-                        forkEps(hub, bodyStart, f.bodyPri, f.forkBody); // iterate (no ntag; group already matched)
+                        forkEps(hub, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
                         forkEps(hub, f.entryTo, f.skipPri, f.forkExit); // or exit (no ntag)
                     } else {
                         eps(hub, bodyStart, f.bodyPri);
@@ -1064,7 +1100,17 @@ public final class Tnfa {
                     int bodyStart = result;
                     boolean pfork = f.forkBody != 0 || f.forkExit != 0;
                     if (pfork) {
-                        forkEps(f.s, f.hub, f.bodyPri, f.forkBody); // enter the loop (greedy) / skip (lazy)
+                        // ENTER (rank 3): the initial entry ROUTES THROUGH the
+                        // shared hub (the topology the capture/reset semantics
+                        // need — the re2j loop() shape, see the star comment
+                        // above), so the hub's ITERATE edge is crossed at the
+                        // FIRST body entry too. The rank tells the closure this
+                        // crossing is an entry, not a completed iteration: the
+                        // iterate-fire is suppressed for the fork within this
+                        // closure (enteredNow). A hub config that arrived via
+                        // a symbol step — a genuine completion — sees no rank-3
+                        // crossing and fires.
+                        forkEps(f.s, f.hub, f.bodyPri, f.forkBody | 3); // enter the loop (greedy) / skip (lazy)
                     } else {
                         eps(f.s, f.hub, f.bodyPri);
                     }
@@ -1075,7 +1121,7 @@ public final class Tnfa {
                         eps(f.s, skipFromStart, f.skipPri);
                     }
                     if (pfork) {
-                        forkEps(f.hub, bodyStart, f.bodyPri, f.forkBody); // iterate (no ntag; group already matched)
+                        forkEps(f.hub, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
                         forkEps(f.hub, f.entryTo, f.skipPri, f.forkExit); // or exit
                     } else {
                         eps(f.hub, bodyStart, f.bodyPri);
@@ -1095,7 +1141,7 @@ public final class Tnfa {
                     }
                     boolean pfork = f.forkBody != 0 || f.forkExit != 0;
                     if (pfork) {
-                        forkEps(f.s, bodyStart, f.bodyPri, f.forkBody);
+                        forkEps(f.s, bodyStart, f.bodyPri, f.forkBody | 2);
                         forkEps(f.s, f.entryTo, f.skipPri, f.forkExit);
                     } else {
                         eps(f.s, bodyStart, f.bodyPri);

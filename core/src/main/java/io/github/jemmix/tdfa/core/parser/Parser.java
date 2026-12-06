@@ -1922,7 +1922,15 @@ public final class Parser {
             }
             prefixed.add(a);
         }
-        return new Ast.Alt(prefixed);
+        // E1: the cluster is ATOMIC — java's \X is one node that never
+        // gives back its tail, so the alternation is wrapped in (?>…).
+        // This was blocked on the fork rule's first-step commit (the
+        // record's defect: \X's alternatives share first symbols — CRLF
+        // and a lone CR, an RI pair and a lone RI — and the rule killed
+        // the lower-priority one before it could complete). The commit
+        // now fires on the body's completion (the exit pops in the
+        // closure), so the wrap is sound.
+        return new Ast.Atomic(new Ast.Alt(prefixed));
     }
 
     /** A gcb/incb table, or null when the provider does not carry the name. */
