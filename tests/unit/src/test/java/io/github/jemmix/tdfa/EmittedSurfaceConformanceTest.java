@@ -1,5 +1,6 @@
 package io.github.jemmix.tdfa;
 
+import io.github.jemmix.tdfa.asm.DelegateEngineBase;
 import io.github.jemmix.tdfa.core.compile.PatternMatcher;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.dfa.MatchHolder;
@@ -107,6 +108,17 @@ class EmittedSurfaceConformanceTest {
         hookM(TdfaRunner.class, "appendVal", int.class, int.class, TagTree.class);
         hookM(TdfaRunner.class, "fromOutOfBounds", int.class, int.class);
         hookF(TdfaRunner.class, "ADAPTIVE_PREFILTER_AFTER");
+    }
+
+    @Test
+    void delegateBaseHooks() {
+        // DelegateEngineBase: the generated classes' superclass. The emitted
+        // <init>s link its constructor by descriptor (INVOKESPECIAL BASE
+        // <init>(Tdfa)), and the surviving INLINED cold fallbacks read its
+        // runner field by name (GETFIELD BASE) — the same linkage the
+        // runner's own members get, so the same manifest rule applies.
+        hookC(DelegateEngineBase.class, Tdfa.class);
+        hookF(DelegateEngineBase.class, "runner");
     }
 
     @Test

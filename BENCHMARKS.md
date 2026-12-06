@@ -160,7 +160,8 @@ engine pinned to one commit — holds its ratios to jur and to re2j within
 jur, re2j and reggie alike this time; for this library ~20 %). The corpus
 is unchanged since 2026-08-18. What changed is this library's
 match-time code — 168 commits touch it between the September artifact and
-#206. Where it went is unattributed; the windows to bisect are next.
+#206. Where it went is unattributed; the windows to bisect are next — the
+answer is recorded one section down.
 
 ### Where the slowdown could have happened
 
@@ -184,6 +185,27 @@ match-time code — 168 commits touch it between the September artifact and
   assertion family (#189), and `usePattern` on the ASM tier (#190). After
   it: the compile-time fork rules (#195, #200, #202) and the grapheme
   family (#196, #197).
+
+### Where it actually went (2026-12-06, closed)
+
+Same-day, same-harness endpoint pairs (QuickBench's compile rows drift
+with the environment — the same #172 commit read **+28 %** against its
+own month-old baseline — so only fresh-vs-fresh pairs carry signal)
+plus a per-stage probe over 20 K compiles attributed the reproducible
+part: **the ENGINE stage, 136 → 215 µs (#172 → main)** — emission,
+classload, verification of the generated engine class, which the
+region/bounds delegates (#181–#197) had taken 1348 → 2044 bytes.
+Landing: [`docs/generated-engine-base.md`](docs/generated-engine-base.md)
+— the cold forwarding family moved to a shared `DelegateEngineBase`
+superclass (delegate-mode classfiles 2044 → 368 bytes), plus #224's
+word-gate constant-first reordering. ENGINE 215 → 50 µs, total ASM
+compile 595 → 375 µs — under the #172 baseline. QuickBench cells vs
+pre-fix main: compile.asm −11 %, compile.re2j −13 %, compile.vm −47 %;
+the anchored short-input cell −58 %. The scan-corpus ratio drift
+(unicode wide-class rows — the QuickBench scan rows and an isolated
+Latin-1 probe show no code delta; the corpus shapes need their own
+bisect) and the within-process rounds effect (§6) remain open,
+tracked in TODO.md.
 
 ## 4. Log-pipeline extraction — `LogExtractMacro` (200 k logfmt lines)
 

@@ -34,7 +34,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] \b{g} scans: boundary bitset rides the ladder ([design](docs/grapheme-scan-ladder.md))
 - [ ] \X compile cost: 15–40 ms after the atomic fix ([triage](docs/fuzz-jur-2026-11-25.md#f8-quantified-cluster-atoms-and-the-compile-budget))
 - [ ] Required-infix needle-set prefilter: decision record ([SafeRE comparison](docs/safere-comparison.md))
-- [ ] Investigate the slowdown: 33524959..41774d77 ([BENCHMARKS](BENCHMARKS.md#where-the-slowdown-could-have-happened))
 - [ ] Compile cost rises with JVM age: attribute ([BENCHMARKS](BENCHMARKS.md))
 
 ## Benchmarks
