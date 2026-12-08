@@ -513,7 +513,12 @@ final class TdfaMaterializer {
                 throw new PatternTooLargeException("tdfa: state " + s + " needs " + k
                     + " range entries — exceeds the 16-bit rangeCount packing (pattern too large)");
             }
-            flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0);
+            // Meta: bit 0 accept, bits 1-16 rangeCount, bit 17 E7's
+            // cut-reject-accept (the \X cluster's exit accepts — the
+            // runner's region walk rejects them at a cut when the cluster
+            // continues into the cut code point).
+            flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0)
+                | (det.cutRejectAccept != null && det.cutRejectAccept.get(s) ? (1 << 17) : 0);
             flat.finalOpsOff[s] = finalOpsOff;
             if (sb.finalOpsVariants != null && isAccept) {
                 finalVariantState[s] = true;

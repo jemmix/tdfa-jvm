@@ -58,6 +58,14 @@ final class DeterminizedDfa {
      */
     final boolean pikeCutMatters;
     /**
+     * E7: accepting states marked cut-reject — their accept configs carry a
+     * cutReject fork's EXIT bit (the {@code \X} cluster's exits). The
+     * materializer sets stateMeta bit 17 on these; the runner's region walk
+     * rejects such accepts at a region-end cut when the cluster continues
+     * into the cut code point (java's XGrapheme fail-whole).
+     */
+    final BitSet cutRejectAccept;
+    /**
      * Size of the register universe at the end of determinization (the
      * global nextReg counter); the register optimization's initial count.
      */
@@ -72,7 +80,7 @@ final class DeterminizedDfa {
     final boolean wholeSideComplete;
 
     DeterminizedDfa(int stateCount, List<DfaStateBuilder> builders, BitSet accept, int[] entryMask, int[] acceptMask,
-        int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, int registerCount,
+        int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, BitSet cutRejectAccept, int registerCount,
         boolean wholeSideComplete) {
         this.stateCount = stateCount;
         this.builders = builders;
@@ -82,6 +90,7 @@ final class DeterminizedDfa {
         this.stopOnAcceptMask = stopOnAcceptMask;
         this.posFlagCells = posFlagCells;
         this.pikeCutMatters = pikeCutMatters;
+        this.cutRejectAccept = cutRejectAccept;
         this.registerCount = registerCount;
         this.wholeSideComplete = wholeSideComplete;
     }

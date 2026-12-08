@@ -990,7 +990,11 @@ public final class Tdfa {
     }
 
     /**
-     * Per-state packed metadata: accept bit + range count (see {@link #rangeCount}). Defensive copy.
+     * Per-state packed metadata: accept bit (0), range count (bits 1-16, see
+     * {@link #rangeCount}), and E7's cut-reject-accept mark (bit 17 —
+     * {@code TdfaRunner.CUT_REJECT_META}: an accept through a `\X` cluster's
+     * exit, which the region walk may reject at a region-end cut). Defensive
+     * copy.
      */
     @io.github.jemmix.tdfa.core.emit.EmittedSurface
     public int[] stateMeta() {

@@ -545,6 +545,13 @@ public final class Resolve {
                     : node instanceof Ast.Alt ? new Ast.Alt(ch)
                         : node instanceof Ast.Atomic ? new Ast.Atomic(resolved[0]) : new Ast.Repeat(resolved[0],
                             ((Ast.Repeat) node).min, ((Ast.Repeat) node).max, ((Ast.Repeat) node).greedy);
+                if (out instanceof Ast.Atomic) {
+                    // E7's mark rides the rebuild exactly as possessive does
+                    // on Repeat: the \X wrap's cut-reject semantics must not
+                    // rot when the resolver rebuilds the node over its
+                    // resolved children.
+                    ((Ast.Atomic) out).cutReject = ((Ast.Atomic) node).cutReject;
+                }
                 if (out instanceof Ast.Repeat) {
                     // carry the parser's structural facts onto the rebuild
                     // (a Repeat is rebuilt only when its body changed — a

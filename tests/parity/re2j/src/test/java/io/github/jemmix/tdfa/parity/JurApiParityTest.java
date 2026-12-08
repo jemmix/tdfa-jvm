@@ -441,6 +441,57 @@ class JurApiParityTest {
         JurOracle.assertSameCompileReject("[\\X]", f);
     }
 
+    /** E7 — the cluster-cut fail-whole rule
+     *  (docs/cluster-cut-by-region-end.md): a cluster containing a code
+     *  point the region end cuts never matches truncated; the search
+     *  restarts a unit later and the exposed low half is its own
+     *  (control-typed) cluster. The expectations are the PATCHED oracle's
+     *  (the vendored 0004/JDK-8394894 build) — pinned here as literals,
+     *  exactly like the other JDK-bug pins above: the stock JDK this
+     *  suite runs against still leaks the cut code point (the unpatched
+     *  XGrapheme matches [0,4) on the first cell, past the region). */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void clusterCutByRegionEndFailsWhole(RegexEngineFactory f) {
+        String man = "\uD83D\uDC68\uD83C\uDFFB"; // U+1F468 U+1F3FB
+        String men = "\uD83D\uDC68\u200D\uD83D\uDC69"; // U+1F468 ZWJ U+1F469
+        // The design record's five witnesses, both tiers, find-all.
+        cutExpect("\\X", "a" + man + "x", 0, 4, "[0..1)[2..3)", f);
+        cutExpect("\\X+", man, 0, 3, "[1..2)", f);
+        cutExpect("\\X", men, 0, 4, "[1..2)[2..3)", f);
+        cutExpect("\\X", men, 0, 5, "[0..5)", f);
+        cutExpect("\\X", "e\u0301x", 0, 2, "[0..2)", f);
+        // Restart compositions: the unit-stepped start, the cut code point
+        // that does NOT continue (a supplementary letter — the truncated
+        // cluster is then a legal boundary), and the GB11 cut.
+        cutExpect("\\X", man, 1, 3, "[1..2)", f);
+        cutExpect("\\X", "a" + man + "x", 1, 4, "[2..3)", f);
+        cutExpect("\\X", "a" + man + "x", 2, 4, "[2..3)", f);
+        cutExpect("\\X", "a" + man, 0, 3, "[0..1)[1..3)", f); // no cut inside the region: truncated is legal
+        cutExpect("\\Xx", "a" + man + "x", 0, 6, "[1..6)", f);
+        cutExpect("\\X\\X", man, 0, 3, "F", f);
+        cutExpect("\\X\\b{g}", man, 0, 3, "F", f);
+        cutExpect("\\X{2,}", man, 0, 3, "F", f);
+        cutExpect("\\X", "\u200D\uD83D\uDC68", 0, 2, "[0..1)", f);
+        cutExpect("\\X", "a\uD808\uDC00", 0, 2, "[0..1)", f);
+        // The attribution guard: a NON-\X accept at the very same cut
+        // position must be untouched by the rule.
+        cutExpect("a?", "a\uD83C\uDFFB", 0, 2, "[0..1)[1..1)[2..2)", f);
+        cutExpect("(?>a)", "a\uD83C\uDFFB", 0, 2, "[0..1)", f);
+    }
+
+    /** find-all over a region, both the engine and the literal expectation. */
+    private static void cutExpect(String p, String in, int from, int to, String expect, RegexEngineFactory f) {
+        PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile(p, 0, f).matcher(in);
+        m.region(from, to);
+        StringBuilder b = new StringBuilder();
+        while (m.find()) {
+            b.append('[').append(m.start()).append("..").append(m.end()).append(')');
+        }
+        assertThat(b.toString()).as("cluster-cut %s on \"%s\" region [%d,%d)", p, vis(in), from, to)
+            .isEqualTo(expect.equals("F") ? "" : expect);
+    }
+
     /** The re2j facade keeps its literal-brace reading (re2j's alphabet —
      *  pinned by the RE2J fuzz lane), and rejects {@code \X} like re2j. */
     @Test
