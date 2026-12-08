@@ -1834,6 +1834,13 @@ public final class Parser {
      * RAW: cluster identity is codepoint-exact, never case-folded.
      */
     private Ast graphemeClusterAtom() {
+        // E7: the runtime cluster check (graphemeBreakAtPos in the runner)
+        // needs the resolved tables on the artifact — resolve them here so
+        // they ride the parse/NFA/Tdfa chain for \X-only patterns too (the
+        // \b{g} clause was the only other setter).
+        if (graphemeTables == null) {
+            graphemeTables = resolveGraphemeTables();
+        }
         int[] control = tbl("gcb.Control");
         int[] cr = tbl("gcb.CR");
         int[] lf = tbl("gcb.LF");
@@ -1930,7 +1937,11 @@ public final class Parser {
         // the lower-priority one before it could complete). The commit
         // now fires on the body's completion (the exit pops in the
         // closure), so the wrap is sound.
-        return new Ast.Atomic(new Ast.Alt(prefixed));
+        // E7: cutReject marks the wrap — the cluster-cut fail-whole rule
+        // keys on this fork's exit accepts (see Ast.Atomic.cutReject).
+        Ast.Atomic cluster = new Ast.Atomic(new Ast.Alt(prefixed));
+        cluster.cutReject = true;
+        return cluster;
     }
 
     /** A gcb/incb table, or null when the provider does not carry the name. */

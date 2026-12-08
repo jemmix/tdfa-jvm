@@ -1,10 +1,9 @@
 # `\X` at a region end that cuts a pair — design record
 
 Item E7 of [the 2026-11-25 triage](fuzz-jur-2026-11-25.md#engine).
-Analysed 2026-12-01 against the patched oracle; **not implemented** —
-the fix needs an engine decision, set out below. Until then the fuzzer
-records these shapes as findings (hard, never skipped): three records in
-the 15-minute slice.
+Analysed 2026-12-01 against the patched oracle; **implemented 2026-12-08**
+(the design decision below). Until then the fuzzer recorded these shapes
+as findings (hard, never skipped): three records in the 15-minute slice.
 
 ## java's rule
 
@@ -102,7 +101,7 @@ state masks, the stop table, final-ops-by-mask), have the runner's
 in the ASM tier. E7's predicate then costs one bit — twice the cells —
 and today's artifacts shrink: a `\b{g}`-only artifact from 512 cells to
 128. An engine-wide change in the hottest tables; a design record of its
-own.
+own. **Not taken — still open for E9's flag work.**
 
 **B. The fork rule, plus a cut symbol.** Fix the fork rule (#215's
 defect), expose the cut high half at `to - 1` as a symbol whose class is
@@ -110,7 +109,72 @@ its full code point's, and add that symbol to `\X`'s tail class. An
 atomic `\X` then consumes it greedily, lands past `to`, and dies — and
 the fork drops the star's exit. This is the same fork-rule fix that F1
 (`\X` gives back its tail) and the possessive-quantifier bug need, so it
-lands three items at once.
+lands three items at once. **Taken in a hybrid form — see below.**
+
+## The landing (2026-12-08): B's mark, plus a position-local boundary check
+
+E1 landed the fork rule, and B's pure form was tried against it — and
+found insufficient on one point: the truncated cluster's ACCEPT is
+ε-immediate from the tail-star's exit. The fork's step-time give-back
+drops the exit's *stepping* (which is what `(?>a+)a` needs), but the
+accept lands in the kernel BEFORE any step: `\X+` on U+1F468 U+1F3FB,
+region `[0,3)`, records `[0,2)` at the position-2 kernel no step-time
+rule can reach. The retroactive kill (fire when iteration k+1 completes)
+is one step too late: the exit's continuation accepts one step BEFORE
+the completing iteration (the wall-time race the E1 record documents for
+possessive loops) — and in a static DFA the fired accept cannot be
+un-matched. So B alone cannot fail the cluster whole.
+
+What landed instead keeps B's compile-time half and replaces the
+runtime half with the same kind of position-local, stateless check
+`\b{g}` already is:
+
+1. **The compile-time mark** (B's "the fork drops the star's exit",
+   reinterpreted): the `\X` wrap's `Ast.Atomic` carries `cutReject`; the
+   fork it mints lands in `Tnfa.cutRejectForks`; the determinizer marks
+   every ACCEPTING state whose accept configs carry such a fork's EXIT
+   bit (the artifact's `stateMeta` bit 17 — the word already flows through
+   the whole chain, and the minimizer's signature includes it so marked
+   states never merge away). This is exactly the "the atom recognisable"
+   machinery E9's row called for, arriving early.
+2. **The position-local check** (the runner's region walk): an accept on
+   a marked state at `pos < to` is real only when `pos` is a
+   grapheme-cluster BOUNDARY — java's XGrapheme computes the cluster on
+   the full text (pairing the cut high half with the low one outside —
+   its `codePointAt` is unbounded) and fails the whole atom when the
+   boundary lands past `to`. The boundary sequence from the walk's start,
+   scanned forward with the limit `min(pos + 2, input.length)` (so the
+   code point AT `pos` decodes whole — a cut pair reads both halves),
+   from the last confirmed boundary (`gbPrev`, amortized one scan per
+   accept): a cut inside the cluster, a cut AT the accept, or an accept
+   before a GB11 continuation are all "not a boundary" and reject. The
+   walk then dies at the cut step (the seam), the search restarts one
+   unit later, and the exposed low half — CONTROL-typed in the tables,
+   like the high one, which the JDK probe confirmed is what java's
+   Grapheme does — is its own cluster. Non-`\X` accepts carry no mark and
+   are untouched: `a?` on "a" + a cut skin tone still matches `[0,1)`.
+3. **The scan's pair decode is input-bounded, not limit-bounded** —
+   java's `Grapheme.nextBoundary` reads a high surrogate at `to - 1` with
+   the low one outside, and the engine's `nextGraphemeBoundary` now pairs
+   the same way (the loop is still limit-bounded; the returned boundary
+   may exceed it). This fixed the `\X\b{g}` composition too: the
+   boundary's own scan was reading the cut high as a lone control and
+   reporting a false break.
+4. **The tables ride `\X`-only compiles**: the parser resolved
+   `GraphemeTables` only for `\b{g}`; `graphemeClusterAtom` now resolves
+   them too, so the artifact carries the runtime scan for every `\X`
+   pattern.
+
+Measured (the witness probe, both tiers, against the patched oracle via
+`--patch-module`): all five record witnesses, every restart composition,
+the GB11 cut, the non-continuing cut, and the attribution guards pass.
+The grapheme sweep (27 783 cells): 57 divergent cell keys removed, none
+introduced — the flag residue (E9) unchanged, as expected: the flags are
+the walk's probes, not the accepts. Suite cells pin the rule
+(`clusterCutByRegionEndFailsWhole`) with the patched oracle's literals —
+the stock JDK this suite runs against still leaks the cut code point
+(unpatched `XGrapheme` matches `[0,4)` on the first witness, past the
+region), so the cells are pinned like the other JDK-bug pins.
 
 ## End flags
 

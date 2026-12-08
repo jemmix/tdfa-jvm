@@ -138,6 +138,15 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     /** {@link #probeEndFlags} bit: more input could undo the result (see {@link RegexEngine#PROBE_REQUIRE_END}). */
     public static final int PROBE_REQUIRE_END = RegexEngine.PROBE_REQUIRE_END;
 
+    /** stateMeta bit 17: an E7 cut-reject-accept — an accepting state whose
+     *  accept configs carry a `\X` cluster fork's EXIT bit. The region walk
+     *  rejects such an accept at a position where the region end cuts a
+     *  surrogate pair and the cluster continues into the cut code point
+     *  (java's XGrapheme fail-whole; see graphemeBreakAtPos and
+     *  docs/cluster-cut-by-region-end.md). Bits 0 (accept) and 1-16
+     *  (rangeCount) are the rest of the word. */
+    static final int CUT_REJECT_META = 1 << 17;
+
     final int[] stateMeta;
     final int[] stateBase;
     final int[] ranges;
@@ -279,6 +288,18 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * flags — when false, positionFlags skips both word-class checks.
      */
     private final boolean needsWordFlags;
+    /**
+     * Whether any mask / cell consults the line-boundary flags (BEGIN_TEXT /
+     * END_TEXT, the {@code ^}/{@code $} family) — when false (word-gate-only
+     * patterns, the common word-scan shape), positionFlags skips both
+     * lineBegin/lineEnd computations. Same derivation rule as
+     * {@link #needsWordFlags}: the tables declare which bits they distinguish
+     * ({@code Tdfa.posFlagDeps}); a bit no cell reads is free to leave
+     * unset. Measured on the rebar words rows: the JDK terminator set's
+     * multi-char lookback per accept position was a top self-time frame for
+     * patterns with no line gate at all.
+     */
+    private final boolean needsLineFlags;
     /**
      * Whether any mask / cell consults {@code \G} (the previous-match base) —
      * such artifacts route every walk through the region-generalized generic
@@ -461,6 +482,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // Derived, not inferred: the tables themselves declare which posFlag bits
         // they distinguish (see Tdfa.posFlagDeps) — no per-consumer model to keep in sync.
         this.needsWordFlags = (tdfa.posFlagDeps() & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0;
+        this.needsLineFlags = (tdfa.posFlagDeps() & (Tnfa.BEGIN_TEXT | Tnfa.END_TEXT)) != 0;
         this.needsFinalEnd = (tdfa.posFlagDeps() & Tnfa.FINAL_END) != 0;
         this.needsPrevEnd = (tdfa.posFlagDeps() & Tnfa.PREV_MATCH_END) != 0;
         this.needsGraphBound = (tdfa.posFlagDeps() & Tnfa.GRAPH_BOUNDARY) != 0;
@@ -3260,7 +3282,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         GraphemeTables g = tdfa.graphemeTables();
         while (i < to) {
             char c0 = s.charAt(i);
-            int cp = Character.isHighSurrogate(c0) && i + 1 < to && Character.isLowSurrogate(s.charAt(i + 1))
+            // The pair decode is bounded by the INPUT's length, not the
+            // scan limit: a high surrogate at to-1 pairs with the low one
+            // outside — exactly java's Grapheme.nextBoundary (its
+            // unbounded codePointAt), which XGrapheme's cut rule and the
+            // \b{g} boundary both ride. The limit still bounds the LOOP:
+            // the last code point at to-1 is read whole, its cluster runs
+            // past the limit, and the returned boundary can exceed it.
+            int cp = Character.isHighSurrogate(c0) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))
                 ? Character.toCodePoint(c0, s.charAt(i + 1)) : c0;
             int w = cp > 0xFFFF ? 2 : 1;
             int cls = gbClass(g, cp);
@@ -3423,16 +3452,54 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             }
 
             int posFlags = -1;
+            // E7's boundary state: the last CONFIRMED cluster boundary at or
+            // before the current position (the walk start before the first
+            // confirm — java's nextBoundary's own fresh-state contract). Each
+            // accept check re-scans forward from it with the limit pos+2, so
+            // a pair the region cuts at pos decodes as its full code point —
+            // the boundary at pos is then evaluated with the cut code
+            // point's true class, never a limit-truncated lone half.
+            int gbPrev = startSearch;
             for (;; pos++) {
                 int meta = stateMeta[state];
                 if ((meta & 1) != 0) {
+                    // E7 (docs/cluster-cut-by-region-end.md): an accept through
+                    // a \X cluster's exit is real only when the accept position
+                    // is a grapheme-cluster boundary — java's XGrapheme
+                    // computes the cluster on the full text (pairing a cut
+                    // high half with the low one outside) and fails the whole
+                    // atom when its boundary lands past the region end, so a
+                    // truncated cluster never matches. The boundary sequence
+                    // from the walk's start is that scan's faithful
+                    // position-local form. A cut inside the cluster, a cut AT
+                    // the accept, or an accept before a GB11 continuation —
+                    // all are "not a boundary" and reject. Non-\X accepts
+                    // carry no mark and are untouched.
+                    boolean cutRejected = false;
+                    if ((meta & CUT_REJECT_META) != 0 && pos < to) {
+                        // The scan limit lets the code point AT pos decode
+                        // whole (a cut pair there reads both halves, java's
+                        // unbounded pairing); clamped to the input length —
+                        // pos+2 only matters at a cut, which by definition
+                        // ends inside the input.
+                        int scanLimit = Math.min(pos + 2, input.length());
+                        int b = nextGraphemeBoundary(input, gbPrev, scanLimit);
+                        while (b < pos) {
+                            gbPrev = b;
+                            b = nextGraphemeBoundary(input, b, scanLimit);
+                        }
+                        cutRejected = b != pos;
+                        if (!cutRejected) {
+                            gbPrev = pos;
+                        }
+                    }
                     final int[] fm = this.finalOpsByMask;
                     if (fm != null) {
                         if (posFlags < 0) {
                             posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                         }
                         int cell = fm[state * posCells + posFlags];
-                        if (cell >= 0) {
+                        if (cell >= 0 && !cutRejected) {
                             lastAcceptPos = pos;
                             haveAccept = true;
                             if (regs != null && cell != 0) {
@@ -3445,10 +3512,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     } else {
                         int acceptMask = stateAcceptMask[state];
                         if (acceptMask == 0) {
-                            lastAcceptPos = pos;
-                            haveAccept = true;
-                            if (regs != null) {
-                                applyFinalOps(state, regs, pos, tree);
+                            if (!cutRejected) {
+                                lastAcceptPos = pos;
+                                haveAccept = true;
+                                if (regs != null) {
+                                    applyFinalOps(state, regs, pos, tree);
+                                }
                             }
                             if (!whole && !longestMatch) {
                                 if (posFlags < 0) {
@@ -3462,7 +3531,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                             if (posFlags < 0) {
                                 posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                             }
-                            if ((posFlags & acceptMask) == acceptMask) {
+                            if ((posFlags & acceptMask) == acceptMask && !cutRejected) {
                                 lastAcceptPos = pos;
                                 haveAccept = true;
                                 if (regs != null) {
@@ -3727,11 +3796,13 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // of input — not even at position 0 of an EMPTY input ("Perl does
         // not match ^ at end of input even after newline"); the RE2 side
         // (axis set) keeps today's unconditional position-0 begin.
-        if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
-            flags |= Tnfa.BEGIN_TEXT;
-        }
-        if (pos == len || lineEnd(s, pos, len)) {
-            flags |= Tnfa.END_TEXT;
+        if (needsLineFlags) {
+            if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
+                flags |= Tnfa.BEGIN_TEXT;
+            }
+            if (pos == len || lineEnd(s, pos, len)) {
+                flags |= Tnfa.END_TEXT;
+            }
         }
         if (pos == 0) {
             flags |= Tnfa.ABS_BEGIN;
@@ -3765,11 +3836,13 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // of input — not even at position 0 of an EMPTY input ("Perl does
         // not match ^ at end of input even after newline"); the RE2 side
         // (axis set) keeps today's unconditional position-0 begin.
-        if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
-            flags |= Tnfa.BEGIN_TEXT;
-        }
-        if (pos == len || lineEnd(s, pos, len)) {
-            flags |= Tnfa.END_TEXT;
+        if (needsLineFlags) {
+            if ((emptyLastLine || pos < len) && (pos == 0 || lineBegin(s, pos, len))) {
+                flags |= Tnfa.BEGIN_TEXT;
+            }
+            if (pos == len || lineEnd(s, pos, len)) {
+                flags |= Tnfa.END_TEXT;
+            }
         }
         if (pos == 0) {
             flags |= Tnfa.ABS_BEGIN;

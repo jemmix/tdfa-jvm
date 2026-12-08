@@ -288,6 +288,10 @@ final class TdfaCompiler {
     final List<Object> stateSeeds = new ArrayList<>();
 
     final BitSet accept = new BitSet();
+    /** E7: accepting states whose accept configs carry a cutReject fork's
+     *  exit bit (the \X cluster's exits) — see computeStateTables. Flows to
+     *  the materializer's stateMeta bit 17. */
+    final BitSet cutRejectAccept = new BitSet();
     final BitSet processed = new BitSet();
     /**
      * Primary-phase states where some live context's pike cut deleted
@@ -884,7 +888,7 @@ final class TdfaCompiler {
         int n = kernels.size();
         obs.stage(CompileObserver.Stage.DETERMINIZE, System.nanoTime() - tDet, n);
         return new DeterminizedDfa(n, builders, accept, tables.entryMask, tables.acceptMask, tables.stopOnAcceptMask,
-            posFlagCells, tables.pikeCutMatters, nextReg, wholeComplete);
+            posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, nextReg, wholeComplete);
     }
 
     /**
@@ -1513,6 +1517,15 @@ final class TdfaCompiler {
      */
     private StateTables computeStateTables() {
         int n = kernels.size();
+        // E7: the EXIT bits (2f+1) of the cutReject forks (the \X cluster
+        // wraps) — spread once; an accept config carrying any of them marks
+        // the accepting state (see the per-state loop).
+        int cutRejectExitBits = 0;
+        for (int f = 0; f < possessiveForks && f < 16; f++) {
+            if ((nfa.cutRejectForks & (1 << f)) != 0) {
+                cutRejectExitBits |= 2 << (2 * f);
+            }
+        }
         int[] stateEntryMask = new int[n];
         int[] stateAcceptMask = new int[n];
         // int[state * posFlagCells + posFlags] encodes 0 (stop) or NEVER_STOP
@@ -1548,6 +1561,20 @@ final class TdfaCompiler {
                 }
             }
             stateAcceptMask[s] = anyAccept ? acceptIntersect : 0;
+            if (anyAccept && cutRejectExitBits != 0) {
+                // E7: mark the accepting state when one of its ACCEPT
+                // configs carries a cutReject fork's EXIT bit — a \X
+                // cluster's exit. The runner rejects such an accept at a
+                // region-end cut when the cluster continues into the cut
+                // code point (java's XGrapheme fail-whole). The mark rides
+                // stateMeta bit 17 through the whole artifact chain.
+                for (int i = 0; i < cnt; i++) {
+                    if (k.stateAt(i) == nfa.accept && (k.forkAt(i) & cutRejectExitBits) != 0) {
+                        cutRejectAccept.set(s);
+                        break;
+                    }
+                }
+            }
             if (!longest && anyAccept) {
                 Object seed = stateSeeds.get(s);
                 if (debug) {
@@ -1566,7 +1593,7 @@ final class TdfaCompiler {
                 }
             }
         }
-        return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters);
+        return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters, cutRejectAccept);
     }
 
     /**
@@ -2613,12 +2640,17 @@ final class TdfaCompiler {
         final int[] acceptMask;
         final int[] stopOnAcceptMask;
         final boolean pikeCutMatters;
+        /** E7: accepting states marked cut-reject (the \X cluster's exit
+         *  accepts) — indexed by state id. */
+        final BitSet cutRejectAccept;
 
-        StateTables(int[] entryMask, int[] acceptMask, int[] stopOnAcceptMask, boolean pikeCutMatters) {
+        StateTables(int[] entryMask, int[] acceptMask, int[] stopOnAcceptMask, boolean pikeCutMatters,
+            BitSet cutRejectAccept) {
             this.entryMask = entryMask;
             this.acceptMask = acceptMask;
             this.stopOnAcceptMask = stopOnAcceptMask;
             this.pikeCutMatters = pikeCutMatters;
+            this.cutRejectAccept = cutRejectAccept;
         }
     }
 }

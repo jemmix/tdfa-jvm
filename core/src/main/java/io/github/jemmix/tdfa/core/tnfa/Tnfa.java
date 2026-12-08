@@ -72,6 +72,13 @@ public final class Tnfa {
     /** Possessive forks minted by this compile (≤ 16 — the closure's
      *  per-config fork bitset is an int, two bits per fork). */
     public final int possessiveForks;
+    /** E7: forks minted by cutReject Atomic wraps (the `\X` cluster). The
+     *  determinizer marks the artifact's ACCEPTING states whose accept
+     *  configs carry such a fork's EXIT bit (Tdfa stateMeta bit 17); the
+     *  runner rejects those accepts at a region-end cut when the cluster
+     *  continues into the cut code point — java's XGrapheme fail-whole
+     *  rule (docs/cluster-cut-by-region-end.md). */
+    public final int cutRejectForks;
     public final int[] symFrom, symTo;
     public final CharClass[] symClass;
     public final int start, accept;
@@ -216,11 +223,11 @@ public final class Tnfa {
     /** Fullest entry: the StartS-selection fact (see
      *  {@link #hasSupplementaryStarts}) rides beside the policy. */
     public Tnfa(int stateCount, int[] epsFrom, int[] epsTo, int[] epsPri, int[] epsTag, int[] epsEmptyMask,
-        int[] epsForkRole, int possessiveForks, int[] symFrom, int[] symTo, CharClass[] symClass, int start, int accept,
-        int tagCount, int groupCount, boolean multiline, boolean unicodeWordBoundary, int[] wordRanges,
-        GraphemeTables graphemeTables, Map<String, Integer> namedGroups, int[] fixedBase, int[] fixedOffset,
-        boolean[] dissolvedTags, boolean[] surfaceFinalTags, boolean multiValuedTags, Semantics semantics,
-        boolean hasSupplementaryStarts, boolean rootBeginAnchor) {
+        int[] epsForkRole, int possessiveForks, int cutRejectForks, int[] symFrom, int[] symTo, CharClass[] symClass,
+        int start, int accept, int tagCount, int groupCount, boolean multiline, boolean unicodeWordBoundary,
+        int[] wordRanges, GraphemeTables graphemeTables, Map<String, Integer> namedGroups, int[] fixedBase,
+        int[] fixedOffset, boolean[] dissolvedTags, boolean[] surfaceFinalTags, boolean multiValuedTags,
+        Semantics semantics, boolean hasSupplementaryStarts, boolean rootBeginAnchor) {
         this.stateCount = stateCount;
         this.epsFrom = epsFrom;
         this.epsTo = epsTo;
@@ -229,6 +236,7 @@ public final class Tnfa {
         this.epsEmptyMask = epsEmptyMask;
         this.epsForkRole = epsForkRole;
         this.possessiveForks = possessiveForks;
+        this.cutRejectForks = cutRejectForks;
         this.symFrom = symFrom;
         this.symTo = symTo;
         this.symClass = symClass;
@@ -551,6 +559,9 @@ public final class Tnfa {
          *  per possessive construct; ≤ 16 — the closure's per-config
          *  bitset is an int). */
         int possessiveForks;
+        /** E7: forks minted by cutReject Atomic wraps (the \X cluster) —
+         *  see Tnfa.cutRejectForks. */
+        int cutRejectForks;
         final List<int[]> syms = new ArrayList<>(); // [from, to]
         final List<CharClass> symClasses = new ArrayList<>();
         int counter = 0;
@@ -749,6 +760,11 @@ public final class Tnfa {
                         // The fork id mints here; the resume stamps the two edges.
                         if (possessiveForks >= 12) {
                             throw new PatternSyntaxException("too many atomic/possessive forks (max 12 per pattern)");
+                        }
+                        // E7: the \X wrap's fork joins cutRejectForks — the
+                        // determinizer marks its exit accepts (Ast.Atomic.cutReject).
+                        if (((Ast.Atomic) e).cutReject) {
+                            cutRejectForks |= 1 << possessiveForks;
                         }
                         int fb = possessiveForks << 2;
                         f.kind = BuildFrame.ATOMIC;
@@ -1611,9 +1627,9 @@ public final class Tnfa {
             int[] sFrom = syms.stream().mapToInt(a -> a[0]).toArray();
             int[] sTo = syms.stream().mapToInt(a -> a[1]).toArray();
             CharClass[] sClass = symClasses.toArray(new CharClass[0]);
-            return new Tnfa(counter, eFrom, eTo, ePri, eTag, eEmpty, eFork, possessiveForks, sFrom, sTo, sClass, start,
-                accept, tagCount, groupCount, multiline, unicodeWordBoundary, wordRanges, graphemeTables, namedGroups,
-                fixedBase, fixedOffset, dissolvedTags, surfaceFinalTags, multiValuedTags, semantics,
+            return new Tnfa(counter, eFrom, eTo, ePri, eTag, eEmpty, eFork, possessiveForks, cutRejectForks, sFrom, sTo,
+                sClass, start, accept, tagCount, groupCount, multiline, unicodeWordBoundary, wordRanges, graphemeTables,
+                namedGroups, fixedBase, fixedOffset, dissolvedTags, surfaceFinalTags, multiValuedTags, semantics,
                 hasSupplementaryStarts, rootBeginAnchor);
         }
     }

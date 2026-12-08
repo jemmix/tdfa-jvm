@@ -412,6 +412,14 @@ public abstract class Ast {
      *  shape). */
     public static final class Atomic extends Ast {
         public final Ast body;
+        /** E7's marking: this atomic is a `\X` cluster wrap, whose ACCEPTS
+         *  at a region-end cut must fail whole (java's XGrapheme rule — the
+         *  cluster containing a code point the region cuts never matches
+         *  truncated). The parser sets it on the grapheme wrap; the fork it
+         *  mints lands in Tnfa.cutRejectForks and the compiler marks the
+         *  artifact's accepting states (meta bit 17) for the runner's
+         *  position-local reject. */
+        public boolean cutReject;
 
         public Atomic(Ast body) {
             this.body = body;
