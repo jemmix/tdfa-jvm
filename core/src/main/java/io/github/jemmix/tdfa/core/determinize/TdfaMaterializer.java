@@ -516,9 +516,13 @@ final class TdfaMaterializer {
             // Meta: bit 0 accept, bits 1-16 rangeCount, bit 17 E7's
             // cut-reject-accept (the \X cluster's exit accepts — the
             // runner's region walk rejects them at a cut when the cluster
-            // continues into the cut code point).
+            // continues into the cut code point), bit 18 E9's
+            // cut-reject-internal (the \X cluster's CONSUMED states — the
+            // flag probes silence their end reads unless the region end
+            // cuts a pair at to-1).
             flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0)
-                | (det.cutRejectAccept != null && det.cutRejectAccept.get(s) ? (1 << 17) : 0);
+                | (det.cutRejectAccept != null && det.cutRejectAccept.get(s) ? (1 << 17) : 0)
+                | (det.cutRejectInternal != null && det.cutRejectInternal.get(s) ? (1 << 18) : 0);
             flat.finalOpsOff[s] = finalOpsOff;
             if (sb.finalOpsVariants != null && isAccept) {
                 finalVariantState[s] = true;

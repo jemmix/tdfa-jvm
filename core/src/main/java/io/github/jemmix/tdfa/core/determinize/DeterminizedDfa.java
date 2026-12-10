@@ -66,6 +66,15 @@ final class DeterminizedDfa {
      */
     final BitSet cutRejectAccept;
     /**
+     * E9: states with CONSUMED configs of a cutReject fork (a {@code \X}
+     * cluster's BODY bits outside the fork's entry zone) — the atom's
+     * post-entry states. The materializer sets stateMeta bit 18; the flag
+     * probes silence their end reads (java's {@code \X} is one node whose
+     * scan is capped at the region end — it does not probe past it the way
+     * a real loop like {@code a*} does; see the runner's readsPastEnd).
+     */
+    final BitSet cutRejectInternal;
+    /**
      * Size of the register universe at the end of determinization (the
      * global nextReg counter); the register optimization's initial count.
      */
@@ -80,8 +89,8 @@ final class DeterminizedDfa {
     final boolean wholeSideComplete;
 
     DeterminizedDfa(int stateCount, List<DfaStateBuilder> builders, BitSet accept, int[] entryMask, int[] acceptMask,
-        int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, BitSet cutRejectAccept, int registerCount,
-        boolean wholeSideComplete) {
+        int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, BitSet cutRejectAccept,
+        BitSet cutRejectInternal, int registerCount, boolean wholeSideComplete) {
         this.stateCount = stateCount;
         this.builders = builders;
         this.accept = accept;
@@ -91,6 +100,7 @@ final class DeterminizedDfa {
         this.posFlagCells = posFlagCells;
         this.pikeCutMatters = pikeCutMatters;
         this.cutRejectAccept = cutRejectAccept;
+        this.cutRejectInternal = cutRejectInternal;
         this.registerCount = registerCount;
         this.wholeSideComplete = wholeSideComplete;
     }

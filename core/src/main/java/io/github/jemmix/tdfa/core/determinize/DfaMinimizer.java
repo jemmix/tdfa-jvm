@@ -200,12 +200,14 @@ final class DfaMinimizer {
      * one that doesn't, whatever its pruned behavior).
      */
     SigKey attrSig(int s) {
-        int[] sig = new int[6 + attrExtra() + (wholeRanges != null ? 1 : 0)];
+        int[] sig = new int[7 + attrExtra() + (wholeRanges != null ? 1 : 0)];
         fillAttrs(sig, s, 0);
-        // E7: stateMeta bit 17 (the cut-reject-accept mark) — a marked
-        // accepting state must never merge with an unmarked one: the
-        // runner's cluster-cut reject keys on it.
+        // E7/E9: stateMeta bits 17/18 (the cut-reject marks) — a marked
+        // state must never merge with an unmarked one: the runner's
+        // cluster-cut reject and the flag probes' read silencing key on
+        // them.
         sig[5] = (stateMeta[s] >>> 17) & 1;
+        sig[6] = (stateMeta[s] >>> 18) & 1;
         if (wholeRanges != null) {
             sig[sig.length - 1] = wholeBase != null && wholeBase[s] >= 0 ? wholeCount[s] : 0;
         }
