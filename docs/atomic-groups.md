@@ -251,8 +251,13 @@ rule trades one family for the other: the step-time fire kills the
 mid-way exits; the completion fire reports the early accepts. The
 runner would need deferred-accept state to be exact — runtime state the
 #195 compile-time-only design excludes. The 56-cell residue is this
-boundary, recorded here; it is engine-row material, not a fork-rule
-defect to fix in place.
+boundary. **These 56 cells give answers that differ from the JDK** —
+open divergences. The claim that no compile-time-only rule resolves
+them is a design argument backed by the two-family trade-off above,
+not a proof; if it is ever wrong, or if the residue matters to a user,
+the fix is a runner change (deferred-accept state) that revisits the
+#195 constraint itself. Until then: they differ, they are counted, and
+the battery reproduces them.
 
 ## Known defect: Resolve cannot rebuild an Atomic
 

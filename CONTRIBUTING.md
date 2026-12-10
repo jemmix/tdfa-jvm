@@ -31,6 +31,19 @@ there. Short on process, long on bar.
   (README, `BENCHMARKS.md`, `TODO.md`) rather than papered over. Polish
   what's in scope; state plainly what isn't. Don't trade the demo's
   honesty for a feature.
+- **Call divergences divergences.** Where the engine's answer differs
+  from the reference (`java.util.regex` on the jur lane, re2j on the
+  re2j lane), say exactly that, with a reproducer and a count — in the
+  PR, the doc, and the commit message. Refusing to compile under the
+  budget is an acceptable edge; an answer that differs from the JDK is
+  a bug unless the JDK is wrong (and then the bug is *theirs*, recorded
+  with the patch and the upstream report). Effort-conserving moves —
+  landing the cheap half, deferring the rest — are fine; softening the
+  wording to make the remainder look smaller ("known behavior",
+  "measured", "recorded as a note" where the truth is "differs, count
+  N, reproducer X") is not. Keep the edges sharp and the wording
+  transparent; a status page's job is to make the residue impossible
+  to misread.
 
 ## Code style
 
