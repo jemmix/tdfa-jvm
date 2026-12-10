@@ -258,6 +258,47 @@ class JurApiParityTest {
         }
     }
 
+    /** E9 (docs/fuzz-jur-2026-11-25.md): java's `\X` is ONE node whose scan
+     *  is capped at the region end — the atom's own liveness reads nothing
+     *  there, where a REAL loop's greedy probing does set hitEnd (a* does,
+     *  \X does not — measured on the JDK). The atom's ENTRY at `to` keeps
+     *  its reads: entered with nothing to consume, java's node fails with
+     *  hitEnd. These cells pin the silencing's three shapes under regions,
+     *  both tiers, against the live (stock) JDK — the E9-relevant flag
+     *  behavior is unpatched there (0004 only changed the cut failure). */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void graphemeAtomEndReadsAreSilencedWhereJavaReadsNothing(RegexEngineFactory f) {
+        // A completed cluster at the region end: the capped scan — no
+        // hitEnd (a* in the same shape sets it: java's greedy probing).
+        e9Cell("\\X", "ab", 0, 2, false, f);
+        e9Cell("\\X", "a\u0301", 0, 2, false, f); // the cluster [0,2) IS the region
+        e9Cell("a*", "a", 0, 1, true, f); // the real loop's contrast: probes past to
+        e9Cell("a*", "ab", 0, 2, false, f); // the probe hits 'b' mid-region: no hitEnd
+        e9Cell("a*", "a\u0301", 0, 2, false, f); // the probe hits the mark mid-region
+        // The atom's ENTRY at to: nothing to consume — java's node fails
+        // with hitEnd.
+        e9Cell("\\X", "a", 1, 1, true, f); // the empty region at the input end
+        e9Cell("\\X\\X", "a", 0, 1, true, f); // the second atom entered at to
+        e9Cell("\\X\\X", "a\u0301", 0, 2, true, f);
+        // The mid-cluster death at the region end (the mark cut off): the
+        // capped scan succeeds truncated — the E7 boundary check rejects
+        // the span, and the flags agree with java.
+        e9Cell("\\X", "a\u0301", 0, 1, false, f);
+    }
+
+    private static void e9Cell(String p, String in, int from, int to, boolean expectHit, RegexEngineFactory f) {
+        Matcher jm = jur(p, in, 0);
+        jm.region(from, to);
+        PatternMatcher om = ours(p, in, f, 0);
+        om.region(from, to);
+        boolean jo = jm.lookingAt();
+        boolean oo = om.lookingAt();
+        assertThat(oo).as("lookingAt %s on \"%s\" [%d,%d)", p, vis(in), from, to).isEqualTo(jo);
+        assertThat(om.hitEnd()).as("hitEnd %s on \"%s\" [%d,%d)", p, vis(in), from, to).isEqualTo(jm.hitEnd())
+            .isEqualTo(expectHit);
+    }
+
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void hitEndUnderWholeMatchAndLookingAt(RegexEngineFactory f) {

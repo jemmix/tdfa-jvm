@@ -292,6 +292,13 @@ final class TdfaCompiler {
      *  exit bit (the \X cluster's exits) — see computeStateTables. Flows to
      *  the materializer's stateMeta bit 17. */
     final BitSet cutRejectAccept = new BitSet();
+    /** E9: states with CONSUMED configs of a cutReject fork (the \X
+     *  cluster's body bits, outside the fork's entry zone) — the atom's
+     *  post-entry states. Flows to stateMeta bit 18; the flag probes
+     *  silence their end reads (java's \X is one node whose scan is capped
+     *  at the region end — it does not probe past it the way a real loop
+     *  does). */
+    final BitSet cutRejectInternal = new BitSet();
     final BitSet processed = new BitSet();
     /**
      * Primary-phase states where some live context's pike cut deleted
@@ -888,7 +895,8 @@ final class TdfaCompiler {
         int n = kernels.size();
         obs.stage(CompileObserver.Stage.DETERMINIZE, System.nanoTime() - tDet, n);
         return new DeterminizedDfa(n, builders, accept, tables.entryMask, tables.acceptMask, tables.stopOnAcceptMask,
-            posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, nextReg, wholeComplete);
+            posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, tables.cutRejectInternal, nextReg,
+            wholeComplete);
     }
 
     /**
@@ -1519,11 +1527,16 @@ final class TdfaCompiler {
         int n = kernels.size();
         // E7: the EXIT bits (2f+1) of the cutReject forks (the \X cluster
         // wraps) — spread once; an accept config carrying any of them marks
-        // the accepting state (see the per-state loop).
+        // the accepting state (see the per-state loop). E9: the BODY bits
+        // (2f) — a config carrying one OUTSIDE its fork's entry zone has
+        // CONSUMED cluster code points; the state is marked so the flag
+        // probes can silence the atom's end reads.
         int cutRejectExitBits = 0;
+        int cutRejectBodyBits = 0;
         for (int f = 0; f < possessiveForks && f < 16; f++) {
             if ((nfa.cutRejectForks & (1 << f)) != 0) {
                 cutRejectExitBits |= 2 << (2 * f);
+                cutRejectBodyBits |= 1 << (2 * f);
             }
         }
         int[] stateEntryMask = new int[n];
@@ -1541,6 +1554,48 @@ final class TdfaCompiler {
             Arrays.fill(stateStopOnAcceptMask, NEVER_STOP);
         }
         boolean pikeCutMatters = false;
+        // E9: the per-fork ENTRY zones — the ε-closure (symbol-free) of the
+        // fork's rank-0 entry edge (the alternation head). A config carrying
+        // the fork's body bit INSIDE its zone is the atom's ENTRY (nothing
+        // consumed: java's XGrapheme at i needs its first code point, and
+        // entered at to that need sets hitEnd); OUTSIDE the zone it has
+        // CONSUMED, and java's capped scan means its liveness reads nothing
+        // at the region end (see the runner's readsPastEnd).
+        boolean[][] entryZone = null;
+        if (nfa.cutRejectForks != 0) {
+            entryZone = new boolean[possessiveForks][];
+            for (int f = 0; f < possessiveForks; f++) {
+                if ((nfa.cutRejectForks & (1 << f)) == 0) {
+                    continue;
+                }
+                int want = (f << 2) + 1; // rank 0 (the atom's entry edge) stored +1
+                int root = -1;
+                for (int e = 0; e < nfa.epsForkRole.length; e++) {
+                    if (nfa.epsForkRole[e] == want) {
+                        root = nfa.epsTo[e];
+                        break;
+                    }
+                }
+                if (root < 0) {
+                    continue;
+                }
+                boolean[] z = new boolean[nfa.stateCount];
+                ArrayDeque<Integer> q = new ArrayDeque<>();
+                z[root] = true;
+                q.push(root);
+                while (!q.isEmpty()) {
+                    int st = q.pop();
+                    for (int idx : epsOut[st]) {
+                        int t = nfa.epsTo[idx];
+                        if (!z[t]) {
+                            z[t] = true;
+                            q.push(t);
+                        }
+                    }
+                }
+                entryZone[f] = z;
+            }
+        }
         for (int s = 0; s < n; s++) {
             Kernel k = kernels.get(s);
             int cnt = k.size();
@@ -1575,6 +1630,48 @@ final class TdfaCompiler {
                     }
                 }
             }
+            if (entryZone != null) {
+                // E9: mark the state when any config carries a cutReject
+                // fork's body bit AND sits OUTSIDE that fork's entry zone —
+                // CONSUMED code points of a \X cluster — AND no other config
+                // of a cutReject fork sits INSIDE its zone (an atom's ENTRY —
+                // that atom needs its first code point, and at to java's node
+                // fails with hitEnd, so the state's reads must stand). java's
+                // \X is one node whose scan is capped at to: the atom's
+                // liveness reads nothing at the region end, where a real
+                // loop's (a*) does. The runner's flag probes silence these
+                // states' end reads (stateMeta bit 18), except when the
+                // region end CUTS a pair at to-1 — then every \X-internal
+                // state alive at to sits on the control path entered through
+                // the cut's lone high half, and java's XGrapheme fails
+                // exactly there.
+                boolean consumed = false;
+                boolean anyEntry = false;
+                for (int i = 0; i < cnt && !(consumed && anyEntry); i++) {
+                    int fa = k.forkAt(i);
+                    if ((fa & cutRejectBodyBits) == 0 && (fa & cutRejectExitBits) == 0) {
+                        continue;
+                    }
+                    int st = k.stateAt(i);
+                    for (int f = 0; f < possessiveForks; f++) {
+                        if ((nfa.cutRejectForks & (1 << f)) == 0) {
+                            continue;
+                        }
+                        boolean body = (fa & (1 << (2 * f))) != 0;
+                        if (!body) {
+                            continue;
+                        }
+                        if (entryZone[f] != null && entryZone[f][st]) {
+                            anyEntry = true; // this fork's ENTRY (unconsumed)
+                        } else {
+                            consumed = true; // this fork's cluster code consumed
+                        }
+                    }
+                }
+                if (consumed && !anyEntry) {
+                    cutRejectInternal.set(s);
+                }
+            }
             if (!longest && anyAccept) {
                 Object seed = stateSeeds.get(s);
                 if (debug) {
@@ -1593,7 +1690,8 @@ final class TdfaCompiler {
                 }
             }
         }
-        return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters, cutRejectAccept);
+        return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters, cutRejectAccept,
+            cutRejectInternal);
     }
 
     /**
@@ -2643,14 +2741,19 @@ final class TdfaCompiler {
         /** E7: accepting states marked cut-reject (the \X cluster's exit
          *  accepts) — indexed by state id. */
         final BitSet cutRejectAccept;
+        /** E9: states with CONSUMED configs of a cutReject fork (the \X
+         *  cluster's body bits outside the entry zone) — the atom's
+         *  post-entry states; the flag probes silence their end reads. */
+        final BitSet cutRejectInternal;
 
         StateTables(int[] entryMask, int[] acceptMask, int[] stopOnAcceptMask, boolean pikeCutMatters,
-            BitSet cutRejectAccept) {
+            BitSet cutRejectAccept, BitSet cutRejectInternal) {
             this.entryMask = entryMask;
             this.acceptMask = acceptMask;
             this.stopOnAcceptMask = stopOnAcceptMask;
             this.pikeCutMatters = pikeCutMatters;
             this.cutRejectAccept = cutRejectAccept;
+            this.cutRejectInternal = cutRejectInternal;
         }
     }
 }

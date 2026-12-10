@@ -147,6 +147,24 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  (rangeCount) are the rest of the word. */
     static final int CUT_REJECT_META = 1 << 17;
 
+    /** stateMeta bit 18: an E9 cut-reject-INTERNAL state — some config of
+     *  its kernel carries a `\X` cluster fork's BODY bit from OUTSIDE the
+     *  fork's entry zone (cluster code points CONSUMED; the atom's entry
+     *  configs leave the state unmarked). java's `\X` is one node whose
+     *  scan is capped at the region end: the atom's liveness there reads
+     *  nothing, where a REAL loop (a*, java's own greedy probing) sets
+     *  hitEnd — measured on the JDK over a cluster the region cuts: a*
+     *  reports hitEnd, a\p{M}* hitEnd, \X nothing. The flag probes silence
+     *  these states' end reads, except when the region end CUTS a pair at
+     *  to-1: then every \X-internal state alive at to sits on the control
+     *  path the scan entered through the cut's lone high half (no 2-unit
+     *  step can land at to when the pair occupies to-1..to, and no other
+     *  \X edge matches a lone high surrogate), and java's XGrapheme fails
+     *  exactly there — the unbounded pairing pushes its boundary past to
+     *  — hitEnd. The atom's ENTRY states (unmarked) keep their reads:
+     *  entered at to, java's node fails with hitEnd (the i < to check). */
+    static final int CUT_INTERNAL_META = 1 << 18;
+
     final int[] stateMeta;
     final int[] stateBase;
     final int[] ranges;
@@ -4154,8 +4172,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         }
         // Survived to the region end live (or accepted exactly at it
         // without the stop table ending the pursuit): java's greedy
-        // probe past the end.
-        if (!stoppedAtFinalAccept && pos >= to) {
+        // probe past the end. E9: not through a \X cluster's CONSUMED
+        // state unless the region end cuts a pair at to-1 — java's \X is
+        // one node whose scan is capped at to (the atom's tail wanting
+        // input is not java's greedy probing; a* does set it, \X does
+        // not — both measured). The atom's ENTRY states are unmarked and
+        // keep the rule: entered at to, java's node fails with hitEnd.
+        if (!stoppedAtFinalAccept && pos >= to
+            && ((stateMeta[state] & CUT_INTERNAL_META) == 0 || Alphabet.cutPairAt(input, to - 1, to))) {
             flags |= PROBE_HIT_END;
         }
         return flags;
@@ -4427,6 +4451,17 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  caller. */
     private boolean readsPastEnd(int state, CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo,
         int gBase, int gbO, boolean whole) {
+        if ((stateMeta[state] & CUT_INTERNAL_META) != 0 && !Alphabet.cutPairAt(input, to - 1, to)) {
+            // E9: a \X cluster's CONSUMED state (the entry states are
+            // unmarked and keep their reads). java's \X is one node whose
+            // scan is capped at to — the atom's liveness reads nothing at
+            // the region end (a real loop's would). The exception — a pair
+            // the region end cuts at to-1 — is handled by NOT silencing:
+            // every \X-internal state alive at to then sits on the control
+            // path through the cut's lone high half, where java's node
+            // fails (hitEnd). See CUT_INTERNAL_META's javadoc.
+            return false;
+        }
         if (acceptGate(state, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) >= 0) {
             return true;
         }
