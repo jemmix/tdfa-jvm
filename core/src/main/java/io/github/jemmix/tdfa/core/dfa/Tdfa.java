@@ -155,6 +155,22 @@ public final class Tdfa {
      */
     final boolean wholeSideComplete;
 
+    /**
+     * E9 (docs/fuzz-jur-2026-11-25.md): per-entry silencing flags, parallel
+     * to {@link #ranges} (one byte per 5-int entry; bit 0 set = the atom's
+     * own transition — every config that steps there is mid-cluster for a
+     * {@code \X}, so java's capped scan never reads past the region end on
+     * it — the flag probes skip it). Null when the pattern has no
+     * {@code \X}. Probe-only: the matching walks never consult it.
+     */
+    final byte[] rangeSil;
+    /**
+     * E9: the same flags over {@link #wholeRanges}. Null when no
+     * {@code \X} or no side table. For states without a whole list, the
+     * whole walk dispatches on {@link #ranges} and reads {@link #rangeSil}.
+     */
+    final byte[] wholeRangeSil;
+
     final boolean multiline;
     /**
      * The compile's {@link Semantics}, forwarded from the
@@ -344,7 +360,8 @@ public final class Tdfa {
         boolean unicodeWordBoundary, int[] wordRanges, GraphemeTables graphemeTables, int[] fixedBase,
         int[] fixedOffset, boolean pikeCutMatters, int[] wholeRanges, int[] wholeBase, int[] wholeCount,
         int[] wholeHiPrefix, boolean wholeSideComplete, boolean multiValued, Semantics semantics, int posFlagCells,
-        boolean hasSupplementaryStarts, boolean rootBeginAnchor, int[] gateOrder, int cyclicGates) {
+        boolean hasSupplementaryStarts, boolean rootBeginAnchor, int[] gateOrder, int cyclicGates, byte[] rangeSil,
+        byte[] wholeRangeSil) {
         this.tagCount = tagCount;
         this.groupCount = groupCount;
         this.namedGroups = namedGroups != null ? Collections.unmodifiableMap(namedGroups) : Collections.emptyMap();
@@ -376,6 +393,8 @@ public final class Tdfa {
         this.rootBeginAnchor = rootBeginAnchor;
         this.gateOrder = gateOrder;
         this.cyclicGates = cyclicGates;
+        this.rangeSil = rangeSil;
+        this.wholeRangeSil = wholeRangeSil;
         this.multiValued = multiValued;
         this.unicodeWordBoundary = unicodeWordBoundary;
         this.wordRanges = wordRanges;

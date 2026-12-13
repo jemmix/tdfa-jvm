@@ -101,7 +101,8 @@ state masks, the stop table, final-ops-by-mask), have the runner's
 in the ASM tier. E7's predicate then costs one bit — twice the cells —
 and today's artifacts shrink: a `\b{g}`-only artifact from 512 cells to
 128. An engine-wide change in the hottest tables; a design record of its
-own. **Not taken — still open for E9's flag work.**
+own. **Not taken — and not needed: E9's flag work landed without it (the
+per-entry silencing, 2026-12-13).**
 
 **B. The fork rule, plus a cut symbol.** Fix the fork rule (#215's
 defect), expose the cut high half at `to - 1` as a symbol whose class is
@@ -180,4 +181,6 @@ region), so the cells are pinned like the other JDK-bug pins.
 
 The patched `XGrapheme` sets `hitEnd` when it fails on a cut cluster.
 The engine's flags agree on the witnesses above; the flags under regions
-are the triage's P5 item in any case.
+were the triage's E9 item — landed 2026-12-13, the per-entry silencing
+([the record](fuzz-jur-2026-11-25.md#e9-refined-to-per-entry-silencing-2026-12-13)):
+0 flag cells at equal spans, both tiers, against the patched oracle.

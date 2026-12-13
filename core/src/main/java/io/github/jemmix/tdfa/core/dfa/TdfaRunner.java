@@ -294,6 +294,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  (see {@link Tdfa#cyclicGates}), which it credits unconditionally. */
     private final int[] gateOrder;
     private final int cyclicGates;
+    /** E9: per-entry silencing flags over {@link #ranges} (see
+     *  {@link Tdfa#rangeSil}) — null when the pattern has no {@code \X}. */
+    private final byte[] rangeSil;
+    /** E9: the same flags over {@link #wholeRanges}. */
+    private final byte[] wholeRangeSil;
     /**
      * Cells per state in the posFlags-indexed tables (see
      * {@link Tdfa#posFlagCells()}); runtime posFlags values stay below it.
@@ -518,6 +523,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         this.rootBeginAnchor = tdfa.rootBeginAnchor();
         this.gateOrder = tdfa.gateOrder;
         this.cyclicGates = tdfa.cyclicGates;
+        this.rangeSil = tdfa.rangeSil;
+        this.wholeRangeSil = tdfa.wholeRangeSil;
         this.wordBits = RunnerTables.buildWordBits(tdfa.unicodeWordBoundary ? tdfa.wordRanges : null);
         this.startBits =
             (literalNeedle == null && (tdfa.stateMeta[tdfa.startState] & 1) == 0) ? buildStartBits() : null;
@@ -4452,14 +4459,37 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     private boolean readsPastEnd(int state, CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo,
         int gBase, int gbO, boolean whole) {
         if ((stateMeta[state] & CUT_INTERNAL_META) != 0 && !Alphabet.cutPairAt(input, to - 1, to)) {
-            // E9: a \X cluster's CONSUMED state (the entry states are
-            // unmarked and keep their reads). java's \X is one node whose
-            // scan is capped at to — the atom's liveness reads nothing at
-            // the region end (a real loop's would). The exception — a pair
-            // the region end cuts at to-1 — is handled by NOT silencing:
-            // every \X-internal state alive at to then sits on the control
-            // path through the cut's lone high half, where java's node
-            // fails (hitEnd). See CUT_INTERNAL_META's javadoc.
+            // E9: a \X-cluster state (consumed configs, no ungated entry —
+            // see CUT_INTERNAL_META). java's \X is one node whose scan is
+            // capped at to: the ATOM's own accept at `to` reads nothing
+            // (skip the accept gate), and the atom's own transitions — the
+            // per-entry silenced flags — never read either. The pattern's
+            // continuation past the exit DOES read per its own node rules
+            // (a literal entered at to sets hitEnd; a gate holding lets
+            // its edge read), so those entries still count. The cut
+            // exception above keeps everything live: with the pair cut at
+            // to-1, every \X-internal state alive at to sits on the
+            // control path through the cut's lone high half, where java's
+            // node fails (hitEnd).
+            int[] bc = new int[2];
+            int[] rg = probeTableFor(state, whole, bc);
+            int base = bc[0];
+            int count = bc[1];
+            byte[] sil = rg == wholeRanges ? wholeRangeSil : rangeSil;
+            for (int i = 0; i < count; i++) {
+                int o = (base + i) * 5;
+                if (rg[o + 2] < 0) {
+                    continue;
+                }
+                if (sil != null && (sil[base + i] & 1) != 0) {
+                    continue; // the atom's own transition: the capped scan
+                }
+                int requiredMask = rg[o + 4];
+                if (requiredMask == 0
+                    || maskSatisfiedRgn(input, to, to, requiredMask, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+                    return true;
+                }
+            }
             return false;
         }
         if (acceptGate(state, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) >= 0) {
@@ -4469,10 +4499,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         int[] rg = probeTableFor(state, whole, bc);
         int base = bc[0];
         int count = bc[1];
+        byte[] sil = rg == wholeRanges ? wholeRangeSil : rangeSil;
         for (int i = 0; i < count; i++) {
             int o = (base + i) * 5;
             if (rg[o + 2] < 0) {
                 continue;
+            }
+            if (sil != null && (sil[base + i] & 1) != 0) {
+                continue; // E9: the \X atom's own transition — the capped scan never reads
             }
             int requiredMask = rg[o + 4];
             if (requiredMask == 0
@@ -4611,18 +4645,31 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         int base = bc[0];
         int count = bc[1];
         if (c <= 0xFFFF && Alphabet.cutPairAt(input, pos, to)) {
-            // A pair CUT by the region end: java's single-codepoint nodes
-            // read the FULL codepoint (across `to`), and their
-            // consumption-fits check fires hitEnd whatever the predicate
-            // said — but only when such a node exists on the path (an
-            // edge covering the pair). Unit-wise nodes (a slice literal)
-            // compare within `to` and die quietly — the lone-high decode
-            // matches no pair-covering edge below.
+            // A pair CUT by the region end: java's codepoint nodes read
+            // the FULL codepoint (across `to`) and their
+            // consumption-fits check fires hitEnd BEFORE the predicate
+            // runs — a rejecting class reads the pair all the same
+            // (`x\p{M}x` needs no \X at all; `\X\p{M}x` after a
+            // completed cluster). A codepoint node is any edge whose
+            // class reaches the supplementary planes (java compiles
+            // never-supplementary classes as BmpCharProperty — a
+            // unit-wise read that dies quietly at the cut, like a slice
+            // literal). The \X atom's own (silenced) entries keep the
+            // covering test alone: java's XGrapheme scan is capped, not
+            // a CharProperty crossing — it reads the pair only as the
+            // continuation class it would join (E7's shapes, measured).
             char h = input.charAt(pos);
             int pair = ((h - 0xD800) << 10) + (input.charAt(to) - 0xDC00) + 0x10000;
+            byte[] sil = rg == wholeRanges ? wholeRangeSil : rangeSil;
             for (int i = 0; i < count; i++) {
                 int o = (base + i) * 5;
-                if (rg[o + 2] < 0 || pair < rg[o] || pair > rg[o + 1]) {
+                if (rg[o + 2] < 0) {
+                    continue;
+                }
+                boolean covering = pair >= rg[o] && pair <= rg[o + 1];
+                boolean codePointNode = rg[o + 1] > 0xFFFF;
+                boolean silenced = sil != null && (sil[base + i] & 1) != 0;
+                if (!(covering || (codePointNode && !silenced))) {
                     continue;
                 }
                 int reqMask = rg[o + 4];

@@ -414,7 +414,8 @@ final class TdfaMaterializer {
         }
 
         // Second pass: allocate flat arrays and populate.
-        FlatDfa flat = new FlatDfa(n, totalRanges, totalWholeRanges, totalOpsSlots, det, nfa.tagCount, finalRegBase);
+        FlatDfa flat = new FlatDfa(n, totalRanges, totalWholeRanges, totalOpsSlots, det, nfa.tagCount, finalRegBase,
+            det.cutRejectInternal != null && !det.cutRejectInternal.isEmpty());
         int opsHead = 1; // next free slot in ops (slot 0 reserved)
         int rangesHead = 0; // next free slot in ranges (in units of 5 ints)
         int wholeHead = 0; // next free slot in wholeRanges (in units of 5 ints)
@@ -450,6 +451,9 @@ final class TdfaMaterializer {
                 }
                 flat.ranges[o + 3] = opsOff;
                 flat.ranges[o + 4] = r.requiredMask;
+                if (flat.rangeSil != null && r.silenced) {
+                    flat.rangeSil[rangesHead] = 1;
+                }
                 rangesHead++;
             }
             if (sb.wholeRanges != null && !sb.wholeRanges.isEmpty()) {
@@ -485,6 +489,9 @@ final class TdfaMaterializer {
                     }
                     flat.wholeRanges[o + 3] = wholeOpsOff;
                     flat.wholeRanges[o + 4] = r.requiredMask;
+                    if (flat.wholeRangeSil != null && r.silenced) {
+                        flat.wholeRangeSil[wholeHead] = 1;
+                    }
                     wholeHead++;
                 }
             }
@@ -604,9 +611,10 @@ final class TdfaMaterializer {
         if (minimizeEnabled && n > 1 && n <= minimizeMaxStates) {
             int[] partition;
             try {
-                DfaMinimizer m = new DfaMinimizer(n, flat.meta, flat.base, flat.finalOpsOff, flat.ranges, flat.ops,
-                    flat.entryMask, flat.acceptMask, flat.stopOnAcceptMask, flat.finalOpsByMask, flat.wholeBase,
-                    flat.wholeCount, flat.wholeRanges, longest, flat.posFlagCells, meter);
+                DfaMinimizer m =
+                    new DfaMinimizer(n, flat.meta, flat.base, flat.finalOpsOff, flat.ranges, flat.ops, flat.entryMask,
+                        flat.acceptMask, flat.stopOnAcceptMask, flat.finalOpsByMask, flat.wholeBase, flat.wholeCount,
+                        flat.wholeRanges, flat.rangeSil, flat.wholeRangeSil, longest, flat.posFlagCells, meter);
                 partition = m.computePartition();
             } catch (PatternTooLargeException overBudget) {
                 obs.note("minimize", "skipped (compute budget)");
@@ -678,6 +686,10 @@ final class TdfaMaterializer {
         int[] minWholeBase = flat.wholeRanges != null ? new int[newN] : null;
         int[] minWholeCount = flat.wholeRanges != null ? new int[newN] : null;
         int[] minWholeRanges = newTotalWholeRanges > 0 ? new int[newTotalWholeRanges * 5] : null;
+        // E9: the per-entry silencing flags remap alongside their tables.
+        byte[] minRangeSil = flat.rangeSil != null ? new byte[newTotalRanges] : null;
+        byte[] minWholeRangeSil =
+            flat.wholeRangeSil != null && newTotalWholeRanges > 0 ? new byte[newTotalWholeRanges] : null;
         if (minWholeBase != null) {
             Arrays.fill(minWholeBase, -1);
         }
@@ -707,6 +719,9 @@ final class TdfaMaterializer {
                 minRanges[no + 2] = (t == -1) ? -1 : partition[t];
                 minRanges[no + 3] = flat.ranges[o + 3];
                 minRanges[no + 4] = flat.ranges[o + 4];
+                if (minRangeSil != null && flat.rangeSil != null && flat.rangeSil[base + i] != 0) {
+                    minRangeSil[minRangesHead] = 1;
+                }
                 minRangesHead++;
             }
             if (minWholeRanges != null && flat.wholeBase != null && flat.wholeBase[r] >= 0) {
@@ -722,6 +737,9 @@ final class TdfaMaterializer {
                     minWholeRanges[no + 2] = (t == -1) ? -1 : partition[t];
                     minWholeRanges[no + 3] = flat.wholeRanges[o + 3];
                     minWholeRanges[no + 4] = flat.wholeRanges[o + 4];
+                    if (minWholeRangeSil != null && flat.wholeRangeSil != null && flat.wholeRangeSil[wbase + i] != 0) {
+                        minWholeRangeSil[minWholeHead] = 1;
+                    }
                     minWholeHead++;
                 }
             }
@@ -737,10 +755,12 @@ final class TdfaMaterializer {
         flat.acceptMask = minAcceptMask;
         flat.stopOnAcceptMask = minStopMask;
         flat.ranges = minRanges;
+        flat.rangeSil = minRangeSil != null ? minRangeSil : flat.rangeSil;
         flat.finalOpsByMask = minFinalOpsByMask;
         flat.wholeBase = minWholeBase != null ? minWholeBase : flat.wholeBase;
         flat.wholeCount = minWholeCount != null ? minWholeCount : flat.wholeCount;
         flat.wholeRanges = minWholeRanges != null ? minWholeRanges : flat.wholeRanges;
+        flat.wholeRangeSil = minWholeRangeSil != null ? minWholeRangeSil : flat.wholeRangeSil;
     }
 
     // ========================= artifact assembly =========================
@@ -898,7 +918,8 @@ final class TdfaMaterializer {
             nfa.wordRanges, nfa.graphemeTables, fixed ? nfa.fixedBase : null, fixed ? nfa.fixedOffset : null,
             flat.pikeCutMatters, flat.wholeRanges, flat.wholeBase, flat.wholeCount, flat.wholeHiPrefix,
             flat.wholeSideComplete, nfa.multiValuedTags, nfa.semantics, flat.posFlagCells, nfa.hasSupplementaryStarts,
-            nfa.rootBeginAnchor, gateOrder == null ? null : gateOrder.order, gateOrder == null ? 0 : gateOrder.cyclic);
+            nfa.rootBeginAnchor, gateOrder == null ? null : gateOrder.order, gateOrder == null ? 0 : gateOrder.cyclic,
+            flat.rangeSil, flat.wholeRangeSil);
     }
 
     /**
@@ -942,6 +963,13 @@ final class TdfaMaterializer {
          */
         int[] ranges;
         /**
+         * E9: per-entry silencing flags, parallel to {@link #ranges} (one
+         * byte per 5-int entry): bit 0 set = the atom's own transition
+         * (every stepping config mid-cluster for a {@code \X}) — the flag
+         * probes skip it (java's capped scan). Null when no {@code \X}.
+         */
+        byte[] rangeSil;
+        /**
          * Partial-whole side table (null when the compile never fired the
          * pike cut on any state or the side was abandoned): 5 ints per
          * entry like {@link #ranges}, holding the UNCUT whole-walk
@@ -949,6 +977,11 @@ final class TdfaMaterializer {
          * uncut targets; uncut contexts mirror {@link #ranges}).
          */
         int[] wholeRanges;
+        /**
+         * E9: per-entry silencing flags, parallel to {@link #wholeRanges}.
+         * Null when no {@code \X} or no side table.
+         */
+        byte[] wholeRangeSil;
         /**
          * [state] → base index into wholeRanges, or -1 (the whole walk
          * then dispatches on {@link #ranges}, which is the exact uncut
@@ -997,13 +1030,18 @@ final class TdfaMaterializer {
         int finalRegBase;
 
         FlatDfa(int stateCount, int totalRanges, int totalWholeRanges, int totalOpsSlots, DeterminizedDfa det,
-            int tagCount, int finalRegBase) {
+            int tagCount, int finalRegBase, boolean anyCutReject) {
             this.stateCount = stateCount;
             this.meta = new int[stateCount];
             this.base = new int[stateCount];
             this.finalOpsOff = new int[stateCount];
             this.ranges = new int[totalRanges * 5];
             this.wholeRanges = totalWholeRanges > 0 ? new int[totalWholeRanges * 5] : null;
+            // E9: per-entry silencing flags, parallel to ranges/wholeRanges —
+            // allocated only when the pattern has a \X (null otherwise; the
+            // flag is then trivially false everywhere).
+            this.rangeSil = anyCutReject ? new byte[totalRanges] : null;
+            this.wholeRangeSil = anyCutReject && totalWholeRanges > 0 ? new byte[totalWholeRanges] : null;
             this.wholeBase = new int[stateCount];
             this.wholeCount = new int[stateCount];
             Arrays.fill(this.wholeBase, -1);
