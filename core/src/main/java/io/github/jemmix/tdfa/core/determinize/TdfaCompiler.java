@@ -211,6 +211,12 @@ final class TdfaCompiler {
      *  {@code (?:(?>[ab])a)++b} on "aab"). Non-loop forks (atomic groups,
      *  QUEST bodies, the bounded wrap) keep the step-time fire. */
     int loopForks;
+    /** E9: per cutReject fork, the ε-closure of its rank-0 entry edge —
+     *  the {@code \X} alternation head (see the constructor). A config
+     *  carrying the fork's body bit INSIDE the zone is the atom's ENTRY
+     *  (unconsumed); OUTSIDE it the config is mid-cluster (consumed). Null
+     *  when the pattern has no {@code \X}. */
+    private final boolean[][] cutEntryZone;
     /**
      * Number of distinct active edge sets.
      */
@@ -436,6 +442,47 @@ final class TdfaCompiler {
             if (role >= 0 && (role & 3) == 2) {
                 this.loopForks |= 1 << (role >>> 2);
             }
+        }
+        // E9: the per-fork ENTRY zones — the ε-closure (symbol-free) of each
+        // cutReject fork's rank-0 entry edge (the \X alternation head),
+        // computed once here. Two consumers: computeStateTables' state mark
+        // (bit 18: the atom's post-entry configs) and allStepInternal (the
+        // per-TRANSITION silencing flag — the atom's own edges).
+        if (nfa.cutRejectForks != 0) {
+            this.cutEntryZone = new boolean[possessiveForks][];
+            for (int f = 0; f < possessiveForks; f++) {
+                if ((nfa.cutRejectForks & (1 << f)) == 0) {
+                    continue;
+                }
+                int want = (f << 2) + 1; // rank 0 (the atom's entry edge) stored +1
+                int root = -1;
+                for (int e = 0; e < nfa.epsForkRole.length; e++) {
+                    if (nfa.epsForkRole[e] == want) {
+                        root = nfa.epsTo[e];
+                        break;
+                    }
+                }
+                if (root < 0) {
+                    continue;
+                }
+                boolean[] z = new boolean[nfa.stateCount];
+                ArrayDeque<Integer> q = new ArrayDeque<>();
+                z[root] = true;
+                q.push(root);
+                while (!q.isEmpty()) {
+                    int st = q.pop();
+                    for (int idx : epsOut[st]) {
+                        int t = nfa.epsTo[idx];
+                        if (!z[t]) {
+                            z[t] = true;
+                            q.push(t);
+                        }
+                    }
+                }
+                this.cutEntryZone[f] = z;
+            }
+        } else {
+            this.cutEntryZone = null;
         }
     }
 
@@ -1062,10 +1109,13 @@ final class TdfaCompiler {
                     int rangeLo = breakpoints[bi];
                     int rangeHi = breakpoints[bi + 1] - 1;
                     int setId = activeSetId[bi];
+                    // E9: the whole-side entry's silencing flag — the source
+                    // list this sweep steps (uncut for cut contexts).
+                    boolean sil = allStepInternal(ctx.cut ? ctx.uncut : ctx.configs, rangeActiveEdges[bi]);
                     if (done[setId]) {
                         TdfaStateIndex.AddResult ar = perSet[setId];
                         if (ar != null) {
-                            addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask);
+                            addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, sil);
                         }
                         continue;
                     }
@@ -1091,7 +1141,7 @@ final class TdfaCompiler {
                     }
                     perSet[setId] = ar;
                     res[setId] = ar.targetId;
-                    addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask);
+                    addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, sil);
                 }
             }
             emitWholeDeadMarkers(sid, ctxs, setResU);
@@ -1282,17 +1332,22 @@ final class TdfaCompiler {
                 int rangeLo = breakpoints[bi];
                 int rangeHi = breakpoints[bi + 1] - 1;
                 int setId = activeSetId[bi];
+                // E9: the per-entry silencing flags for this (context, cell)
+                // — the pruned walk steps ctx.configs, the whole-side step
+                // the uncut list (identical unless this context cut).
+                boolean silP = allStepInternal(ctx.configs, rangeActiveEdges[bi]);
+                boolean silW = ctx.cut ? allStepInternal(ctx.uncut, rangeActiveEdges[bi]) : silP;
                 if (perSetDone[setId]) {
                     TdfaStateIndex.AddResult ar = perSet[setId];
                     if (ar != null) {
-                        if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask)) {
+                        if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, silP)) {
                             chargeRange();
                         }
                     }
                     if (perSetU != null) {
                         TdfaStateIndex.AddResult arU = perSetU[setId];
                         if (arU != null) {
-                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask);
+                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, silW);
                         }
                     }
                     continue;
@@ -1310,7 +1365,7 @@ final class TdfaCompiler {
                         perSetU[setId] = arU;
                         setResU[setId] = arU == null ? -1 : arU.targetId;
                         if (arU != null) {
-                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask);
+                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, silW);
                         }
                     }
                     continue;
@@ -1327,7 +1382,7 @@ final class TdfaCompiler {
                     System.err.println("[tdfa] state " + sid + " on '" + (char) rangeLo + "' (" + rangeLo + ") -> "
                         + ar.targetId + " ops.len=" + ops.length + " mask=" + ctx.orMask);
                 }
-                if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask)) {
+                if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, silP)) {
                     chargeRange();
                 }
                 if (!processed.get(ar.targetId)) {
@@ -1340,7 +1395,7 @@ final class TdfaCompiler {
                     perSetU[setId] = arU;
                     setResU[setId] = arU == null ? -1 : arU.targetId;
                     if (arU != null) {
-                        addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask);
+                        addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, silW);
                     }
                 }
             }
@@ -1403,12 +1458,17 @@ final class TdfaCompiler {
         }
     }
 
+    private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask) {
+        return addWhole(sid, lo, hi, target, ops, requiredMask, false);
+    }
+
     /**
      * Record one whole-list entry, charging the side table against the
      * compile RAM budget. Returns false (and abandons the side) when the
-     * charge would exceed it.
+     * charge would exceed it. The E9 silenced flag rides like the pruned
+     * one (see {@link #allStepInternal}).
      */
-    private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask) {
+    private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask, boolean silenced) {
         if (wholeAbandoned) {
             return false;
         }
@@ -1420,11 +1480,47 @@ final class TdfaCompiler {
         if (wholeList == null) {
             return false;
         }
-        boolean fresh = DfaStateBuilder.addRange(wholeList, lo, hi, target, ops, requiredMask);
+        boolean fresh = DfaStateBuilder.addRange(wholeList, lo, hi, target, ops, requiredMask, silenced);
         if (fresh) {
             boxedRangeBytes += BudgetWeights.RANGE_BOXED_BYTES;
         }
         return fresh;
+    }
+
+    /**
+     * E9 (docs/fuzz-jur-2026-11-25.md): would EVERY config that steps on
+     * the active edges be mid-cluster for a {@code \X} (carrying a
+     * cutReject fork's body bit from OUTSIDE that fork's entry zone)? Such
+     * a transition is the atom's own continuation, and java's {@code \X}
+     * is one node whose scan is capped at the region end — the flag probes
+     * never count it as an end read. An ENTRY-zone config (the atom
+     * entered, nothing consumed — java's {@code i < to} check sets hitEnd)
+     * or a non-{@code \X} config (the pattern's continuation — its own
+     * node rules) makes the entry read. Pure function of (configs, edges):
+     * the per-set dedup and the slow path agree.
+     */
+    private boolean allStepInternal(List<Config> configs, long[] activeEdges) {
+        if (cutEntryZone == null) {
+            return false;
+        }
+        for (Config c : configs) {
+            for (int idx : symOut[c.state]) {
+                if ((activeEdges[idx >> 6] & (1L << (idx & 63))) == 0) {
+                    continue;
+                }
+                boolean internal = false;
+                for (int f = 0; f < possessiveForks && !internal; f++) {
+                    if ((nfa.cutRejectForks & (1 << f)) != 0 && (c.forkArr & (1 << (2 * f))) != 0
+                        && (cutEntryZone[f] == null || !cutEntryZone[f][c.state])) {
+                        internal = true; // mid-cluster (consumed) for this fork
+                    }
+                }
+                if (!internal) {
+                    return false; // an entry-zone or non-\X source steps: the entry reads
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -1554,48 +1650,9 @@ final class TdfaCompiler {
             Arrays.fill(stateStopOnAcceptMask, NEVER_STOP);
         }
         boolean pikeCutMatters = false;
-        // E9: the per-fork ENTRY zones — the ε-closure (symbol-free) of the
-        // fork's rank-0 entry edge (the alternation head). A config carrying
-        // the fork's body bit INSIDE its zone is the atom's ENTRY (nothing
-        // consumed: java's XGrapheme at i needs its first code point, and
-        // entered at to that need sets hitEnd); OUTSIDE the zone it has
-        // CONSUMED, and java's capped scan means its liveness reads nothing
-        // at the region end (see the runner's readsPastEnd).
-        boolean[][] entryZone = null;
-        if (nfa.cutRejectForks != 0) {
-            entryZone = new boolean[possessiveForks][];
-            for (int f = 0; f < possessiveForks; f++) {
-                if ((nfa.cutRejectForks & (1 << f)) == 0) {
-                    continue;
-                }
-                int want = (f << 2) + 1; // rank 0 (the atom's entry edge) stored +1
-                int root = -1;
-                for (int e = 0; e < nfa.epsForkRole.length; e++) {
-                    if (nfa.epsForkRole[e] == want) {
-                        root = nfa.epsTo[e];
-                        break;
-                    }
-                }
-                if (root < 0) {
-                    continue;
-                }
-                boolean[] z = new boolean[nfa.stateCount];
-                ArrayDeque<Integer> q = new ArrayDeque<>();
-                z[root] = true;
-                q.push(root);
-                while (!q.isEmpty()) {
-                    int st = q.pop();
-                    for (int idx : epsOut[st]) {
-                        int t = nfa.epsTo[idx];
-                        if (!z[t]) {
-                            z[t] = true;
-                            q.push(t);
-                        }
-                    }
-                }
-                entryZone[f] = z;
-            }
-        }
+        // E9: the state mark uses the constructor's cutEntryZone (the
+        // per-fork entry zones — see cutEntryZone's javadoc).
+        boolean[][] entryZone = cutEntryZone;
         for (int s = 0; s < n; s++) {
             Kernel k = kernels.get(s);
             int cnt = k.size();
@@ -1634,22 +1691,25 @@ final class TdfaCompiler {
                 // E9: mark the state when any config carries a cutReject
                 // fork's body bit AND sits OUTSIDE that fork's entry zone —
                 // CONSUMED code points of a \X cluster — AND no other config
-                // of a cutReject fork sits INSIDE its zone (an atom's ENTRY —
-                // that atom needs its first code point, and at to java's node
-                // fails with hitEnd, so the state's reads must stand). java's
-                // \X is one node whose scan is capped at to: the atom's
-                // liveness reads nothing at the region end, where a real
-                // loop's (a*) does. The runner's flag probes silence these
-                // states' end reads (stateMeta bit 18), except when the
-                // region end CUTS a pair at to-1 — then every \X-internal
-                // state alive at to sits on the control path entered through
-                // the cut's lone high half, and java's XGrapheme fails
-                // exactly there.
+                // of a cutReject fork sits INSIDE its zone WITHOUT an
+                // assertion mask (an UNGATED atom's ENTRY — that atom needs
+                // its first code point, and entered at to java's node fails
+                // with hitEnd, so the state's reads must stand). A GATED
+                // entry defers to its gate: the gate failing means java's
+                // walk died before the atom and reads nothing (marking the
+                // state is right); the gate holding means the atom is
+                // entered and its check applies — the per-TRANSITION flag
+                // (allStepInternal) keeps that entry's edge live. The mark
+                // itself silences the state's accept gate and drives the
+                // success half's survival rule; the entries are silenced
+                // individually. java's \X is one node whose scan is capped
+                // at to: the atom's liveness reads nothing at the region
+                // end, where a real loop's (a*) does.
                 boolean consumed = false;
-                boolean anyEntry = false;
-                for (int i = 0; i < cnt && !(consumed && anyEntry); i++) {
+                boolean anyUngatedEntry = false;
+                for (int i = 0; i < cnt && !(consumed && anyUngatedEntry); i++) {
                     int fa = k.forkAt(i);
-                    if ((fa & cutRejectBodyBits) == 0 && (fa & cutRejectExitBits) == 0) {
+                    if ((fa & cutRejectBodyBits) == 0) {
                         continue;
                     }
                     int st = k.stateAt(i);
@@ -1657,18 +1717,19 @@ final class TdfaCompiler {
                         if ((nfa.cutRejectForks & (1 << f)) == 0) {
                             continue;
                         }
-                        boolean body = (fa & (1 << (2 * f))) != 0;
-                        if (!body) {
+                        if ((fa & (1 << (2 * f))) == 0) {
                             continue;
                         }
                         if (entryZone[f] != null && entryZone[f][st]) {
-                            anyEntry = true; // this fork's ENTRY (unconsumed)
+                            if (k.maskAt(i) == 0) {
+                                anyUngatedEntry = true; // this fork's ENTRY, ungated
+                            }
                         } else {
                             consumed = true; // this fork's cluster code consumed
                         }
                     }
                 }
-                if (consumed && !anyEntry) {
+                if (consumed && !anyUngatedEntry) {
                     cutRejectInternal.set(s);
                 }
             }

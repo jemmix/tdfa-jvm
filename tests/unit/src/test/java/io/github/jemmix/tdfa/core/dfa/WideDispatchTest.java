@@ -177,7 +177,7 @@ class WideDispatchTest {
         return new Tdfa(0, 0, Map.of(), 0, 0, 0, stateCount, stateMeta, stateBase, new int[stateCount], null, ranges,
             new int[]{0}, entryHiPrefix, new int[stateCount], new int[stateCount], false, null, null, false, false,
             null, null, null, null, false, null, null, null, null, false, false, Semantics.of(), 64, false, false, null,
-            0);
+            0, null, null);
     }
 
     /** Boundary blocks: entries starting/stopping mid-block, one-codepoint

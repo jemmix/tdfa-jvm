@@ -263,9 +263,12 @@ class JurApiParityTest {
      *  there, where a REAL loop's greedy probing does set hitEnd (a* does,
      *  \X does not — measured on the JDK). The atom's ENTRY at `to` keeps
      *  its reads: entered with nothing to consume, java's node fails with
-     *  hitEnd. These cells pin the silencing's three shapes under regions,
-     *  both tiers, against the live (stock) JDK — the E9-relevant flag
-     *  behavior is unpatched there (0004 only changed the cut failure). */
+     *  hitEnd. The silencing is per-TRANSITION (the atom's own mid-cluster
+     *  steps only), so the pattern's continuation past the cluster exit
+     *  keeps its own node reads — the \Xx family below pins that. These
+     *  cells pin the silencing's shapes under regions, both tiers, against
+     *  the live (stock) JDK — the E9-relevant flag behavior is unpatched
+     *  there (0004 only changed the cut failure). */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void graphemeAtomEndReadsAreSilencedWhereJavaReadsNothing(RegexEngineFactory f) {
@@ -285,6 +288,22 @@ class JurApiParityTest {
         // capped scan succeeds truncated — the E7 boundary check rejects
         // the span, and the flags agree with java.
         e9Cell("\\X", "a\u0301", 0, 1, false, f);
+        // The \Xx-continuation family: the silencing is PER-TRANSITION (the
+        // atom's own mid-cluster steps only) — the pattern's continuation
+        // past the exit keeps its node reads. The first E9 cut's
+        // state-level mark silenced whole kernels and killed these (835
+        // cells: \Xx, \Xb, \X., \X[ab]x, \X\p{M}x, \X\Xx, \Xab, \Xy — a
+        // regression the probes' pattern list missed); these cells pin the
+        // family permanently: a literal/class entered at to after a
+        // completed cluster sets hitEnd exactly where java does.
+        e9Cell("\\Xx", "ab", 0, 1, true, f); // the regression witness: jdk H-, engine -- before the fix
+        e9Cell("\\Xb", "ab", 0, 1, true, f);
+        e9Cell("\\Xab", "ab", 0, 1, true, f);
+        e9Cell("\\X\\Xx", "a", 0, 1, true, f); // the second atom entered at to, then x
+        e9Cell("\\X[ab]x", "ab", 1, 1, true, f);
+        e9Cell("\\X\\p{M}x", "a\u0301", 0, 2, true, f);
+        e9Cell("\\Xx", "ab", 0, 2, false, f); // the literal read 'b' mid-region: quiet fail
+        e9Cell("\\Xy", "ab", 0, 2, false, f);
     }
 
     private static void e9Cell(String p, String in, int from, int to, boolean expectHit, RegexEngineFactory f) {
@@ -297,6 +316,32 @@ class JurApiParityTest {
         assertThat(oo).as("lookingAt %s on \"%s\" [%d,%d)", p, vis(in), from, to).isEqualTo(jo);
         assertThat(om.hitEnd()).as("hitEnd %s on \"%s\" [%d,%d)", p, vis(in), from, to).isEqualTo(jm.hitEnd())
             .isEqualTo(expectHit);
+    }
+
+    /** java's {@code CharProperty.match} reads the FULL codepoint at a
+     *  pair the region end cuts (high at {@code to-1}, low at {@code to})
+     *  and its consumption-fits check fires {@code hitEnd} BEFORE the
+     *  predicate runs — a rejecting class reads the pair all the same
+     *  ({@code x\p{M}x} needs no {@code \X} at all). Never-supplementary
+     *  classes compile to {@code BmpCharProperty} — a unit-wise read that
+     *  dies quietly at the cut ({@code \Xx}'s literal). The {@code \X}
+     *  atom's own capped scan reads nothing there either (E9). Measured on
+     *  the live JDK; stock behavior (the patches touch only spans and the
+     *  XGrapheme cut failure). */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void codePointClassAtCutPairSetsHitEndWhereUnitNodesDieQuietly(RegexEngineFactory f) {
+        String cut = "x\uD83D\uDC4D"; // 'x' then a pair the region end cuts at [0,2)
+        e9Cell("x\\p{M}x", cut, 0, 2, true, f); // the class rejects the pair: the READ still fires
+        e9Cell("x\\p{M}", cut, 0, 2, true, f);
+        e9Cell("\\p{M}x", cut, 1, 2, true, f); // entered ON the cut high half
+        e9Cell("\\X\\p{M}x", cut, 0, 2, true, f); // after a completed cluster: same node rule
+        e9Cell("\\X\\p{M}", cut, 0, 2, true, f);
+        e9Cell("\\X.", cut, 0, 2, true, f); // the dot covers the pair: fires either way
+        e9Cell("\\X[\\x{1F600}]", cut, 0, 2, true, f); // supplementary member, not the pair: the READ fires
+        e9Cell("\\Xx", cut, 0, 2, false, f); // the unit literal: quiet death at the cut
+        e9Cell("xa", cut, 0, 2, false, f); // no \X at all, no crossing
+        e9Cell("\\X", cut, 0, 2, false, f); // the atom's capped scan: E9's own rule
     }
 
     @ParameterizedTest

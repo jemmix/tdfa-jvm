@@ -18,7 +18,9 @@ import java.util.Map;
  *       (behavioral attributes that affect runtime control flow);</li>
  *   <li>Same final-ops content (capture effects on accept);</li>
  *   <li>For every input range, transitions go to equivalent states with
- *       bit-identical transition-ops content.</li>
+ *       bit-identical transition-ops content (and, when the pattern has a
+ *       {@code \X}, the same E9 per-entry silencing flag — the flag
+ *       probes are readers of the merged state too).</li>
  * </ol>
  *
  * <p>Op sequences are interned to unique numeric IDs (paper's recommended
@@ -58,6 +60,17 @@ final class DfaMinimizer {
      * signatures (same per-range rows as the pruned transitions).
      */
     final int[] wholeBase, wholeCount, wholeRanges;
+    /**
+     * E9: per-entry silencing flags, parallel to {@link #ranges} /
+     * {@link #wholeRanges} (null = no {@code \X} — every flag false).
+     * Two states whose rows differ in the flag must never merge: the
+     * flag probes are readers of the merged state, and a conflated flag
+     * silently changes their answers (a silenced read that java makes,
+     * or the reverse). The flag joins the per-range rows of
+     * {@link #transSig} — a row difference blocks the merge (false
+     * negatives only, never incorrect).
+     */
+    final byte[] rangeSil, wholeRangeSil;
     final boolean longest;
     /**
      * Cells per state in the posFlags-indexed tables (stop rows, final-φ
@@ -87,7 +100,8 @@ final class DfaMinimizer {
 
     DfaMinimizer(int n, int[] stateMeta, int[] stateBase, int[] stateFinalOpsOff, int[] ranges, int[] ops,
         int[] stateEntryMask, int[] stateAcceptMask, int[] stateStopOnAcceptMask, int[] stateFinalOpsByMask,
-        int[] wholeBase, int[] wholeCount, int[] wholeRanges, boolean longest, int posFlagCells, WorkMeter meter) {
+        int[] wholeBase, int[] wholeCount, int[] wholeRanges, byte[] rangeSil, byte[] wholeRangeSil, boolean longest,
+        int posFlagCells, WorkMeter meter) {
         this.n = n;
         this.stateMeta = stateMeta;
         this.stateBase = stateBase;
@@ -101,6 +115,8 @@ final class DfaMinimizer {
         this.wholeBase = wholeRanges == null ? null : wholeBase;
         this.wholeCount = wholeRanges == null ? null : wholeCount;
         this.wholeRanges = wholeRanges;
+        this.rangeSil = rangeSil;
+        this.wholeRangeSil = wholeRangeSil;
         this.longest = longest;
         this.posFlagCells = posFlagCells;
         this.meter = meter;
@@ -264,8 +280,11 @@ final class DfaMinimizer {
         int base = stateBase[s];
         int count = Tdfa.rangeCount(stateMeta[s]);
         int wCount = wholeRows(s);
-        // Per-range rows: (lo, hi, target_partition, opSeqId, requiredMask).
-        int[] sig = new int[5 + extra + (wholeRanges != null ? 1 : 0) + count * 5 + wCount * 5];
+        // Per-range rows: (lo, hi, target_partition, opSeqId, requiredMask),
+        // plus the E9 silencing flag per row when the pattern has a \X.
+        int stride = rangeSil != null ? 6 : 5;
+        int wStride = wholeRangeSil != null ? 6 : 5;
+        int[] sig = new int[5 + extra + (wholeRanges != null ? 1 : 0) + count * stride + wCount * wStride];
         int i = fillAttrs(sig, s, 0);
         if (wholeRanges != null) {
             sig[i++] = wholeBase != null && wholeBase[s] >= 0 ? wholeCount[s] : 0;
@@ -278,6 +297,9 @@ final class DfaMinimizer {
             sig[i++] = (t == -1) ? -1 : partition[t]; // target's current partition
             sig[i++] = opSeqId(ranges[o + 3]); // transition-ops content id
             sig[i++] = ranges[o + 4]; // requiredMask
+            if (rangeSil != null) {
+                sig[i++] = rangeSil[base + r]; // E9: the per-entry silencing flag
+            }
         }
         if (wCount > 0) {
             int wbase = wholeBase[s];
@@ -289,6 +311,9 @@ final class DfaMinimizer {
                 sig[i++] = (t == -1) ? -1 : partition[t];
                 sig[i++] = opSeqId(wholeRanges[o + 3]);
                 sig[i++] = wholeRanges[o + 4];
+                if (wholeRangeSil != null) {
+                    sig[i++] = wholeRangeSil[wbase + r]; // E9: the per-entry silencing flag
+                }
             }
         }
         return new SigKey(sig);
