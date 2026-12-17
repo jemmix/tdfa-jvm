@@ -529,7 +529,8 @@ final class TdfaMaterializer {
             // cuts a pair at to-1).
             flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0)
                 | (det.cutRejectAccept != null && det.cutRejectAccept.get(s) ? (1 << 17) : 0)
-                | (det.cutRejectInternal != null && det.cutRejectInternal.get(s) ? (1 << 18) : 0);
+                | (det.cutRejectInternal != null && det.cutRejectInternal.get(s) ? (1 << 18) : 0)
+                | (det.cutRejectConsumed != null && det.cutRejectConsumed.get(s) ? (1 << 19) : 0);
             flat.finalOpsOff[s] = finalOpsOff;
             if (sb.finalOpsVariants != null && isAccept) {
                 finalVariantState[s] = true;
@@ -559,6 +560,13 @@ final class TdfaMaterializer {
                     int v = sb.finalMaskVariant[M];
                     flat.finalOpsByMask[s * flat.posFlagCells + M] = v < 0 ? -1 : variantOff[v];
                 }
+                if (sb.finalGateVariant != null) {
+                    if (flat.finalGateByMask == null) {
+                        flat.finalGateByMask = new int[n * flat.posFlagCells];
+                    }
+                    System.arraycopy(sb.finalGateVariant, 0, flat.finalGateByMask, s * flat.posFlagCells,
+                        flat.posFlagCells);
+                }
                 if (flat.finalOpsOff[s] == 0 && variantOff.length > 0) {
                     flat.finalOpsOff[s] = variantOff[0];
                 } // sane default for non-runtime consumers
@@ -573,6 +581,32 @@ final class TdfaMaterializer {
                     int off = (flat.meta[s] & 1) != 0 ? flat.finalOpsOff[s] : -1;
                     Arrays.fill(flat.finalOpsByMask, s * flat.posFlagCells, s * flat.posFlagCells + flat.posFlagCells,
                         off);
+                }
+            }
+        }
+        if (flat.finalGateByMask != null) {
+            // The same fill for the gate rows: the mask-uniform states get
+            // the state-level formula's exact answer per cell (acceptGate's
+            // old path, preserved verbatim — the formula never answers -1;
+            // the uniform φ cells are all live, so neither do these);
+            // non-accepting states stay -1.
+            for (int s = 0; s < n; s++) {
+                if (finalVariantState[s]) {
+                    continue;
+                }
+                if ((flat.meta[s] & 1) == 0) {
+                    Arrays.fill(flat.finalGateByMask, s * flat.posFlagCells, s * flat.posFlagCells + flat.posFlagCells,
+                        -1);
+                    continue;
+                }
+                int a = flat.acceptMask[s];
+                Arrays.fill(flat.finalGateByMask, s * flat.posFlagCells, s * flat.posFlagCells + flat.posFlagCells, 0);
+                if (a != 0) {
+                    for (int M = 0; M < flat.posFlagCells; M++) {
+                        if ((M & a) == a) {
+                            flat.finalGateByMask[s * flat.posFlagCells + M] = a;
+                        }
+                    }
                 }
             }
         }
@@ -611,10 +645,10 @@ final class TdfaMaterializer {
         if (minimizeEnabled && n > 1 && n <= minimizeMaxStates) {
             int[] partition;
             try {
-                DfaMinimizer m =
-                    new DfaMinimizer(n, flat.meta, flat.base, flat.finalOpsOff, flat.ranges, flat.ops, flat.entryMask,
-                        flat.acceptMask, flat.stopOnAcceptMask, flat.finalOpsByMask, flat.wholeBase, flat.wholeCount,
-                        flat.wholeRanges, flat.rangeSil, flat.wholeRangeSil, longest, flat.posFlagCells, meter);
+                DfaMinimizer m = new DfaMinimizer(n, flat.meta, flat.base, flat.finalOpsOff, flat.ranges, flat.ops,
+                    flat.entryMask, flat.acceptMask, flat.stopOnAcceptMask, flat.finalOpsByMask, flat.finalGateByMask,
+                    flat.wholeBase, flat.wholeCount, flat.wholeRanges, flat.rangeSil, flat.wholeRangeSil, longest,
+                    flat.posFlagCells, meter);
                 partition = m.computePartition();
             } catch (PatternTooLargeException overBudget) {
                 obs.note("minimize", "skipped (compute budget)");
@@ -683,6 +717,7 @@ final class TdfaMaterializer {
         int[] minStopMask = flat.stopOnAcceptMask != null ? new int[newN * cells] : null;
         int[] minRanges = new int[newTotalRanges * 5];
         int[] minFinalOpsByMask = flat.finalOpsByMask != null ? new int[newN * cells] : null;
+        int[] minFinalGateByMask = flat.finalGateByMask != null ? new int[newN * cells] : null;
         int[] minWholeBase = flat.wholeRanges != null ? new int[newN] : null;
         int[] minWholeCount = flat.wholeRanges != null ? new int[newN] : null;
         int[] minWholeRanges = newTotalWholeRanges > 0 ? new int[newTotalWholeRanges * 5] : null;
@@ -707,6 +742,9 @@ final class TdfaMaterializer {
             }
             if (minFinalOpsByMask != null) {
                 System.arraycopy(flat.finalOpsByMask, r * cells, minFinalOpsByMask, g * cells, cells);
+            }
+            if (minFinalGateByMask != null) {
+                System.arraycopy(flat.finalGateByMask, r * cells, minFinalGateByMask, g * cells, cells);
             }
             int base = flat.base[r];
             int count = rangeCount(flat.meta[r]);
@@ -757,6 +795,7 @@ final class TdfaMaterializer {
         flat.ranges = minRanges;
         flat.rangeSil = minRangeSil != null ? minRangeSil : flat.rangeSil;
         flat.finalOpsByMask = minFinalOpsByMask;
+        flat.finalGateByMask = minFinalGateByMask != null ? minFinalGateByMask : flat.finalGateByMask;
         flat.wholeBase = minWholeBase != null ? minWholeBase : flat.wholeBase;
         flat.wholeCount = minWholeCount != null ? minWholeCount : flat.wholeCount;
         flat.wholeRanges = minWholeRanges != null ? minWholeRanges : flat.wholeRanges;
@@ -913,13 +952,13 @@ final class TdfaMaterializer {
         boolean fixed = hasFixed(nfa.fixedBase);
         GateOrder.Result gateOrder = GateOrder.of(nfa);
         return new Tdfa(nfa.tagCount, nfa.groupCount, nfa.namedGroups, flat.globalMaxReg, flat.finalRegBase, 0,
-            stateCount, flat.meta, flat.base, flat.finalOpsOff, flat.finalOpsByMask, flat.ranges, flat.ops, hiPrefix,
-            flat.entryMask, flat.acceptMask, longest, finalStop, uniformStop, nfa.multiline, nfa.unicodeWordBoundary,
-            nfa.wordRanges, nfa.graphemeTables, fixed ? nfa.fixedBase : null, fixed ? nfa.fixedOffset : null,
-            flat.pikeCutMatters, flat.wholeRanges, flat.wholeBase, flat.wholeCount, flat.wholeHiPrefix,
-            flat.wholeSideComplete, nfa.multiValuedTags, nfa.semantics, flat.posFlagCells, nfa.hasSupplementaryStarts,
-            nfa.rootBeginAnchor, gateOrder == null ? null : gateOrder.order, gateOrder == null ? 0 : gateOrder.cyclic,
-            flat.rangeSil, flat.wholeRangeSil);
+            stateCount, flat.meta, flat.base, flat.finalOpsOff, flat.finalOpsByMask, flat.finalGateByMask, flat.ranges,
+            flat.ops, hiPrefix, flat.entryMask, flat.acceptMask, longest, finalStop, uniformStop, nfa.multiline,
+            nfa.unicodeWordBoundary, nfa.wordRanges, nfa.graphemeTables, fixed ? nfa.fixedBase : null,
+            fixed ? nfa.fixedOffset : null, flat.pikeCutMatters, flat.wholeRanges, flat.wholeBase, flat.wholeCount,
+            flat.wholeHiPrefix, flat.wholeSideComplete, nfa.multiValuedTags, nfa.semantics, flat.posFlagCells,
+            nfa.hasSupplementaryStarts, nfa.rootBeginAnchor, gateOrder == null ? null : gateOrder.order,
+            gateOrder == null ? 0 : gateOrder.cyclic, flat.rangeSil, flat.wholeRangeSil);
     }
 
     /**
@@ -1018,6 +1057,17 @@ final class TdfaMaterializer {
          * unless some state has position-aware φ variants.
          */
         int[] finalOpsByMask;
+        /**
+         * [state * posFlagCells + posFlags] → the accept winner's gate
+         * mask (E3/E9: acceptGate's per-cell answer — -1 no accept, 0
+         * ungated, else the required gates). Allocated iff
+         * {@link #finalOpsByMask} is: a state whose accept configs MIX a
+         * gated and an ungated variant has no state-level mask, and the
+         * intersection (0) read as "ungated" loses the gated winner's
+         * held-gate end flags. Uniform states keep exact state-level
+         * answers (their one winner's mask IS the intersection).
+         */
+        int[] finalGateByMask;
         /**
          * Cells per state in the posFlags-indexed tables (see
          * {@link DeterminizedDfa#posFlagCells}); frozen from the

@@ -344,6 +344,75 @@ class JurApiParityTest {
         e9Cell("\\X", cut, 0, 2, false, f); // the atom's capped scan: E9's own rule
     }
 
+    /** Item 2 of the fuzz-jur status list
+     *  ([the triage](docs/fuzz-jur-2026-11-25.md#status-2026-12-13-what-still-differs-from-the-jdk)):
+     *  the 156-cell span row, closed by three root fixes. (1) The closure
+     *  visit key truncated the assertion mask to 8 bits, and
+     *  GRAPH_BOUNDARY is bit 8: {@code \b{g}?}'s clean skip config and its
+     *  gated twin folded into one key and the LOWER-priority empty branch
+     *  died wherever the gate failed — 122 span cells, the whole gated
+     *  optionality family ({@code \b{g}?}, {@code \b{g}*},
+     *  {@code \b{g}{0,1}}, explicit alternation). (2) A state whose
+     *  accept configs MIX a gated and an ungated variant has no
+     *  state-level mask — the intersection (0) read as "ungated" and the
+     *  gated winner's held-gate end flags were lost: {@code \X\b{g}?}
+     *  taking its boundary branch at the region end reports
+     *  hitEnd+requireEnd like java. (3) The E7 boundary check fired on
+     *  DOWNSTREAM accepts too (the fork's exit bit rides the
+     *  continuation), validating the pattern's END instead of the atom's
+     *  exit — and the String lane carried no check at all, so the
+     *  give-back's mid-cluster accepts ({@code \X\B}'s [0,1),
+     *  {@code \X\b}'s [0,2)) matched where java's atom fails whole.
+     *  Measured on the live JDK; spans and flags, both tiers. */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void gatedOptionalityAndClusterExitAcceptsMatchTheLiveOracle(RegexEngineFactory f) {
+        String ks = "\u0915\u094D\u0937\u094D"; // ka virama ssa virama: one GB9c conjunct
+        // (1) the empty branch survives the gate's failure (transparent
+        // bounds, 1 mid-cluster: java's greedy optional falls to the skip).
+        cutExpectB("\\b{g}?", "a\u0301", 0, 1, true, true, "[0..0)[1..1)", f);
+        cutExpectB("\\b{g}?", "a\u0301", 0, 2, true, true, "[0..0)[1..1)[2..2)", f);
+        cutExpectB("\\b{g}*", "a\u0301", 0, 1, true, true, "[0..0)[1..1)", f);
+        cutExpectB("(?:\\b{g}|)", "a\u0301", 0, 1, true, true, "[0..0)[1..1)", f);
+        // (2) the gated winner's end flags: the boundary branch held at
+        // the region end under every bounds combo.
+        flagCellHR("\\X\\b{g}?", "a", 0, 1, f);
+        // (3) the give-back's mid-cluster accepts die; the fresh-cluster
+        // restart (java's nextBoundary is state-fresh from the entry)
+        // matches with the dot consuming INTO the next conjunct.
+        cutExpect("\\X\\B", "a\u0301", 0, 2, "F", f);
+        cutExpect("\\X\\b", ks, 0, 3, "[1..2)", f);
+        cutExpect("\\X.", ks, 0, 4, "[1..3)", f);
+    }
+
+    /** find-all over a region with explicit bounds, both the engine and
+     *  the literal expectation. */
+    private static void cutExpectB(String p, String in, int from, int to, boolean anch, boolean tr, String expect,
+        RegexEngineFactory f) {
+        PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile(p, 0, f).matcher(in);
+        m.region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+        StringBuilder b = new StringBuilder();
+        while (m.find()) {
+            b.append('[').append(m.start()).append("..").append(m.end()).append(')');
+        }
+        assertThat(b.toString()).as("gated-optional %s on \"%s\" region [%d,%d) %s%s", p, vis(in), from, to,
+            anch ? "a" : "A", tr ? "t" : "T").isEqualTo(expect.equals("F") ? "" : expect);
+    }
+
+    /** lookingAt must succeed and set BOTH end flags (java's held
+     *  GraphemeBound at the region end). */
+    private static void flagCellHR(String p, String in, int from, int to, RegexEngineFactory f) {
+        Matcher jm = jur(p, in, 0);
+        jm.region(from, to);
+        PatternMatcher om = ours(p, in, f, 0);
+        om.region(from, to);
+        assertThat(om.lookingAt()).as("lookingAt %s on \"%s\" [%d,%d)", p, vis(in), from, to).isEqualTo(jm.lookingAt())
+            .isTrue();
+        assertThat(om.hitEnd()).as("hitEnd %s on \"%s\" [%d,%d)", p, vis(in), from, to).isEqualTo(jm.hitEnd()).isTrue();
+        assertThat(om.requireEnd()).as("requireEnd %s on \"%s\" [%d,%d)", p, vis(in), from, to)
+            .isEqualTo(jm.requireEnd()).isTrue();
+    }
+
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void hitEndUnderWholeMatchAndLookingAt(RegexEngineFactory f) {

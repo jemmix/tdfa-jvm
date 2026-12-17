@@ -311,6 +311,18 @@ public final class Tdfa {
      */
     final int[] stateFinalOpsByMask;
     /**
+     * E3/E9: [state * posFlagCells + posFlags] → the accept WINNER's
+     * gate mask (-1 no accept in this cell, 0 accepts ungated, else the
+     * required gates) — {@link io.github.jemmix.tdfa.core.dfa.TdfaRunner}'s
+     * acceptGate per-cell answer. Null unless stateFinalOpsByMask is: a
+     * state whose accept configs MIX a gated and an ungated variant
+     * (the {@code \b{g}?} shapes) has no state-level mask, and the
+     * intersection (0) read as "ungated" loses the gated winner's
+     * held-gate end flags. Uniform states keep exact state-level
+     * answers (their one winner's mask IS the intersection).
+     */
+    final int[] stateFinalGateByMask;
+    /**
      * Flat ranges: [lo0, hi0, target0, opsOff0, requiredMask0,
      * lo1, hi1, target1, opsOff1, requiredMask1, ...].
      * {@code requiredMask} is the assertion mask that must hold at the source position
@@ -355,13 +367,13 @@ public final class Tdfa {
      *  constants. */
     public Tdfa(int tagCount, int groupCount, Map<String, Integer> namedGroups, int registerCount, int finalRegBase,
         int startState, int stateCount, int[] stateMeta, int[] stateBase, int[] stateFinalOpsOff,
-        int[] stateFinalOpsByMask, int[] ranges, int[] ops, int[] entryHiPrefix, int[] stateEntryMask,
-        int[] stateAcceptMask, boolean longestMatch, int[] stopOnAcceptMask, byte[] stopMaskUniform, boolean multiline,
-        boolean unicodeWordBoundary, int[] wordRanges, GraphemeTables graphemeTables, int[] fixedBase,
-        int[] fixedOffset, boolean pikeCutMatters, int[] wholeRanges, int[] wholeBase, int[] wholeCount,
-        int[] wholeHiPrefix, boolean wholeSideComplete, boolean multiValued, Semantics semantics, int posFlagCells,
-        boolean hasSupplementaryStarts, boolean rootBeginAnchor, int[] gateOrder, int cyclicGates, byte[] rangeSil,
-        byte[] wholeRangeSil) {
+        int[] stateFinalOpsByMask, int[] stateFinalGateByMask, int[] ranges, int[] ops, int[] entryHiPrefix,
+        int[] stateEntryMask, int[] stateAcceptMask, boolean longestMatch, int[] stopOnAcceptMask,
+        byte[] stopMaskUniform, boolean multiline, boolean unicodeWordBoundary, int[] wordRanges,
+        GraphemeTables graphemeTables, int[] fixedBase, int[] fixedOffset, boolean pikeCutMatters, int[] wholeRanges,
+        int[] wholeBase, int[] wholeCount, int[] wholeHiPrefix, boolean wholeSideComplete, boolean multiValued,
+        Semantics semantics, int posFlagCells, boolean hasSupplementaryStarts, boolean rootBeginAnchor, int[] gateOrder,
+        int cyclicGates, byte[] rangeSil, byte[] wholeRangeSil) {
         this.tagCount = tagCount;
         this.groupCount = groupCount;
         this.namedGroups = namedGroups != null ? Collections.unmodifiableMap(namedGroups) : Collections.emptyMap();
@@ -373,6 +385,7 @@ public final class Tdfa {
         this.stateBase = stateBase;
         this.stateFinalOpsOff = stateFinalOpsOff;
         this.stateFinalOpsByMask = stateFinalOpsByMask;
+        this.stateFinalGateByMask = stateFinalGateByMask;
         this.ranges = ranges;
         this.entryHiPrefix = entryHiPrefix;
         this.ops = ops;
@@ -964,6 +977,15 @@ public final class Tdfa {
      */
     public int[] stateFinalOpsByMask() {
         return stateFinalOpsByMask == null ? null : stateFinalOpsByMask.clone();
+    }
+
+    /**
+     * Position-aware accept-winner gate table ({@code [state*posFlagCells+posFlags]} → the
+     * winner's gate mask, -1 = no accept in this cell, 0 = accepts ungated), or null when
+     * every accepting state is mask-uniform. Defensive copy.
+     */
+    public int[] stateFinalGateByMask() {
+        return stateFinalGateByMask == null ? null : stateFinalGateByMask.clone();
     }
 
     /**

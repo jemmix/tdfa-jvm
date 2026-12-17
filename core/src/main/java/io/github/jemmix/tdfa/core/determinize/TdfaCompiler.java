@@ -305,6 +305,12 @@ final class TdfaCompiler {
      *  at the region end — it does not probe past it the way a real loop
      *  does). */
     final BitSet cutRejectInternal = new BitSet();
+    /** E7: states with CONSUMED cut-fork code points, no entry exemption
+     *  (a loop's next-iteration entry does not suppress it — the \X+
+     *  give-back states stay checked). Flows to stateMeta bit 19; the E7
+     *  boundary check pins itself to the atom's exit by requiring it
+     *  beside the accept mark (bit 17). */
+    final BitSet cutRejectConsumed = new BitSet();
     final BitSet processed = new BitSet();
     /**
      * Primary-phase states where some live context's pike cut deleted
@@ -399,9 +405,23 @@ final class TdfaCompiler {
         // consults the unix family (bit 2048). Paid only by those compiles.
         int maxMaskBit = 63;
         for (int mask : nfa.epsEmptyMask) {
+            if ((mask & ~0x7FFF) != 0) {
+                // visitKey packs the mask in 15 bits (through
+                // FINAL_END_OTHER, bit 14): a higher assertion bit means a
+                // new Tnfa constant landed without widening the key — fail
+                // loudly rather than silently merging closure configs.
+                throw new IllegalStateException("assertion mask exceeds visitKey's 15-bit field: " + mask);
+            }
             while (mask > maxMaskBit) {
                 maxMaskBit = (maxMaskBit << 1) | 1; // round to 2^k-1
             }
+        }
+        if (nfa.stateCount >= (1 << 25)) {
+            // visitKey's state field is 25 bits. The compile RAM budget
+            // trips orders of magnitude below 2^25 kernels (each kernel's
+            // boxed configs alone cost tens of bytes), so this is an
+            // invariant guard, not a reachable budget check.
+            throw new PatternTooLargeException("pattern too large: NFA exceeds the closure visit key's state field");
         }
         this.maskWords = maxMaskBit / 64 + 1;
         this.maskBitset = new long[nfa.stateCount * maskWords];
@@ -768,10 +788,18 @@ final class TdfaCompiler {
      * pushed in the same expansion wave both survived into the kernel.
      */
     private static long visitKey(int state, int emptyMask, int forkArr) {
-        // (state, emptyMask, forkArr): the mask's 8 bits and the fork bits
-        // (≤ 24 — 12 possessive forks) pack the low word exactly; fork-free
-        // patterns produce the identical keys they always did.
-        return (((long) state + 1) << 32) | (emptyMask & 0xFFL) | ((forkArr & 0xFFFFFFL) << 8);
+        // (state, emptyMask, forkArr) packed EXACT — every bit discriminated:
+        // the mask's 15 bits (through FINAL_END_OTHER, bit 14) and the fork
+        // bits (≤ 24 — 12 possessive forks, enforced at minting) take the
+        // low 39 bits, the state 25 (the +1 keeps state 0 off key 0, the
+        // table's empty marker). The constructor rejects a compile that
+        // would overflow either field. The old layout truncated the mask to
+        // 8 bits, and GRAPH_BOUNDARY is bit 8: \b{g}?'s closure configs
+        // (accept|gate-mask 256) and (accept|clean skip) folded into one
+        // key and the clean, LOWER-priority empty branch was dropped as a
+        // pop duplicate — the optional's empty match died wherever the gate
+        // failed (the whole \b{g}? / \b{g}* / {0,1} family, 122 span cells).
+        return ((state + 1L) << 39) | ((emptyMask & 0x7FFFL) << 24) | (forkArr & 0xFFFFFFL);
     }
 
     /**
@@ -942,8 +970,8 @@ final class TdfaCompiler {
         int n = kernels.size();
         obs.stage(CompileObserver.Stage.DETERMINIZE, System.nanoTime() - tDet, n);
         return new DeterminizedDfa(n, builders, accept, tables.entryMask, tables.acceptMask, tables.stopOnAcceptMask,
-            posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, tables.cutRejectInternal, nextReg,
-            wholeComplete);
+            posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, tables.cutRejectInternal,
+            tables.cutRejectConsumed, nextReg, wholeComplete);
     }
 
     /**
@@ -1047,7 +1075,7 @@ final class TdfaCompiler {
             System.err.println("[tdfa] processing state " + sid + " configs:");
             for (Config c : cur) {
                 System.err.println("    state=" + c.state + " l=" + Arrays.toString(hist.content(c.l)) + " regs="
-                    + Arrays.toString(c.regs) + " mask=" + c.emptyMask);
+                    + Arrays.toString(c.regs) + " mask=" + c.emptyMask + " fork=" + c.forkArr);
             }
         }
         List<LiveContext> ctxs = liveContexts(cur);
@@ -1729,6 +1757,18 @@ final class TdfaCompiler {
                         }
                     }
                 }
+                if (consumed) {
+                    // E7's check pin (stateMeta bit 19): the kernel has
+                    // CONSUMED cluster code points — WITHOUT the entry
+                    // exemption bit 18 carries (a loop's next iteration
+                    // enters ungated, and `\X+`'s give-back states must stay
+                    // checked). The E7 boundary check requires this beside
+                    // the accept mark (bit 17): bit 17 alone also fires on
+                    // DOWNSTREAM accepts (the fork's exit bit rides the
+                    // continuation), and checking those validates the
+                    // pattern's END instead of the atom's exit.
+                    cutRejectConsumed.set(s);
+                }
                 if (consumed && !anyUngatedEntry) {
                     cutRejectInternal.set(s);
                 }
@@ -1752,7 +1792,7 @@ final class TdfaCompiler {
             }
         }
         return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters, cutRejectAccept,
-            cutRejectInternal);
+            cutRejectInternal, cutRejectConsumed);
     }
 
     /**
@@ -2806,15 +2846,19 @@ final class TdfaCompiler {
          *  cluster's body bits outside the entry zone) — the atom's
          *  post-entry states; the flag probes silence their end reads. */
         final BitSet cutRejectInternal;
+        /** E7: states with CONSUMED cut-fork code points, no entry
+         *  exemption — the boundary check's exit pin (bit 19). */
+        final BitSet cutRejectConsumed;
 
         StateTables(int[] entryMask, int[] acceptMask, int[] stopOnAcceptMask, boolean pikeCutMatters,
-            BitSet cutRejectAccept, BitSet cutRejectInternal) {
+            BitSet cutRejectAccept, BitSet cutRejectInternal, BitSet cutRejectConsumed) {
             this.entryMask = entryMask;
             this.acceptMask = acceptMask;
             this.stopOnAcceptMask = stopOnAcceptMask;
             this.pikeCutMatters = pikeCutMatters;
             this.cutRejectAccept = cutRejectAccept;
             this.cutRejectInternal = cutRejectInternal;
+            this.cutRejectConsumed = cutRejectConsumed;
         }
     }
 }

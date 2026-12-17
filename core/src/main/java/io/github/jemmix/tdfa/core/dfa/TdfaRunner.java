@@ -164,6 +164,16 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  — hitEnd. The atom's ENTRY states (unmarked) keep their reads:
      *  entered at to, java's node fails with hitEnd (the i < to check). */
     static final int CUT_INTERNAL_META = 1 << 18;
+    /**
+     * E7: the kernel has CONSUMED cut-fork code points, WITHOUT bit 18's
+     * entry exemption (a loop's next-iteration entry does not suppress it
+     * — the \X+ give-back states stay checked). The E7 boundary check
+     * requires this beside the accept mark (bit 17): bit 17 alone also
+     * fires on DOWNSTREAM accepts (the fork's exit bit rides the
+     * continuation), whose positions are the pattern's END, not the
+     * atom's exit. See CUT_REJECT_META.
+     */
+    static final int CUT_CONSUMED_META = 1 << 19;
 
     final int[] stateMeta;
     final int[] stateBase;
@@ -193,6 +203,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * Position-aware final-ops table (null = uniform; see Tdfa.stateFinalOpsByMask).
      */
     private final int[] finalOpsByMask;
+    /**
+     * Position-aware accept-winner gate table (null = uniform; see
+     * Tdfa.stateFinalGateByMask) — acceptGate's per-cell answer.
+     */
+    private final int[] finalGateByMask;
 
     private final int regSize;
     private final int startStateEntryMask;
@@ -455,6 +470,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         this.stateBase = tdfa.stateBase;
         this.stateFinalOpsOff = tdfa.stateFinalOpsOff;
         this.finalOpsByMask = tdfa.stateFinalOpsByMask();
+        this.finalGateByMask = tdfa.stateFinalGateByMask();
         this.stateEntryMask = tdfa.stateEntryMask;
         this.stateAcceptMask = tdfa.stateAcceptMask;
         this.ranges = tdfa.ranges;
@@ -1571,73 +1587,105 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         }
 
         int posFlags = -1;
+        // E7's boundary state (the region walk's twin — see the check below
+        // and docs/cluster-cut-by-region-end.md): the last CONFIRMED cluster
+        // boundary at or before the current position, re-seeded per restart
+        // (java's nextBoundary's own fresh-state contract).
+        int gbPrev = startSearch;
         for (;; pos++) {
             int meta = sm[state];
             if (WTRACE) {
                 System.err.println("[walk] pos=" + pos + " state=" + state + " accept=" + ((meta & 1) != 0));
             }
             if ((meta & 1) != 0) {
-                final int[] fm = this.finalOpsByMask;
-                if (fm != null) {
-                    // Position-aware table is authoritative: cell >= 0 = an
-                    // accept config is alive under these posFlags (the gate
-                    // the sam-intersection only approximates), cell = its φ.
-                    if (posFlags < 0) {
-                        posFlags = positionFlags(input, pos, to);
+                // E7 (the region walk's twin, quoted there): an accept on
+                // the atom's own tail state (bits 17 AND 19 — bit 17 alone
+                // also fires on downstream accepts, whose positions are the
+                // pattern's END, not the atom's exit) is real only when the
+                // exit position is a grapheme-cluster boundary — java's
+                // XGrapheme fails the whole atom when its boundary lands
+                // past the region end, so the give-back's truncated accepts
+                // ([0,1) of \X\B on "a\u0301", [0,2) of \X\b on a Devanagari
+                // conjunct) never match. This lane's default-bounds finds
+                // were the unchecked hole: the region walk has carried the
+                // check since the E7 landing, but the give-back accepts here
+                // fired unimpeded.
+                boolean cutRejected = false;
+                if ((meta & CUT_REJECT_META) != 0 && (meta & CUT_CONSUMED_META) != 0 && pos < to) {
+                    int scanLimit = Math.min(pos + 2, input.length());
+                    int b = nextGraphemeBoundary(input, gbPrev, scanLimit);
+                    while (b < pos) {
+                        gbPrev = b;
+                        b = nextGraphemeBoundary(input, b, scanLimit);
                     }
-                    int cell = fm[state * posCells + posFlags];
-                    if (WTRACE) {
-                        System.err.println("[walk]   fmCell=" + cell + " M=" + Integer.toBinaryString(posFlags));
+                    cutRejected = b != pos;
+                    if (!cutRejected) {
+                        gbPrev = pos;
                     }
-                    if (cell >= 0) {
-                        lastAcceptPos = pos;
-                        haveAccept = true;
-                        if (regs != null && cell != 0) {
-                            applyOps(op, cell, regs, pos, tree);
-                        }
-                        if (!longestMatch && stopNow(state, posFlags)) {
-                            break;
-                        }
-                    }
-                } else {
-                    int acceptMask = sam[state];
-                    if (acceptMask == 0) {
-                        lastAcceptPos = pos;
-                        haveAccept = true;
-                        if (regs != null) {
-                            applyFinalOps(state, regs, pos, tree);
-                        }
-                        if (!longestMatch) {
-                            // stopNow ignores posFlags when the stop table is
-                            // uniform (assertion-free) — skip the 2×charAt +
-                            // word lookups; other readers recompute lazily.
-                            if (posFlags < 0 && stopMaskUniform == null) {
-                                posFlags = positionFlags(input, pos, to);
-                            }
-                            if (stopNow(state, posFlags)) {
-                                break;
-                            }
-                        }
-                    } else {
+                }
+                if (!cutRejected) {
+                    final int[] fm = this.finalOpsByMask;
+                    if (fm != null) {
+                        // Position-aware table is authoritative: cell >= 0 = an
+                        // accept config is alive under these posFlags (the gate
+                        // the sam-intersection only approximates), cell = its φ.
                         if (posFlags < 0) {
                             posFlags = positionFlags(input, pos, to);
                         }
-                        if ((posFlags & acceptMask) == acceptMask) {
-                            if (WTRACE) {
-                                System.err.println("[walk]   sam accept M=" + Integer.toBinaryString(posFlags)
-                                    + " stop=" + stopNow(state, posFlags));
-                            }
+                        int cell = fm[state * posCells + posFlags];
+                        if (WTRACE) {
+                            System.err.println("[walk]   fmCell=" + cell + " M=" + Integer.toBinaryString(posFlags));
+                        }
+                        if (cell >= 0) {
                             lastAcceptPos = pos;
                             haveAccept = true;
-                            if (regs != null) {
-                                applyFinalOps(state, regs, pos, tree);
+                            if (regs != null && cell != 0) {
+                                applyOps(op, cell, regs, pos, tree);
                             }
                             if (!longestMatch && stopNow(state, posFlags)) {
                                 break;
                             }
                         }
+                    } else {
+                        int acceptMask = sam[state];
+                        if (acceptMask == 0) {
+                            lastAcceptPos = pos;
+                            haveAccept = true;
+                            if (regs != null) {
+                                applyFinalOps(state, regs, pos, tree);
+                            }
+                            if (!longestMatch) {
+                                // stopNow ignores posFlags when the stop table is
+                                // uniform (assertion-free) — skip the 2×charAt +
+                                // word lookups; other readers recompute lazily.
+                                if (posFlags < 0 && stopMaskUniform == null) {
+                                    posFlags = positionFlags(input, pos, to);
+                                }
+                                if (stopNow(state, posFlags)) {
+                                    break;
+                                }
+                            }
+                        } else {
+                            if (posFlags < 0) {
+                                posFlags = positionFlags(input, pos, to);
+                            }
+                            if ((posFlags & acceptMask) == acceptMask) {
+                                if (WTRACE) {
+                                    System.err.println("[walk]   sam accept M=" + Integer.toBinaryString(posFlags)
+                                        + " stop=" + stopNow(state, posFlags));
+                                }
+                                lastAcceptPos = pos;
+                                haveAccept = true;
+                                if (regs != null) {
+                                    applyFinalOps(state, regs, pos, tree);
+                                }
+                                if (!longestMatch && stopNow(state, posFlags)) {
+                                    break;
+                                }
+                            }
+                        }
                     }
-                }
+                } // !cutRejected
             }
             if (pos >= to) {
                 break;
@@ -3489,19 +3537,28 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 int meta = stateMeta[state];
                 if ((meta & 1) != 0) {
                     // E7 (docs/cluster-cut-by-region-end.md): an accept through
-                    // a \X cluster's exit is real only when the accept position
-                    // is a grapheme-cluster boundary — java's XGrapheme
-                    // computes the cluster on the full text (pairing a cut
-                    // high half with the low one outside) and fails the whole
-                    // atom when its boundary lands past the region end, so a
-                    // truncated cluster never matches. The boundary sequence
-                    // from the walk's start is that scan's faithful
-                    // position-local form. A cut inside the cluster, a cut AT
-                    // the accept, or an accept before a GB11 continuation —
-                    // all are "not a boundary" and reject. Non-\X accepts
-                    // carry no mark and are untouched.
+                    // a \X cluster's EXIT is real only when the atom's exit
+                    // position is a grapheme-cluster boundary — java's
+                    // XGrapheme computes the cluster on the full text
+                    // (pairing a cut high half with the low one outside) and
+                    // fails the whole atom when its boundary lands past the
+                    // region end, so a truncated cluster never matches. The
+                    // boundary sequence from the walk's start is that scan's
+                    // faithful position-local form. A cut inside the cluster,
+                    // a cut AT the accept, or an accept before a GB11
+                    // continuation — all are "not a boundary" and reject.
+                    // BOTH marks are required: bit 17 alone also fires on
+                    // DOWNSTREAM accepts (the fork's exit bit rides the
+                    // continuation), and checking those validates the
+                    // pattern's END instead of the atom's exit — \X.'s
+                    // [1,3) on a Devanagari conjunct (the dot legitimately
+                    // consumes into the next cluster) was rejected as
+                    // mid-cluster where java matches it. Bit 18 (the state
+                    // is the atom's own tail, the give-back kernel) pins the
+                    // check to the exit itself; non-\X accepts carry no mark
+                    // and are untouched.
                     boolean cutRejected = false;
-                    if ((meta & CUT_REJECT_META) != 0 && pos < to) {
+                    if ((meta & CUT_REJECT_META) != 0 && (meta & CUT_CONSUMED_META) != 0 && pos < to) {
                         // The scan limit lets the code point AT pos decode
                         // whole (a cut pair there reads both halves, java's
                         // unbounded pairing); clamped to the input length —
@@ -4466,11 +4523,17 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             // per-entry silenced flags — never read either. The pattern's
             // continuation past the exit DOES read per its own node rules
             // (a literal entered at to sets hitEnd; a gate holding lets
-            // its edge read), so those entries still count. The cut
-            // exception above keeps everything live: with the pair cut at
-            // to-1, every \X-internal state alive at to sits on the
-            // control path through the cut's lone high half, where java's
-            // node fails (hitEnd).
+            // its edge read), so those entries still count — and a GATED
+            // accept (the continuation's gate: \b{g}? taking its boundary
+            // branch at the region end) reads through the gate, the
+            // per-cell acceptGate answer > 0. The cut exception below
+            // keeps everything live: with the pair cut at to-1, every
+            // \X-internal state alive at to sits on the control path
+            // through the cut's lone high half, where java's node fails
+            // (hitEnd).
+            if (acceptGate(state, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) > 0) {
+                return true; // the continuation's gate, holding at the region end
+            }
             int[] bc = new int[2];
             int[] rg = probeTableFor(state, whole, bc);
             int base = bc[0];
@@ -4732,6 +4795,16 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             return -1; // not an accepting state at all
         }
         int pf = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        if (finalGateByMask != null) {
+            // E3/E9: the per-cell WINNER's gate — a state whose accept
+            // configs MIX a gated and an ungated variant (\b{g}?: the
+            // boundary branch and the skip) has no state-level mask, and
+            // the intersection (0) read as "ungated" lost the gated
+            // winner's held-gate end flags at the cell where it wins.
+            // Allocated iff finalOpsByMask is, and row-faithful to it:
+            // -1 ⇔ no accept config alive in this cell.
+            return finalGateByMask[state * posCells + pf];
+        }
         final int[] fm = this.finalOpsByMask;
         int acceptMask = stateAcceptMask[state];
         if (fm != null) {

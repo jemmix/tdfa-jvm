@@ -52,6 +52,15 @@ final class DfaMinimizer {
     final int[] stateEntryMask, stateAcceptMask, stateStopOnAcceptMask;
     final int[] stateFinalOpsByMask;
     /**
+     * E3/E9: the accept winner's gate mask per posFlags cell (see
+     * FlatDfa.finalGateByMask). Null = no variants (the state-level
+     * acceptMask is exact). Two states whose gate rows differ must never
+     * merge: the accept probes are readers of the merged state, and a
+     * conflated row silently changes their flags (a held gate's end bits
+     * lost, or a clean accept read as gated).
+     */
+    final int[] stateFinalGateByMask;
+    /**
      * Partial-whole side table (null = none): wholeBase/wholeCount/
      * wholeRanges mirror the pruned arrays' layout for the whole-walk
      * relation. Two states may only merge when their WHOLE behavior
@@ -100,8 +109,8 @@ final class DfaMinimizer {
 
     DfaMinimizer(int n, int[] stateMeta, int[] stateBase, int[] stateFinalOpsOff, int[] ranges, int[] ops,
         int[] stateEntryMask, int[] stateAcceptMask, int[] stateStopOnAcceptMask, int[] stateFinalOpsByMask,
-        int[] wholeBase, int[] wholeCount, int[] wholeRanges, byte[] rangeSil, byte[] wholeRangeSil, boolean longest,
-        int posFlagCells, WorkMeter meter) {
+        int[] stateFinalGateByMask, int[] wholeBase, int[] wholeCount, int[] wholeRanges, byte[] rangeSil,
+        byte[] wholeRangeSil, boolean longest, int posFlagCells, WorkMeter meter) {
         this.n = n;
         this.stateMeta = stateMeta;
         this.stateBase = stateBase;
@@ -112,6 +121,7 @@ final class DfaMinimizer {
         this.stateAcceptMask = stateAcceptMask;
         this.stateStopOnAcceptMask = stateStopOnAcceptMask;
         this.stateFinalOpsByMask = stateFinalOpsByMask;
+        this.stateFinalGateByMask = stateFinalGateByMask;
         this.wholeBase = wholeRanges == null ? null : wholeBase;
         this.wholeCount = wholeRanges == null ? null : wholeCount;
         this.wholeRanges = wholeRanges;
@@ -216,14 +226,15 @@ final class DfaMinimizer {
      * one that doesn't, whatever its pruned behavior).
      */
     SigKey attrSig(int s) {
-        int[] sig = new int[7 + attrExtra() + (wholeRanges != null ? 1 : 0)];
+        int[] sig = new int[8 + attrExtra() + (wholeRanges != null ? 1 : 0)];
         fillAttrs(sig, s, 0);
-        // E7/E9: stateMeta bits 17/18 (the cut-reject marks) — a marked
+        // E7/E9: stateMeta bits 17/18/19 (the cut-reject marks) — a marked
         // state must never merge with an unmarked one: the runner's
-        // cluster-cut reject and the flag probes' read silencing key on
-        // them.
+        // cluster-cut reject, the flag probes' read silencing and the
+        // boundary check's exit pin key on them.
         sig[5] = (stateMeta[s] >>> 17) & 1;
         sig[6] = (stateMeta[s] >>> 18) & 1;
+        sig[7] = (stateMeta[s] >>> 19) & 1;
         if (wholeRanges != null) {
             sig[sig.length - 1] = wholeBase != null && wholeBase[s] >= 0 ? wholeCount[s] : 0;
         }
@@ -238,7 +249,8 @@ final class DfaMinimizer {
      * states. Exact cells close that hole by construction.)
      */
     int attrExtra() {
-        return (!longest ? posFlagCells : 0) + (stateFinalOpsByMask != null ? posFlagCells : 0);
+        return (!longest ? posFlagCells : 0) + (stateFinalOpsByMask != null ? posFlagCells : 0)
+            + (stateFinalGateByMask != null ? posFlagCells : 0);
     }
 
     /**
@@ -262,6 +274,15 @@ final class DfaMinimizer {
             int baseFM = s * posFlagCells;
             for (int j = 0; j < posFlagCells; j++) {
                 sig[i++] = stateFinalOpsByMask[baseFM + j];
+            }
+        }
+        if (stateFinalGateByMask != null) {
+            // E3/E9 gate rows: a difference changes the accept probes'
+            // flags (a held gate's end bits vs a quiet clean accept) —
+            // the probes are readers of the merged state.
+            int baseGM = s * posFlagCells;
+            for (int j = 0; j < posFlagCells; j++) {
+                sig[i++] = stateFinalGateByMask[baseGM + j];
             }
         }
         return i;
