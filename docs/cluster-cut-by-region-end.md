@@ -154,6 +154,19 @@ runtime half with the same kind of position-local, stateless check
    like the high one, which the JDK probe confirmed is what java's
    Grapheme does — is its own cluster. Non-`\X` accepts carry no mark and
    are untouched: `a?` on "a" + a cut skin tone still matches `[0,1)`.
+   Refined 2026-12-15 (item 2 of the jur triage): the check now requires
+   BOTH the accept mark (bit 17) and a consumed mark (bit 19 — the
+   kernel has cluster code points consumed, no entry exemption),
+   because bit 17 alone also fires on DOWNSTREAM accepts (the fork's
+   exit bit rides the continuation) and checking those validates the
+   pattern's END instead of the atom's exit — `\X.`'s [1,3) on a
+   Devanagari conjunct, the dot legally consuming into the next
+   cluster, was rejected as mid-cluster where java matches it (java's
+   `nextBoundary` is state-FRESH from the match start). The check also
+   runs in the STRING lane now: that lane carried no check at all, so
+   the give-back's mid-cluster accepts (`\X\B`'s `[0,1)`) matched there
+   while the region walk rejected them — the two lanes disagreed (the
+   burst's SEQ_PATH cells).
 3. **The scan's pair decode is input-bounded, not limit-bounded** —
    java's `Grapheme.nextBoundary` reads a high surrogate at `to - 1` with
    the low one outside, and the engine's `nextGraphemeBoundary` now pairs

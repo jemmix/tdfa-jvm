@@ -35,6 +35,13 @@ public final class DfaStateBuilder {
      * [64] posFlags → variant index, or -1 (no accept config alive).
      */
     public int[] finalMaskVariant;
+    /**
+     * [cells] posFlags → the accept WINNER's gate mask (E3/E9:
+     * acceptGate's per-cell answer — -1 no accept, 0 ungated, else the
+     * required gates). Null = mask-uniform (the state-level mask is
+     * exact there). Parallel to {@link #finalMaskVariant}.
+     */
+    public int[] finalGateVariant;
 
     /**
      * Append one range entry to {@code list}, coalescing INLINE with the

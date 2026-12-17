@@ -75,6 +75,17 @@ final class DeterminizedDfa {
      */
     final BitSet cutRejectInternal;
     /**
+     * E7: states with CONSUMED cut-fork code points — WITHOUT bit 18's
+     * entry exemption (a loop's next-iteration entry does not suppress
+     * it, so the {@code \X+} give-back states stay checked). The
+     * materializer sets stateMeta bit 19; the E7 boundary check requires
+     * it beside the accept mark (bit 17) to pin itself to the atom's
+     * exit — bit 17 alone also fires on downstream accepts (the fork's
+     * exit bit rides the continuation), whose positions are the
+     * pattern's END, not the atom's exit.
+     */
+    final BitSet cutRejectConsumed;
+    /**
      * Size of the register universe at the end of determinization (the
      * global nextReg counter); the register optimization's initial count.
      */
@@ -90,7 +101,7 @@ final class DeterminizedDfa {
 
     DeterminizedDfa(int stateCount, List<DfaStateBuilder> builders, BitSet accept, int[] entryMask, int[] acceptMask,
         int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, BitSet cutRejectAccept,
-        BitSet cutRejectInternal, int registerCount, boolean wholeSideComplete) {
+        BitSet cutRejectInternal, BitSet cutRejectConsumed, int registerCount, boolean wholeSideComplete) {
         this.stateCount = stateCount;
         this.builders = builders;
         this.accept = accept;
@@ -101,6 +112,7 @@ final class DeterminizedDfa {
         this.pikeCutMatters = pikeCutMatters;
         this.cutRejectAccept = cutRejectAccept;
         this.cutRejectInternal = cutRejectInternal;
+        this.cutRejectConsumed = cutRejectConsumed;
         this.registerCount = registerCount;
         this.wholeSideComplete = wholeSideComplete;
     }

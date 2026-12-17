@@ -306,12 +306,25 @@ final class TdfaFinalVariants {
         }
         List<int[]> variants = new ArrayList<>();
         int[] maskVariant = new int[cells];
+        // The per-cell WINNER's gate mask (E9/E3: acceptGate's answer —
+        // -1 no accept in this cell, 0 the winner accepts ungated, else
+        // its required gates). A state whose accept configs MIX a gated
+        // and an ungated variant (\b{g}?: the boundary branch and the
+        // skip) has no state-level mask: the intersection is 0, which
+        // read as "ungated" loses the gated winner's held-gate flags at
+        // the cell where it wins. Uniform states need no row — the
+        // winner is one config everywhere alive, every other accept
+        // config's mask is a superset, so the intersection IS the
+        // winner's mask and the state-level formula stays exact.
+        int[] gateVariant = new int[cells];
         for (int M = 0; M < cells; M++) {
             int w = winner[M];
             if (w < 0) {
                 maskVariant[M] = -1;
+                gateVariant[M] = -1;
                 continue;
             }
+            gateVariant[M] = mk[w];
             int[] opsArr = finalRegopsOf(at.apply(w), cutPairs, M);
             int v = -1;
             for (int k = 0; k < variants.size(); k++) {
@@ -328,6 +341,7 @@ final class TdfaFinalVariants {
         }
         sb.finalOpsVariants = variants.toArray(new int[0][]);
         sb.finalMaskVariant = maskVariant;
+        sb.finalGateVariant = gateVariant;
     }
 
     /**
