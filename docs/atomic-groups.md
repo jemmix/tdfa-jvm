@@ -255,6 +255,25 @@ boundary. **These 56 cells give answers that differ from the JDK** —
 open divergences. The claim that no compile-time-only rule resolves
 them is a design argument backed by the two-family trade-off above,
 not a proof; if it is ever wrong, or if the residue matters to a user,
+the battery reproduces them.
+
+The \X face of the same boundary is measured (2026-12-18, the jur
+triage's item 1): the quantified multi-\X compositions (\X+\X\X and
+neighbors, 268 fuzz records) die to the step-time give-back's
+per-fork drop — the loop's different iteration counts share one
+kernel, and the later exit's fresh body fires the fork, dropping the
+earlier exit's completed continuation, which is java's backtrack
+fallback. Suspending the drop on the re-entry signal (a both-bits
+member) fixes 49 of 158 wrong battery cells but produces 5 new wrong
+answers — the give-back also guards the truncated-atom exits, whose
+configs carry the SAME forkArr shapes as the plain loop's fallbacks
+and as the bounded possessive wraps' commits (a{1,2}+a). The kernel
+at the exit position merges the atom's tail configs, the truncated
+exit and the following atom's entry into one DFA state, so no
+walk-level guard sees the exit either. The full record, with the
+resolution paths (the fork-bit-aware kernel split, the
+config-level boundary check, or accepting the boundary), is the jur
+doc's 2026-12-18 paragraph.
 the fix is a runner change (deferred-accept state) that revisits the
 #195 constraint itself. Until then: they differ, they are counted, and
 the battery reproduces them.
