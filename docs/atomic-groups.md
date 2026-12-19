@@ -270,9 +270,15 @@ same symbol to the same merged target — the subset construction's
 determinism — so no per-entry signal separates them (the attempted
 boundary-check flag killed both paths). The kernel merge is the \X
 face of this boundary: the compile-time-only fork rule cannot see the
-position, and the kernel split that would is an NFA-ization. The full
-record (the mechanism, the measurements, the attempted-and-rejected
-fix) is the jur doc's 2026-12-19 paragraph.
+position, the kernel split that would is an NFA-ization, and the
+assertion-mask escape (gating the exit edges on a CLUSTER_BOUNDARY
+bit — the entries' requiredMask separate where the per-entry flag
+could not) pays the dense-predicate cost this doc's E3 analysis
+rejected: the posFlagCells doubling breaks the 32768 cap and the
+kernel identity explodes (\X+\X\X: 161 → 699 states, over the edge
+budget) — measured 2026-12-19, reverted. The full record (the
+mechanism, the measurements, the three attempted-and-rejected fixes)
+is the jur doc's 2026-12-19 paragraphs.
 the fix is a runner change (deferred-accept state) that revisits the
 #195 constraint itself. Until then: they differ, they are counted, and
 the battery reproduces them.
