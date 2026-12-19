@@ -451,8 +451,8 @@ final class TdfaMaterializer {
                 }
                 flat.ranges[o + 3] = opsOff;
                 flat.ranges[o + 4] = r.requiredMask;
-                if (flat.rangeSil != null && r.silenced) {
-                    flat.rangeSil[rangesHead] = 1;
+                if (flat.rangeSil != null && r.flags != 0) {
+                    flat.rangeSil[rangesHead] = r.flags;
                 }
                 rangesHead++;
             }
@@ -489,8 +489,8 @@ final class TdfaMaterializer {
                     }
                     flat.wholeRanges[o + 3] = wholeOpsOff;
                     flat.wholeRanges[o + 4] = r.requiredMask;
-                    if (flat.wholeRangeSil != null && r.silenced) {
-                        flat.wholeRangeSil[wholeHead] = 1;
+                    if (flat.wholeRangeSil != null && r.flags != 0) {
+                        flat.wholeRangeSil[wholeHead] = r.flags;
                     }
                     wholeHead++;
                 }

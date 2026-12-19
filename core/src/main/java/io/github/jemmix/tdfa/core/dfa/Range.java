@@ -17,18 +17,22 @@ public final class Range {
      * or the pattern's continuation — its own node rules) stay live.
      * Entries differ only in this flag do not coalesce.
      */
-    public final boolean silenced;
+    /** Bit 0: E9's per-entry silencing (see Tdfa.rangeSil). Bit 1: the
+     *  kernel-split boundary check — the entry's source configs include a
+     *  \X atom's exit path; the walk validates the step's SOURCE position
+     *  as a cluster boundary (java's atom never exits mid-cluster). */
+    public final byte flags;
 
     public Range(int lo, int hi, int target, int[] ops, int requiredMask) {
-        this(lo, hi, target, ops, requiredMask, false);
+        this(lo, hi, target, ops, requiredMask, (byte) 0);
     }
 
-    public Range(int lo, int hi, int target, int[] ops, int requiredMask, boolean silenced) {
+    public Range(int lo, int hi, int target, int[] ops, int requiredMask, byte flags) {
         this.lo = lo;
         this.hi = hi;
         this.target = target;
         this.ops = ops;
         this.requiredMask = requiredMask;
-        this.silenced = silenced;
+        this.flags = flags;
     }
 }

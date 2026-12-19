@@ -58,28 +58,28 @@ public final class DfaStateBuilder {
      * signal); false when merged into the previous entry.
      */
     public boolean addRange(int lo, int hi, int target, int[] ops, int requiredMask) {
-        return addRange(ranges, lo, hi, target, ops, requiredMask, false);
+        return addRange(ranges, lo, hi, target, ops, requiredMask, (byte) 0);
     }
 
-    public boolean addRange(int lo, int hi, int target, int[] ops, int requiredMask, boolean silenced) {
-        return addRange(ranges, lo, hi, target, ops, requiredMask, silenced);
+    public boolean addRange(int lo, int hi, int target, int[] ops, int requiredMask, byte flags) {
+        return addRange(ranges, lo, hi, target, ops, requiredMask, flags);
     }
 
     public static boolean addRange(List<Range> list, int lo, int hi, int target, int[] ops, int requiredMask) {
-        return addRange(list, lo, hi, target, ops, requiredMask, false);
+        return addRange(list, lo, hi, target, ops, requiredMask, (byte) 0);
     }
 
     public static boolean addRange(List<Range> list, int lo, int hi, int target, int[] ops, int requiredMask,
-        boolean silenced) {
+        byte flags) {
         if (!list.isEmpty()) {
             Range last = list.get(list.size() - 1);
-            if (last.hi == lo - 1 && last.target == target && last.requiredMask == requiredMask
-                && last.silenced == silenced && Arrays.equals(last.ops, ops)) {
-                list.set(list.size() - 1, new Range(last.lo, hi, target, ops, requiredMask, silenced));
+            if (last.hi == lo - 1 && last.target == target && last.requiredMask == requiredMask && last.flags == flags
+                && Arrays.equals(last.ops, ops)) {
+                list.set(list.size() - 1, new Range(last.lo, hi, target, ops, requiredMask, flags));
                 return false;
             }
         }
-        list.add(new Range(lo, hi, target, ops, requiredMask, silenced));
+        list.add(new Range(lo, hi, target, ops, requiredMask, flags));
         return true;
     }
 
@@ -100,8 +100,8 @@ public final class DfaStateBuilder {
         for (int i = 1; i < list.size(); i++) {
             Range next = list.get(i);
             if (next.lo == cur.hi + 1 && next.target == cur.target && Arrays.equals(next.ops, cur.ops)
-                && next.requiredMask == cur.requiredMask && next.silenced == cur.silenced) {
-                cur = new Range(cur.lo, next.hi, cur.target, cur.ops, cur.requiredMask, cur.silenced);
+                && next.requiredMask == cur.requiredMask && next.flags == cur.flags) {
+                cur = new Range(cur.lo, next.hi, cur.target, cur.ops, cur.requiredMask, cur.flags);
             } else {
                 out.add(cur);
                 cur = next;

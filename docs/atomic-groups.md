@@ -257,23 +257,22 @@ them is a design argument backed by the two-family trade-off above,
 not a proof; if it is ever wrong, or if the residue matters to a user,
 the battery reproduces them.
 
-The \X face of the same boundary is measured (2026-12-18, the jur
-triage's item 1): the quantified multi-\X compositions (\X+\X\X and
-neighbors, 268 fuzz records) die to the step-time give-back's
-per-fork drop — the loop's different iteration counts share one
-kernel, and the later exit's fresh body fires the fork, dropping the
-earlier exit's completed continuation, which is java's backtrack
-fallback. Suspending the drop on the re-entry signal (a both-bits
-member) fixes 49 of 158 wrong battery cells but produces 5 new wrong
-answers — the give-back also guards the truncated-atom exits, whose
-configs carry the SAME forkArr shapes as the plain loop's fallbacks
-and as the bounded possessive wraps' commits (a{1,2}+a). The kernel
-at the exit position merges the atom's tail configs, the truncated
-exit and the following atom's entry into one DFA state, so no
-walk-level guard sees the exit either. The full record, with the
-resolution paths (the fork-bit-aware kernel split, the
-config-level boundary check, or accepting the boundary), is the jur
-doc's 2026-12-18 paragraph.
+The \X face of the same boundary is measured (2026-12-18) and its
+composition half LANDED (2026-12-19, the jur triage's item 1): the
+plain greedy loop's exit edge now carries the atom fork's ENTER stamp
+(body+exit bits — the backtrack point, immune to the give-back's
+pure-exit drop) and the give-back suspends in kernels carrying a
+both-bits member; the quantified multi-\X compositions' battery
+divergences went 132 → 13, the possessive wraps' commits unchanged.
+The REMAINING 13 are the truncated-atom exits (a first \X stopped
+mid-cluster): the tail's continuation and the truncated exit step the
+same symbol to the same merged target — the subset construction's
+determinism — so no per-entry signal separates them (the attempted
+boundary-check flag killed both paths). The kernel merge is the \X
+face of this boundary: the compile-time-only fork rule cannot see the
+position, and the kernel split that would is an NFA-ization. The full
+record (the mechanism, the measurements, the attempted-and-rejected
+fix) is the jur doc's 2026-12-19 paragraph.
 the fix is a runner change (deferred-accept state) that revisits the
 #195 constraint itself. Until then: they differ, they are counted, and
 the battery reproduces them.
