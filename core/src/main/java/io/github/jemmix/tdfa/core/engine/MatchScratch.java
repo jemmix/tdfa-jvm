@@ -66,6 +66,17 @@ public final class MatchScratch {
     public int gbOrigin;
 
     /**
+     * E5 (docs/grapheme-scan-ladder.md): the FIRST cluster boundary after
+     * {@link #gbOrigin} over the current op's text — the precomposed form
+     * of the {@code \b{g}} predicate's origin scan, lazily computed by the
+     * runner on its first consult of the op and reset to -1 wherever
+     * {@code gbOrigin} is written (the origin is op-constant, so the value
+     * is too). The ladder's mask machinery reads it in O(1) instead of
+     * re-scanning a cluster per gated step.
+     */
+    public int gbFirstB = -1;
+
+    /**
      * Grow-only register file: returns an array of at least {@code n} ints,
      * cached in this carrier. Contents undefined; refill {@code [0, n)}
      * before reading.

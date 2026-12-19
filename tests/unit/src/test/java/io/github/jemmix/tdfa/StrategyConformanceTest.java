@@ -141,6 +141,32 @@ class StrategyConformanceTest {
      *  null (everything else) instead of the throw. INLINED shapes
      *  (a*, (a|b)*c, \d+) and one DELEGATE shape (the literal needle) —
      *  the delegate path was always clean via the embedded runner. */
+    /** E5 (docs/grapheme-scan-ladder.md): a {@code \b{g}} artifact over a
+     *  String rides the SEARCH LADDER (the precomposed origin consult
+     *  answers the graph bit in O(1)) instead of runGeneric's
+     *  restart-per-position walk — the quadratic every HANG_ENGINE record
+     *  sat on. The CharSequence path keeps the generic route (the seam's
+     *  posture), and the answers agree either way (the sweep and the
+     *  parity batteries own the correctness; this pins the ROUTING). */
+    @Test
+    void graphBoundaryArtifactRidesTheLadderOnString() {
+        for (String p : new String[]{"\\b{g}.{2,}9", "\\b{g}z"}) {
+            RegexEngine vm = vm(p);
+            TdfaRunner.traceSnapshot();
+            boolean found = vm.find("abcdefghij");
+            List<TdfaRunner.Strategy> t = TdfaRunner.traceSnapshot();
+            assertThat(found).as("find %s", p).isFalse();
+            assertThat(t).as("graph ladder routing %s (vm=%s)", p, t).isNotEmpty()
+                .doesNotContain(TdfaRunner.Strategy.GENERIC);
+            // The seam keeps its posture: a CharSequence input routes the
+            // generic walk (the origin threads through the region bases).
+            TdfaRunner.traceSnapshot();
+            vm.find(new StringBuilder("abcdefghij"));
+            List<TdfaRunner.Strategy> cs = TdfaRunner.traceSnapshot();
+            assertThat(cs).as("graph CharSequence routing %s (vm=%s)", p, cs).contains(TdfaRunner.Strategy.GENERIC);
+        }
+    }
+
     @Test
     void engineTierFromBoundsContract() {
         for (String p : new String[]{"a*", "(a|b)*c", "\\d+", "abc"}) {
