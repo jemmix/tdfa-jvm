@@ -635,6 +635,31 @@ class JurApiParityTest {
         cutExpect("(?>a)", "a\uD83C\uDFFB", 0, 2, "[0..1)", f);
     }
 
+    /** The quantified-multi-\X compositions (the kernel-split landing,
+     *  docs/fuzz-jur-2026-11-25.md): the plain greedy loop's exit path is
+     *  the BACKTRACK point — the loop's exit edge carries the atom fork's
+     *  ENTER stamp (body+exit bits, immune to the give-back's pure-exit
+     *  drop), and the give-back is suspended in kernels carrying a
+     *  both-bits member (the loop's different iteration counts share the
+     *  kernel; the later exit's fresh body must not drop the earlier
+     *  exit's completed continuation — java's backtrack fallback). The
+     *  possessive wraps' exit chains stay exit-only and keep the commit
+     *  (a{1,2}+a's battery owns that). Measured on the live JDK. */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void quantifiedClusterCompositionsMatchTheLiveOracle(RegexEngineFactory f) {
+        cutExpect("\\X+\\X\\X", "abcd", 0, 4, "[0..4)", f);
+        cutExpect("\\X+\\X\\X", "abc", 0, 3, "[0..3)", f);
+        cutExpect("\\X*\\X\\X", "abc", 0, 3, "[0..3)", f);
+        cutExpect("\\X+\\Xq", "abcq", 0, 4, "[0..4)", f);
+        cutExpect("\\X+\\X\\X\\X", "abcd", 0, 4, "[0..4)", f);
+        cutExpect("\\X{1,2}\\X\\X", "abcd", 0, 4, "[0..4)", f);
+        cutExpect("\\X{2,}\\X\\X", "abcde", 0, 5, "[0..5)", f);
+        cutExpect("\\X+\\X0", "abc0", 0, 4, "[0..4)", f);
+        cutExpect("\\X+\\X\\.", "abc.", 0, 4, "[0..4)", f);
+        cutExpect("\\X\\X+\\X", "abcd", 0, 4, "[0..4)", f);
+    }
+
     /** find-all over a region, both the engine and the literal expectation. */
     private static void cutExpect(String p, String in, int from, int to, String expect, RegexEngineFactory f) {
         PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile(p, 0, f).matcher(in);

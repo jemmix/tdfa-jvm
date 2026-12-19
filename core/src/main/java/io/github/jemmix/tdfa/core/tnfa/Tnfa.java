@@ -648,6 +648,15 @@ public final class Tnfa {
             int bodyPri, skipPri;
             int s; // QUEST: s; STAR_NULLABLE: hub; STAR_PLAIN: s0; PLUS: loopBack
             int hub; // STAR_PLAIN: the loop hub
+            /** Fork count when the loop body's construction started: the
+             *  forks minted INSIDE the body (a plain loop over an atomic
+             *  body — \X+ — mints the atom's cut fork). The loop's EXIT
+             *  edge carries the body fork's ENTER stamp (rank 3: set the
+             *  body bit) so the exit path reads completed-and-exited (body
+             * + exit — the backtrack point, immune to the give-back's
+             * pure-exit drop), where the possessive wraps' exit chains
+             * stay exit-only and commit. */
+            int forkLo;
             // CONCAT scratch: children, next index (descending), threaded entry
             List<Ast> ch;
             int idx;
@@ -872,6 +881,7 @@ public final class Tnfa {
                             f.s = fresh(); // plus loop hub (at body exit)
                             f.zweSplit = r.zeroWidthExit; // finding 2's unbounded mirror
                             f.zweLo = counter;
+                            f.forkLo = possessiveForks;
                             frames.push();
                             stack.push(f);
                             pushNode(stack, body, f.s);
@@ -882,6 +892,7 @@ public final class Tnfa {
                             f.skipPri = skipPri;
                             f.s = fresh(); // pre-loop decision: initial skip vs enter
                             f.hub = fresh(); // loop hub: iterate vs exit
+                            f.forkLo = possessiveForks;
                             frames.push();
                             stack.push(f);
                             pushNode(stack, body, f.hub);
@@ -897,6 +908,7 @@ public final class Tnfa {
                         f.s = fresh();
                         f.zweSplit = r.zeroWidthExit; // finding 2's unbounded mirror
                         f.zweLo = counter;
+                        f.forkLo = possessiveForks;
                         frames.push();
                         stack.push(f);
                         pushNode(stack, body, f.s);
@@ -1092,6 +1104,15 @@ public final class Tnfa {
                     if (pfork) {
                         forkEps(hub, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
                         forkEps(hub, f.entryTo, f.skipPri, f.forkExit); // or exit (no ntag)
+                    } else if (possessiveForks > f.forkLo) {
+                        // E1/kernel-split (docs/fuzz-jur-2026-11-25.md): a
+                        // plain greedy loop over a forked body — the exit
+                        // edge carries the body fork's ENTER stamp: the exit
+                        // path reads completed-and-exited (body+exit — the
+                        // BACKTRACK point, immune to the give-back's
+                        // pure-exit drop), the loop's give-back semantics.
+                        eps(hub, bodyStart, f.bodyPri);
+                        forkEps(hub, f.entryTo, f.skipPri, (f.forkLo << 2) | 3);
                     } else {
                         eps(hub, bodyStart, f.bodyPri);
                         eps(hub, f.entryTo, f.skipPri);
@@ -1139,6 +1160,10 @@ public final class Tnfa {
                     if (pfork) {
                         forkEps(f.hub, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
                         forkEps(f.hub, f.entryTo, f.skipPri, f.forkExit); // or exit
+                    } else if (possessiveForks > f.forkLo) {
+                        // E1/kernel-split — see the STAR_NULLABLE twin's comment.
+                        eps(f.hub, bodyStart, f.bodyPri);
+                        forkEps(f.hub, f.entryTo, f.skipPri, (f.forkLo << 2) | 3);
                     } else {
                         eps(f.hub, bodyStart, f.bodyPri);
                         eps(f.hub, f.entryTo, f.skipPri);
@@ -1159,6 +1184,10 @@ public final class Tnfa {
                     if (pfork) {
                         forkEps(f.s, bodyStart, f.bodyPri, f.forkBody | 2);
                         forkEps(f.s, f.entryTo, f.skipPri, f.forkExit);
+                    } else if (possessiveForks > f.forkLo) {
+                        // E1/kernel-split — see the STAR_NULLABLE twin's comment.
+                        eps(f.s, bodyStart, f.bodyPri);
+                        forkEps(f.s, f.entryTo, f.skipPri, (f.forkLo << 2) | 3);
                     } else {
                         eps(f.s, bodyStart, f.bodyPri);
                         eps(f.s, f.entryTo, f.skipPri);

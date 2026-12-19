@@ -1139,11 +1139,12 @@ final class TdfaCompiler {
                     int setId = activeSetId[bi];
                     // E9: the whole-side entry's silencing flag — the source
                     // list this sweep steps (uncut for cut contexts).
-                    boolean sil = allStepInternal(ctx.cut ? ctx.uncut : ctx.configs, rangeActiveEdges[bi]);
+                    List<Config> wsrc = ctx.cut ? ctx.uncut : ctx.configs;
+                    byte wfl = (byte) (allStepInternal(wsrc, rangeActiveEdges[bi]) ? 1 : 0);
                     if (done[setId]) {
                         TdfaStateIndex.AddResult ar = perSet[setId];
                         if (ar != null) {
-                            addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, sil);
+                            addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, wfl);
                         }
                         continue;
                     }
@@ -1169,7 +1170,7 @@ final class TdfaCompiler {
                     }
                     perSet[setId] = ar;
                     res[setId] = ar.targetId;
-                    addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, sil);
+                    addWhole(sid, rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, wfl);
                 }
             }
             emitWholeDeadMarkers(sid, ctxs, setResU);
@@ -1363,19 +1364,19 @@ final class TdfaCompiler {
                 // E9: the per-entry silencing flags for this (context, cell)
                 // — the pruned walk steps ctx.configs, the whole-side step
                 // the uncut list (identical unless this context cut).
-                boolean silP = allStepInternal(ctx.configs, rangeActiveEdges[bi]);
-                boolean silW = ctx.cut ? allStepInternal(ctx.uncut, rangeActiveEdges[bi]) : silP;
+                byte flP = (byte) (allStepInternal(ctx.configs, rangeActiveEdges[bi]) ? 1 : 0);
+                byte flW = ctx.cut ? (byte) (allStepInternal(ctx.uncut, rangeActiveEdges[bi]) ? 1 : 0) : flP;
                 if (perSetDone[setId]) {
                     TdfaStateIndex.AddResult ar = perSet[setId];
                     if (ar != null) {
-                        if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, silP)) {
+                        if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, flP)) {
                             chargeRange();
                         }
                     }
                     if (perSetU != null) {
                         TdfaStateIndex.AddResult arU = perSetU[setId];
                         if (arU != null) {
-                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, silW);
+                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, flW);
                         }
                     }
                     continue;
@@ -1393,7 +1394,7 @@ final class TdfaCompiler {
                         perSetU[setId] = arU;
                         setResU[setId] = arU == null ? -1 : arU.targetId;
                         if (arU != null) {
-                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, silW);
+                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, flW);
                         }
                     }
                     continue;
@@ -1410,7 +1411,7 @@ final class TdfaCompiler {
                     System.err.println("[tdfa] state " + sid + " on '" + (char) rangeLo + "' (" + rangeLo + ") -> "
                         + ar.targetId + " ops.len=" + ops.length + " mask=" + ctx.orMask);
                 }
-                if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, silP)) {
+                if (builders.get(sid).addRange(rangeLo, rangeHi, ar.targetId, ar.ops, ctx.orMask, flP)) {
                     chargeRange();
                 }
                 if (!processed.get(ar.targetId)) {
@@ -1423,7 +1424,7 @@ final class TdfaCompiler {
                     perSetU[setId] = arU;
                     setResU[setId] = arU == null ? -1 : arU.targetId;
                     if (arU != null) {
-                        addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, silW);
+                        addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, flW);
                     }
                 }
             }
@@ -1487,7 +1488,7 @@ final class TdfaCompiler {
     }
 
     private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask) {
-        return addWhole(sid, lo, hi, target, ops, requiredMask, false);
+        return addWhole(sid, lo, hi, target, ops, requiredMask, (byte) 0);
     }
 
     /**
@@ -1496,7 +1497,7 @@ final class TdfaCompiler {
      * charge would exceed it. The E9 silenced flag rides like the pruned
      * one (see {@link #allStepInternal}).
      */
-    private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask, boolean silenced) {
+    private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask, byte flags) {
         if (wholeAbandoned) {
             return false;
         }
@@ -1508,7 +1509,7 @@ final class TdfaCompiler {
         if (wholeList == null) {
             return false;
         }
-        boolean fresh = DfaStateBuilder.addRange(wholeList, lo, hi, target, ops, requiredMask, silenced);
+        boolean fresh = DfaStateBuilder.addRange(wholeList, lo, hi, target, ops, requiredMask, flags);
         if (fresh) {
             boxedRangeBytes += BudgetWeights.RANGE_BOXED_BYTES;
         }
@@ -2351,14 +2352,31 @@ final class TdfaCompiler {
         // when the fork commits to the first completing alternative
         // (the alternation commit above), mirroring java's
         // try-in-order-until-success backtracker.
-        int fired = possessiveForks > 0 ? 0 : -1;
-        if (Boolean.getBoolean("tdfa.debugfork") && possessiveForks > 0) {
-            StringBuilder db = new StringBuilder("[step] n=" + configs.size());
+        // SUSPENDED in loop-composition kernels: a config carrying BOTH
+        // bits of some fork is a re-entry OR (the kernel-split landing) a
+        // plain greedy loop's ENTER-stamped EXIT path — the backtrack
+        // point. The loop's different iteration counts share this kernel;
+        // the LATER exit's fresh body fires its fork and would drop the
+        // EARLIER exit's completed continuation — java's backtrack
+        // fallback. The possessive wraps' exit chains stay exit-only (no
+        // ENTER stamp) and keep the give-back; the truncated-exit paths
+        // (no loop, no stamp) die to it as before.
+        boolean loopComposition = false;
+        if (possessiveForks > 0) {
             for (Config c : configs) {
-                db.append(' ').append(c.state).append('/').append(Integer.toBinaryString(c.forkArr));
+                int fa = c.forkArr;
+                for (int f = 0; f < possessiveForks && fa != 0; f++, fa >>>= 2) {
+                    if ((fa & 3) == 3) {
+                        loopComposition = true;
+                        break;
+                    }
+                }
+                if (loopComposition) {
+                    break;
+                }
             }
-            System.err.println(db);
         }
+        int fired = possessiveForks > 0 && !loopComposition ? 0 : -1;
         for (int ci = 0; ci < configs.size(); ci++) {
             if (suppress && ci > firstAcceptIdx) {
                 continue; // pike-cut: lower-priority paths past the first live accept
@@ -2374,7 +2392,11 @@ final class TdfaCompiler {
                     // Pure body members are the alternation's other
                     // alternatives — they die at closure time when the
                     // fork commits to the first completing alternative,
-                    // not here at step time.
+                    // not here at step time. BOTH-bits members (the loop
+                    // re-entry; the plain greedy loop's EXIT path since the
+                    // kernel-split landing stamps its exit edge ENTER) are
+                    // immune — the backtrack point, never the give-back's
+                    // target.
                     if (((fa >> (2 * f)) & 3) == 2 && (fired & bodyBit) != 0) {
                         c = null; // a later exit-only member: the give-back drop
                         break;
