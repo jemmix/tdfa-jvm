@@ -235,6 +235,7 @@ public class Matcher implements java.util.regex.MatchResult {
             // \b{g}'s origin is java's matcher.last — the PREVIOUS op's
             // end, 0-clamped (java's reset value), NOT the sentinel start.
             scratch.gbOrigin = gBaseSet ? lastMatchEnd : 0;
+            scratch.gbFirstB = -1; // E5: the precomposed consult is origin-scoped
         }
         gBaseSet = true;
     }
@@ -254,6 +255,7 @@ public class Matcher implements java.util.regex.MatchResult {
         if (scratch != null) {
             scratch.prevMatchEnd = lastOpGBase - origin;
             scratch.gbOrigin = gbAbs - origin;
+            scratch.gbFirstB = -1; // view coordinates: recompute lazily
         }
         return gbAbs;
     }
@@ -261,6 +263,7 @@ public class Matcher implements java.util.regex.MatchResult {
     private void restoreGbOrigin(int gbAbs) {
         if (scratch != null) {
             scratch.gbOrigin = gbAbs;
+            scratch.gbFirstB = -1;
         }
     }
 

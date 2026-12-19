@@ -19,8 +19,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] File upstream: JDK grapheme bugs, four issues ([record](docs/jdk-grapheme-bugs.md))
 - [ ] Quantified \X compositions differ: 268 burst records ([status](docs/fuzz-jur-2026-11-25.md#status-2026-12-15-what-still-differs-from-the-jdk))
 - [ ] Possessive exit-accept race: 56 cells differ ([boundary](docs/atomic-groups.md#the-boundary-the-exits-accept-can-precede-the-iterations-completion))
-- [ ] \b{g} boundary bitset: pre-E1 hangs unverified against ([design](docs/grapheme-scan-ladder.md))
-- [ ] Full-length jur soak: certify the closed rows, same seed ([status](docs/fuzz-jur-2026-11-25.md#status-2026-12-15-what-still-differs-from-the-jdk))
+- [ ] Full-length jur soak: certify E5 and the closed rows ([status](docs/fuzz-jur-2026-11-25.md#status-2026-12-15-what-still-differs-from-the-jdk))
 - [ ] Watch JDK-8381696; leak skips auto-retire via probe ([analysis](docs/jdk-8381696-restart-tag-leak-fix.md))
 - [ ] Local overnight cross-rung soak; refresh README numbers
 - [ ] Verify TDFA(1) conformance vs paper wording (lookahead delay)

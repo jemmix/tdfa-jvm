@@ -1097,15 +1097,27 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             sc = new MatchScratch();
         }
         MatchHolder h;
-        if (needsPrevEnd || needsGraphBound || needsUnixBits || needsOtherBits) {
-            // \G / \b{g} artifacts never ride the fast lanes: their flag
-            // tables carry the extra dimensions and every predicate consults
-            // the threaded bases (\b{g}'s scan origin rides the carrier) —
-            // the region seam's posture, one walk family for the family of
-            // bases.
+        if (needsPrevEnd || needsUnixBits || needsOtherBits || (needsGraphBound && !(input instanceof String))) {
+            // \G / the unix and other-bit families / the region and
+            // CharSequence paths of \b{g} never ride the fast lanes: their
+            // flag tables carry the extra dimensions and every predicate
+            // consults the threaded bases (\b{g}'s scan origin rides the
+            // carrier) — the region seam's posture, one walk family for the
+            // family of bases.
             trace(Strategy.GENERIC);
             h = runGeneric(input, from, input.length(), false, false, sc, 0, input.length(), 0, input.length(),
                 gBase(sc), gbOrig(sc));
+        } else if (needsGraphBound) {
+            // E5 (docs/grapheme-scan-ladder.md): a graph-boundary artifact
+            // over a String rides the SEARCH LADDER — the precomposed origin
+            // consult (sc.gbFirstB) answers the graph bit in O(1), so the
+            // linear candidate scan serves it exactly like the word-boundary
+            // family. The restart-per-position walk (runGeneric) was the
+            // quadratic every HANG_ENGINE record sat on. The fast lane stays
+            // graph-free (its walks are sc-less); the region and view paths
+            // route above.
+            String sg = (String) input;
+            h = runStringExtract(sg, from, sg.length(), sc);
         } else if (input instanceof String) {
             String s = (String) input;
             Strategy force = forcedStrategy();
@@ -1581,7 +1593,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // Entry check for start state — inline
         {
             int entryReq = sem[state];
-            if (entryReq != 0 && !maskSatisfied(input, pos, to, entryReq)) {
+            if (entryReq != 0 && !maskSatisfied(input, pos, to, entryReq, sc)) {
                 return null;
             }
         }
@@ -1630,7 +1642,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                         // accept config is alive under these posFlags (the gate
                         // the sam-intersection only approximates), cell = its φ.
                         if (posFlags < 0) {
-                            posFlags = positionFlags(input, pos, to);
+                            posFlags = positionFlags(input, pos, to, sc);
                         }
                         int cell = fm[state * posCells + posFlags];
                         if (WTRACE) {
@@ -1659,7 +1671,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                                 // uniform (assertion-free) — skip the 2×charAt +
                                 // word lookups; other readers recompute lazily.
                                 if (posFlags < 0 && stopMaskUniform == null) {
-                                    posFlags = positionFlags(input, pos, to);
+                                    posFlags = positionFlags(input, pos, to, sc);
                                 }
                                 if (stopNow(state, posFlags)) {
                                     break;
@@ -1667,7 +1679,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                             }
                         } else {
                             if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to);
+                                posFlags = positionFlags(input, pos, to, sc);
                             }
                             if ((posFlags & acceptMask) == acceptMask) {
                                 if (WTRACE) {
@@ -1737,7 +1749,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                         int requiredMask = rg[o + 4];
                         if (requiredMask != 0) {
                             if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to);
+                                posFlags = positionFlags(input, pos, to, sc);
                             }
                             if ((posFlags & requiredMask) != requiredMask) {
                                 continue;
@@ -1779,7 +1791,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     boolean ok = requiredMask == 0;
                     if (!ok) {
                         if (posFlags < 0) {
-                            posFlags = positionFlags(input, pos, to);
+                            posFlags = positionFlags(input, pos, to, sc);
                         }
                         ok = (posFlags & requiredMask) == requiredMask;
                     }
@@ -1799,7 +1811,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             // reporting empty instead of null).
             int width = c > 0xFFFF ? 2 : 1;
             int entryReqNext = sem[chosenTarget];
-            if (entryReqNext != 0 && !maskSatisfied(input, pos + width, to, entryReqNext)) {
+            if (entryReqNext != 0 && !maskSatisfied(input, pos + width, to, entryReqNext, sc)) {
                 break;
             }
             if (regs != null) {
@@ -1873,7 +1885,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * it (computed at most once per position, and only when a gated
      * accept is actually live).
      */
-    private boolean acceptLive(String input, int pos, int to, int[] live, int[] flags) {
+    private boolean acceptLive(String input, int pos, int to, int[] live, int[] flags, MatchScratch sc) {
         final int[] ab = acceptBits;
         if (maskedAcceptStates == null) {
             for (int w = 0; w < stateWords; w++) {
@@ -1888,7 +1900,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             while (both != 0) {
                 int bit = Integer.numberOfTrailingZeros(both);
                 both &= both - 1;
-                if (acceptStateLive(input, pos, to, (w << 5) + bit, flags)) {
+                if (acceptStateLive(input, pos, to, (w << 5) + bit, flags, sc)) {
                     return true;
                 }
             }
@@ -1898,7 +1910,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
 
     /** The per-state gate probe: 0-mask accepts hold, φ cells decide by
      *  the step's posFlags, masked ones by the mask-directed predicate. */
-    private boolean acceptStateLive(String input, int pos, int to, int s, int[] flags) {
+    private boolean acceptStateLive(String input, int pos, int to, int s, int[] flags, MatchScratch sc) {
         final int[] sam = stateAcceptMask;
         final int[] fm = this.finalOpsByMask;
         // gate: -1 = φ cell decides, 0 = ungated, else the accept mask
@@ -1908,11 +1920,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         }
         if (gate < 0) {
             if (flags[0] < 0) {
-                flags[0] = positionFlags(input, pos, to);
+                flags[0] = positionFlags(input, pos, to, sc);
             }
             return fm[s * posCells + flags[0]] >= 0;
         }
-        return maskSatisfied(input, pos, to, gate);
+        return maskSatisfied(input, pos, to, gate, sc);
     }
 
     /**
@@ -1983,7 +1995,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * one lookup (disjoint ⇒ the single containing entry); the rest keep
      * the anchor search + prefix-max walk-back.
      */
-    private boolean scanStep(int s, int c, String input, int pos, int to, int[] next) {
+    private boolean scanStep(int s, int c, String input, int pos, int to, int[] next, MatchScratch sc) {
         final int[] rg = this.ranges;
         final WideDispatch wd = this.wide;
         int ri = wd != null ? wd.rangeIndex(s, c) : WideDispatch.NONE;
@@ -1993,7 +2005,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             }
             int mo = (stateBase[s] + ri) * 5;
             int t = rg[mo + 2];
-            if (t >= 0 && (!rangeMaskGates || maskSatisfied(input, pos, to, rg[mo + 4]))) {
+            if (t >= 0 && (!rangeMaskGates || maskSatisfied(input, pos, to, rg[mo + 4], sc))) {
                 next[t >>> 5] |= 1 << (t & 31);
                 return true;
             }
@@ -2016,7 +2028,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             int mo = (base + i) * 5;
             if (c <= rg[mo + 1]) {
                 int t = rg[mo + 2];
-                if (t >= 0 && (!rangeMaskGates || maskSatisfied(input, pos, to, rg[mo + 4]))) {
+                if (t >= 0 && (!rangeMaskGates || maskSatisfied(input, pos, to, rg[mo + 4], sc))) {
                     next[t >>> 5] |= 1 << (t & 31);
                     fired = true;
                 }
@@ -2047,7 +2059,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         int[] pf = {-1}; // per-position posFlags cache (φ-gated probes)
         for (int pos = from; pos <= to; pos++) {
             pf[0] = -1;
-            if (acceptLive(input, pos, to, live, pf)) {
+            if (acceptLive(input, pos, to, live, pf, sc)) {
                 return W;
             }
             if (pos == to) {
@@ -2058,7 +2070,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             Arrays.fill(next, 0, nwords, 0);
             boolean empty = true;
             if (seedOnly) {
-                if (scanStep(ss, c, input, pos, to, next)) {
+                if (scanStep(ss, c, input, pos, to, next, sc)) {
                     empty = false;
                 }
             } else {
@@ -2067,7 +2079,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     while (bits != 0) {
                         int bit = Integer.numberOfTrailingZeros(bits);
                         bits &= bits - 1;
-                        if (scanStep((w << 5) + bit, c, input, pos, to, next)) {
+                        if (scanStep((w << 5) + bit, c, input, pos, to, next, sc)) {
                             empty = false;
                         }
                     }
@@ -2081,7 +2093,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // at codepoint positions.
                 if ((stateMeta[startState] & 1) != 0) {
                     pf[0] = -1; // the probe's position is pos+1, not pos
-                    if (acceptStateLive(input, pos + 1, to, startState, pf)) {
+                    if (acceptStateLive(input, pos + 1, to, startState, pf, sc)) {
                         return W;
                     }
                 }
@@ -2089,7 +2101,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // consumed as a lone BMP char rejoins the aligned stream at
                 // pos+2 — merge its start-state targets into the next set,
                 // gated on required masks like every other transition.
-                if (scanStep(startState, input.charAt(pos + 1), input, pos + 1, to, next)) {
+                if (scanStep(startState, input.charAt(pos + 1), input, pos + 1, to, next, sc)) {
                     empty = false;
                 }
             }
@@ -3265,6 +3277,39 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * intended is an open question under JDK-8394894; parity mirrors it
      * either way.
      */
+    /**
+     * E5 (docs/grapheme-scan-ladder.md): {@link #graphBoundaryHolds} with
+     * the origin scan PRECOMPOSED — the first boundary after the carrier's
+     * origin, computed once per op (the origin is op-constant) and cached
+     * in {@code sc.gbFirstB}. The live predicate's scan term
+     * {@code nextGraphemeBoundary(s, gbO, gbTo) <= pos} equals
+     * {@code min(b1, gbTo) <= pos} (the scan returns the first boundary
+     * after the origin, capped at its limit — both caps agree at the
+     * early-out and at a cluster spanning the limit), so the ladder's mask
+     * machinery answers the {@code \b{g}} bit in O(1) per gated step
+     * instead of walking a cluster. Null {@code sc} (the sc-less lanes,
+     * which graph artifacts never reach) reads FALSE — pass the carrier.
+     */
+    private boolean graphBoundaryHoldsFast(CharSequence s, int pos, int gbFrom, int gbTo, MatchScratch sc) {
+        if (pos == gbFrom) {
+            return true;
+        }
+        if (pos >= gbTo) {
+            return true;
+        }
+        if (pos > 0 && Character.isHighSurrogate(s.charAt(pos - 1)) && Character.isLowSurrogate(s.charAt(pos))) {
+            return false;
+        }
+        if (sc == null) {
+            return nextGraphemeBoundary(s, 0, gbTo) <= pos; // sc-less lane: the reset origin
+        }
+        int b1 = sc.gbFirstB;
+        if (b1 < 0) {
+            b1 = sc.gbFirstB = nextGraphemeBoundary(s, sc.gbOrigin, s.length());
+        }
+        return Math.min(b1, gbTo) <= pos;
+    }
+
     private boolean graphBoundaryHolds(CharSequence s, int pos, int gbFrom, int gbTo, int gbO) {
         if (pos == gbFrom) {
             return true;
@@ -3817,6 +3862,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * computed flags are exclusive, so the subset test can never hold.
      */
     private boolean maskSatisfied(String s, int pos, int len, int mask) {
+        return maskSatisfied(s, pos, len, mask, null);
+    }
+
+    /** E5: the ladder's form — the graph bit via the precomposed consult. */
+    private boolean maskSatisfied(String s, int pos, int len, int mask, MatchScratch sc) {
+        if ((mask & Tnfa.GRAPH_BOUNDARY) != 0 && !graphBoundaryHoldsFast(s, pos, 0, len, sc)) {
+            return false;
+        }
         if ((mask & Tnfa.ABS_BEGIN) != 0 && pos != 0) {
             return false;
         }
@@ -3873,6 +3926,16 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * Compute the position-flags for `pos` in a String.
      */
     private int positionFlags(String s, int pos, int len) {
+        return positionFlags(s, pos, len, null);
+    }
+
+    /**
+     * E5: the ladder's form — the carrier threads the {@code \b{g}} origin
+     * (and its precomposed first boundary). The graph bit joins the plain
+     * flags exactly as {@link #positionFlagsRgn} computes it for the
+     * region seam: the text edges (0, len) are the no-region window.
+     */
+    private int positionFlags(String s, int pos, int len, MatchScratch sc) {
         int flags = 0;
         // (emptyLastLine || pos < len): java's (?m)^ never matches at end
         // of input — not even at position 0 of an EMPTY input ("Perl does
@@ -3904,6 +3967,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 flags |= Tnfa.NO_WORD_BOUNDARY;
             }
         }
+        if (needsGraphBound && graphBoundaryHoldsFast(s, pos, 0, len, sc)) {
+            flags |= Tnfa.GRAPH_BOUNDARY;
+        } // E5: \b{g} rides the ladder (the no-region window: the text edges)
         return flags;
     }
 

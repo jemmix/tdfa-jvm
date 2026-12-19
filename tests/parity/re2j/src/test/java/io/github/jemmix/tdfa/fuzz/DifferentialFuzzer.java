@@ -1699,6 +1699,8 @@ public final class DifferentialFuzzer {
      * rung — and route within the forced rung's fall-through family.
      */
     static void runForcedMulti(TDFAPattern vm, CharSequence in, String base, Outcome o, String tag) {
+        // E5 — see runForced's graphArtifact note.
+        boolean graphArtifact = vm.engine() instanceof TdfaRunner tr && tr.usesGraphemeBounds();
         TdfaRunner.setTracing(true);
         for (TdfaRunner.Strategy f : FORCED_RUNGS) {
             TdfaRunner.traceSnapshot();
@@ -1718,7 +1720,7 @@ public final class DifferentialFuzzer {
             }
             if (!forced.equals(base)) {
                 o.mvt.add("MVT_RUNG MISMATCH " + tag + f + ": forced [" + forced + "] ladder [" + base + "]");
-            } else if (!allowedUnder(f).containsAll(routed)) {
+            } else if (!allowedUnder(f).containsAll(routed) && !(graphArtifact && graphLadder(routed))) {
                 o.mvt.add("MVT_RUNG ROUTED " + tag + f + " served by " + routed);
             }
         }
@@ -1845,6 +1847,10 @@ public final class DifferentialFuzzer {
     }
 
     static void runForced(TDFAPattern vm, CharSequence in, String base, Outcome o, String tag) {
+        // E5: graph artifacts over a String legitimately route the search
+        // ladder (graphLadderRungs); the forced-entry contract for the
+        // other families is unchanged.
+        boolean graphArtifact = vm.engine() instanceof TdfaRunner tr && tr.usesGraphemeBounds();
         // Idempotent-on; the per-case snapshots below (same worker thread as
         // the normal probes) bound every thread's trace buffer.
         TdfaRunner.setTracing(true);
@@ -1865,10 +1871,12 @@ public final class DifferentialFuzzer {
             }
             if (!forced.equals(base)) {
                 o.cross.add("MISMATCH " + tag + f + ": forced [" + forced + "] ladder [" + base + "]");
-            } else if (!allowedUnder(f).containsAll(routed)) {
+            } else if (!allowedUnder(f).containsAll(routed) && !(graphArtifact && graphLadder(routed))) {
                 // Result agreed but the ladder served it from an unexpected
                 // rung family — the structural drift the trace hook exists
                 // to catch (identical results, different algorithm).
+                // E5's graph-ladder rungs are the sanctioned exception (see
+                // graphLadderRungs).
                 o.cross.add("ROUTED " + tag + f + " served by " + routed);
             }
         }
@@ -1886,6 +1894,24 @@ public final class DifferentialFuzzer {
                 TdfaRunner.Strategy.ANCHORED, TdfaRunner.Strategy.ANCHORED_FAST, TdfaRunner.Strategy.GENERIC);
         a.add(f);
         return a;
+    }
+
+    /** E5 (docs/grapheme-scan-ladder.md): a {@code \b{g}} artifact over a
+     *  String rides the search ladder — the precomposed origin consult
+     *  answers the graph bit in O(1) — so its find-family rungs (the
+     *  candidate scans, the literal/prefix scans) are legitimate service
+     *  for it exactly as for word-boundary artifacts. The region and
+     *  CharSequence paths keep GENERIC. */
+    /** Whether a routed trace is exactly E5's graph-ladder family. */
+    static boolean graphLadder(List<TdfaRunner.Strategy> routed) {
+        return graphLadderRungs().containsAll(routed) && !routed.isEmpty();
+    }
+
+    static EnumSet<TdfaRunner.Strategy> graphLadderRungs() {
+        return EnumSet.of(TdfaRunner.Strategy.LITERAL, TdfaRunner.Strategy.PREFIX, TdfaRunner.Strategy.CAND_SCAN,
+            TdfaRunner.Strategy.ORIGIN_SIM, TdfaRunner.Strategy.RAW_SCAN, TdfaRunner.Strategy.WALK_RESTART,
+            TdfaRunner.Strategy.EXACT_FROM, TdfaRunner.Strategy.ANCHORED, TdfaRunner.Strategy.ANCHORED_FAST,
+            TdfaRunner.Strategy.GENERIC);
     }
 
     /**

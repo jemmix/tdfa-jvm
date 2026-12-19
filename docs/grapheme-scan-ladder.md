@@ -116,6 +116,45 @@ same posture the seam already has for word-boundary artifacts.
   fuzz-drawn narrow), and the seam's correctness walk is the right
   shape until a measurement says otherwise.
 
+## The landing (2026-12-19)
+
+Design A, landed simpler than the record sketched: the precomposed
+predicate needs only ONE value, not a bitset. The live predicate's scan
+term is `nextGraphemeBoundary(s, gbO, gbTo) <= pos` — the first cluster
+boundary after the call-constant origin, capped at the node's end
+index — which equals `min(b1, gbTo) <= pos` with `b1` the origin's
+first boundary over the full text (both caps agree at the early-out
+and at a cluster spanning the limit). So the carrier carries one
+cached int (`MatchScratch.gbFirstB`, lazily computed on the first
+consult, reset to -1 at the three points that already write
+`gbOrigin`: `armGBase`, the view rebase, the restore) and the ladder's
+`positionFlags`/`maskSatisfied` answer the GRAPH_BOUNDARY bit in O(1)
+per gated step — no per-position pass, no `long[]`.
+
+- The routing: `\b{g}`-only artifacts over a `String` ride
+  `runStringExtract` (the search ladder); `\G`, the unix/other-bit
+  families, the region and `CharSequence` paths keep `runGeneric` —
+  the region-view subSequence path stays on the ladder too, which is
+  sound exactly in the guarded cases where the Matcher uses it (the
+  origin inside the view, the E2/E3 soundness checks).
+- The fast lane stays graph-free (its walks are sc-less); the fuzzer's
+  forced-entry contract gains `graphLadderRungs` — the graph
+  artifacts' ladder service is the sanctioned family (answers
+  unchanged, only the route moved).
+- Measured (the record's F4 table, same seed and alphabet):
+  `\b{g}.{2,}9` at 8 000 chars went **402 ms → 0.47 ms** (the ×4
+  per doubling is gone — the growth is flat within JIT noise); the
+  controls (`\b.{2,}9`, `\X{2,}9`) unchanged.
+- Correctness: the separated sweep 0 span / 0 flag of 40 716 cells
+  (both tiers, patched oracle); the routing pin
+  (`StrategyConformanceTest.graphBoundaryArtifactRidesTheLadderOnString`)
+  pins the String-ladder and CharSequence-generic routes; the smoke
+  gate is clean.
+
+The record's verification list is satisfied except the 12 HANG soak
+seeds' replay (the next soak run owns that) and the full-length
+certification (E5's own status row).
+
 ## Verification the fix will carry
 
 - The F4/F4M table above, before and after, on the same seed and
