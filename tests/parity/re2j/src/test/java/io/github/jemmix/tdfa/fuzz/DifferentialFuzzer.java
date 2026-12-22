@@ -3,6 +3,7 @@ package io.github.jemmix.tdfa.fuzz;
 import com.google.re2j.Re2jUnicodeProvider;
 import io.github.jemmix.tdfa.core.ast.Alphabet;
 import io.github.jemmix.tdfa.core.budget.PatternTooLargeException;
+import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.parser.PatternSyntaxException;
@@ -1065,7 +1066,11 @@ public final class DifferentialFuzzer {
                 ? (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(pattern, flags, vm ? TdfaRunner::new : null, null)
                 : (TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(pattern, flags, vm ? TdfaRunner::new : null,
                     Re2jUnicodeProvider.INSTANCE);
-        } catch (PatternSyntaxException | PatternTooLargeException e) {
+        } catch (PatternSyntaxException | UnsupportedPatternException e) {
+            // UnsupportedPatternException covers the budget refusals
+            // (PatternTooLargeException) and the construct refusals —
+            // both render as "<reject:...>" (the engine's honest refusal,
+            // not a divergence).
             tag = "<reject:" + firstLine(e.getMessage()) + ">";
         } catch (RuntimeException e) {
             tag = "<exception:" + e.getClass().getSimpleName() + ">";

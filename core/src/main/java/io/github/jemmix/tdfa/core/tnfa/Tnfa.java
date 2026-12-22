@@ -444,6 +444,12 @@ public final class Tnfa {
     private static Tnfa fromParsed(ParseResult parsed, boolean multiValuedTags, Semantics semantics,
         UnicodeDataProvider provider, WorkMeter meter, CompileObserver obs) {
         long t1 = System.nanoTime();
+        // The quantified-cluster guard (the truncated-exit family's
+        // refusal): runs on the PRE-resolution tree — the parse shapes
+        // (ClassExpr, Symbol, the \X wrap's cutReject flag) are exactly
+        // what it reads. First thing the tail does, so a refused pattern
+        // never pays resolution or build.
+        QuantifiedClusterGuard.check(parsed.ast());
         // Meaning resolution — the one place the parse output's symbolic
         // parts (the dot, the foldable literal, the shorthand atoms) and
         // protocol marks (family 6, the zero-width-exit split) meet the

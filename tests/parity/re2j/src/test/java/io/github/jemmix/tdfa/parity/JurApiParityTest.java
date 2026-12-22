@@ -1,5 +1,7 @@
 package io.github.jemmix.tdfa.parity;
 
+import io.github.jemmix.tdfa.core.budget.PatternTooLargeException;
+import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.compile.PatternMatcher;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
@@ -635,29 +637,55 @@ class JurApiParityTest {
         cutExpect("(?>a)", "a\uD83C\uDFFB", 0, 2, "[0..1)", f);
     }
 
-    /** The quantified-multi-\X compositions (the kernel-split landing,
-     *  docs/fuzz-jur-2026-11-25.md): the plain greedy loop's exit path is
-     *  the BACKTRACK point — the loop's exit edge carries the atom fork's
-     *  ENTER stamp (body+exit bits, immune to the give-back's pure-exit
-     *  drop), and the give-back is suspended in kernels carrying a
-     *  both-bits member (the loop's different iteration counts share the
-     *  kernel; the later exit's fresh body must not drop the earlier
-     *  exit's completed continuation — java's backtrack fallback). The
-     *  possessive wraps' exit chains stay exit-only and keep the commit
-     *  (a{1,2}+a's battery owns that). Measured on the live JDK. */
+    /** The quantified-multi-\X compositions are REFUSED (2026-12-22, the
+     *  QuantifiedClusterGuard): the kernel-split landing (2026-12-19) fixed
+     *  the plain loop's backtrack fallbacks, but the residue — the
+     *  truncated-exit family — is the fork-grammar boundary's \X face:
+     *  telling the atom's truncated exit from the loop's fallback needs
+     *  unbounded lookahead over the cluster continuation, which no
+     *  compile-time rule and no stateless walk can decide. Those patterns
+     *  now throw {@link io.github.jemmix.tdfa.core.budget.UnsupportedPatternException}
+     *  ("other libraries may support this but we don't") instead of
+     *  silently returning java-divergent spans. Measured on the live JDK
+     *  before the switch: every one of these shapes had divergent cells
+     *  ({\tt \X+\X\X\X} on "a\u0301bc" reporting [0,4) where java refuses;
+     *  {\tt \X{1,2}\X\X} missing java's [0,4); {\tt \X?\X\X} missing
+     *  [0,2) even on "ab"). The UNquantified compositions stay exact —
+     *  pinned beside the refusal block. */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
-    void quantifiedClusterCompositionsMatchTheLiveOracle(RegexEngineFactory f) {
-        cutExpect("\\X+\\X\\X", "abcd", 0, 4, "[0..4)", f);
-        cutExpect("\\X+\\X\\X", "abc", 0, 3, "[0..3)", f);
-        cutExpect("\\X*\\X\\X", "abc", 0, 3, "[0..3)", f);
-        cutExpect("\\X+\\Xq", "abcq", 0, 4, "[0..4)", f);
-        cutExpect("\\X+\\X\\X\\X", "abcd", 0, 4, "[0..4)", f);
-        cutExpect("\\X{1,2}\\X\\X", "abcd", 0, 4, "[0..4)", f);
-        cutExpect("\\X{2,}\\X\\X", "abcde", 0, 5, "[0..5)", f);
-        cutExpect("\\X+\\X0", "abc0", 0, 4, "[0..4)", f);
-        cutExpect("\\X+\\X\\.", "abc.", 0, 4, "[0..4)", f);
-        cutExpect("\\X\\X+\\X", "abcd", 0, 4, "[0..4)", f);
+    void quantifiedClusterCompositionsAreRefusedNotDiverged(RegexEngineFactory f) {
+        for (String p : new String[]{"\\X+\\X\\X", "\\X*\\X\\X", "\\X+\\Xq", "\\X+\\X\\X\\X", "\\X{1,2}\\X\\X",
+            "\\X{2,}\\X\\X", "\\X+\\X0", "\\X+\\X\\.", "\\X\\X+\\X", "\\X?\\X\\X",}) {
+            cutRefuse(p, f);
+        }
+    }
+
+    /** The unquantified compositions stay exact: with no re-entry the
+     *  step-time give-back fires and the E7/E9 accept-level checks hold
+     *  the line (measured at parity, including the cluster inputs where
+     *  the quantified shapes diverged). */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void unquantifiedClusterCompositionsStayExact(RegexEngineFactory f) {
+        cutExpect("\\X\\X", "a\u0301", 0, 2, "F", f);
+        cutExpect("\\X\\X\\X", "a\u0301", 0, 2, "F", f);
+        cutExpect("\\X\\X\\X", "a\u0301bc", 0, 4, "[0..4)", f);
+        cutExpect("\\X\\X", "a\u0301bc", 0, 4, "[0..3)", f);
+        cutExpect("\\X\\X+", "a\u0301bc", 0, 4, "[0..4)", f);
+        cutExpect("\\X\\X?", "a\u0301bc", 0, 4, "[0..3)[3..4)", f);
+        cutExpect("\\X+x", "a\u0301x", 0, 3, "[0..3)", f);
+    }
+
+    /** The refusal's type contract: the pattern is not malformed — other
+     *  libraries support it — and a budget-refusal catch must not swallow
+     *  it (it is the PARENT of PatternTooLargeException, not a child). */
+    @Test
+    void theClusterRefusalIsNotASyntaxErrorNorABudgetCap() {
+        assertThatThrownBy(() -> io.github.jemmix.tdfa.Pattern.compile("\\X+\\X\\X"))
+            .isInstanceOf(UnsupportedPatternException.class).isNotInstanceOf(PatternTooLargeException.class)
+            .isNotInstanceOf(io.github.jemmix.tdfa.core.parser.PatternSyntaxException.class)
+            .hasMessageContaining("java.util.regex supports this pattern");
     }
 
     /** find-all over a region, both the engine and the literal expectation. */
@@ -670,6 +698,13 @@ class JurApiParityTest {
         }
         assertThat(b.toString()).as("cluster-cut %s on \"%s\" region [%d,%d)", p, vis(in), from, to)
             .isEqualTo(expect.equals("F") ? "" : expect);
+    }
+
+    /** The quantified-cluster guard: these patterns throw the "other
+     *  libraries may support this but we don't" refusal. */
+    private static void cutRefuse(String p, RegexEngineFactory f) {
+        assertThatThrownBy(() -> io.github.jemmix.tdfa.Pattern.compile(p, 0, f)).as("quantified-cluster refusal %s", p)
+            .isInstanceOf(UnsupportedPatternException.class);
     }
 
     /** The re2j facade keeps its literal-brace reading (re2j's alphabet —

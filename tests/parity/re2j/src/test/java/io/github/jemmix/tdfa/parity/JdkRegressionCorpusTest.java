@@ -2,6 +2,7 @@ package io.github.jemmix.tdfa.parity;
 
 import com.google.re2j.Re2jUnicodeProvider;
 import io.github.jemmix.tdfa.core.budget.PatternTooLargeException;
+import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
@@ -281,7 +282,7 @@ class JdkRegressionCorpusTest {
             try {
                 io.github.jemmix.tdfa.re2j.Pattern.compile(c.pattern(), c.flags(), factory, UNICODE);
                 record(c, "tdfa accepts but re2j (contract) rejects", null);
-            } catch (PatternSyntaxException | PatternTooLargeException e) {
+            } catch (PatternSyntaxException | UnsupportedPatternException e) {
                 bothReject++;
             }
             return;
@@ -291,7 +292,7 @@ class JdkRegressionCorpusTest {
         try {
             tdfaPattern =
                 (TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(c.pattern(), c.flags(), factory, UNICODE);
-        } catch (PatternSyntaxException | PatternTooLargeException e) {
+        } catch (PatternSyntaxException | UnsupportedPatternException e) {
             record(c, "tdfa rejects but re2j (contract) compiles", "reason: " + e.getMessage());
             return;
         } catch (RuntimeException e) {
