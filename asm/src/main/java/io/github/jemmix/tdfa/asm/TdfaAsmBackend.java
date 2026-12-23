@@ -2549,6 +2549,13 @@ public final class TdfaAsmBackend {
         if (!TdfaRunner.fastPathEligible(tdfa)) {
             return DispatchMode.DELEGATE;
         }
+        // The possessive-exit completion gate's accept consult lives in the
+        // VM walks (extractFrom/tryStartFast/runStringMatchFrom/runGeneric);
+        // an INLINED emission would record the raced accept ungated. Gated
+        // artifacts delegate — the VM ladder IS the correct tier for them.
+        if (tdfa.hasExitGates()) {
+            return DispatchMode.DELEGATE;
+        }
         if (estimateInlinedBytes(tdfa) <= INLINE_BUDGET_BYTES && estimatePhiMaskedBytes(tdfa) <= INLINE_BUDGET_BYTES) {
             return DispatchMode.INLINED;
         }

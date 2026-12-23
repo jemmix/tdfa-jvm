@@ -323,6 +323,27 @@ public final class Tdfa {
      */
     final int[] stateFinalGateByMask;
     /**
+     * The possessive-exit completion gate (the fork-grammar boundary's
+     * fixed-width possessive face, 2026-12-22): the lookahead nodes'
+     * transition rows, {@code (lo, hi, next)} codepoint triples with
+     * {@code next == -1} = the body died (the gated accept commits).
+     * Null when the compile built no gates. The per-state seed rides
+     * {@link #stateMeta} bits 20-31 (bit 20 = gated, 21-31 = the node
+     * id), so the minimizer's remap carries it. The runner consults
+     * this table at a gated accept: walk it over the actual input from
+     * the accept position; entering a {@link #gateDone} node = the
+     * pending iteration completes = the accept is suppressed (java's
+     * possessive kill fires exactly at the iteration's completion, the
+     * one timing the flat artifact could not know).
+     */
+    final int[] gateRows;
+    /** Per gate node: the offset of its rows in {@link #gateRows}. */
+    final int[] gateRowOff;
+    /** Per gate node: its row count (0 = terminal). */
+    final int[] gateRowCount;
+    /** Per gate node: 1 = the pending iteration COMPLETES here. */
+    final byte[] gateDone;
+    /**
      * Flat ranges: [lo0, hi0, target0, opsOff0, requiredMask0,
      * lo1, hi1, target1, opsOff1, requiredMask1, ...].
      * {@code requiredMask} is the assertion mask that must hold at the source position
@@ -373,7 +394,8 @@ public final class Tdfa {
         GraphemeTables graphemeTables, int[] fixedBase, int[] fixedOffset, boolean pikeCutMatters, int[] wholeRanges,
         int[] wholeBase, int[] wholeCount, int[] wholeHiPrefix, boolean wholeSideComplete, boolean multiValued,
         Semantics semantics, int posFlagCells, boolean hasSupplementaryStarts, boolean rootBeginAnchor, int[] gateOrder,
-        int cyclicGates, byte[] rangeSil, byte[] wholeRangeSil) {
+        int cyclicGates, byte[] rangeSil, byte[] wholeRangeSil, int[] gateRows, int[] gateRowOff, int[] gateRowCount,
+        byte[] gateDone) {
         this.tagCount = tagCount;
         this.groupCount = groupCount;
         this.namedGroups = namedGroups != null ? Collections.unmodifiableMap(namedGroups) : Collections.emptyMap();
@@ -408,6 +430,10 @@ public final class Tdfa {
         this.cyclicGates = cyclicGates;
         this.rangeSil = rangeSil;
         this.wholeRangeSil = wholeRangeSil;
+        this.gateRows = gateRows;
+        this.gateRowOff = gateRowOff;
+        this.gateRowCount = gateRowCount;
+        this.gateDone = gateDone;
         this.multiValued = multiValued;
         this.unicodeWordBoundary = unicodeWordBoundary;
         this.wordRanges = wordRanges;
@@ -1040,6 +1066,47 @@ public final class Tdfa {
     @io.github.jemmix.tdfa.core.emit.EmittedSurface
     public int[] stateMeta() {
         return stateMeta.clone();
+    }
+
+    /**
+     * The possessive-exit completion gate's node tables, or null when the
+     * compile built no gates (see the field's doc). Defensive copies of
+     * the shared arrays; the boolean probe {@link #hasExitGates()} is the
+     * cheap eligibility test (the ASM backend routes gated artifacts to
+     * DELEGATE mode — the consult lives in the VM walks).
+     */
+    @io.github.jemmix.tdfa.core.emit.EmittedSurface
+    public int[] gateRows() {
+        return gateRows == null ? null : gateRows.clone();
+    }
+
+    /** True when any accepting state carries the exit-gate mark (the
+     *  ASM tier's delegate routing; does not copy anything). */
+    public boolean hasExitGates() {
+        if (gateRows == null) {
+            return false;
+        }
+        for (int meta : stateMeta) {
+            if ((meta & (1 << 20)) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Per gate node: its row offset into {@link #gateRows()}. Defensive copy. */
+    public int[] gateRowOff() {
+        return gateRowOff == null ? null : gateRowOff.clone();
+    }
+
+    /** Per gate node: its row count. Defensive copy. */
+    public int[] gateRowCount() {
+        return gateRowCount == null ? null : gateRowCount.clone();
+    }
+
+    /** Per gate node: 1 = the pending iteration completes here. Defensive copy. */
+    public byte[] gateDone() {
+        return gateDone == null ? null : gateDone.clone();
     }
 
     /**

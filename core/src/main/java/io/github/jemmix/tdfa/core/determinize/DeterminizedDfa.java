@@ -91,6 +91,26 @@ final class DeterminizedDfa {
      */
     final int registerCount;
     /**
+     * The possessive-exit completion gates (see TdfaCompiler's
+     * buildExitGates): [state] → the seed node of the state's completion
+     * lookahead, or -1. Null when the compile built no gates.
+     */
+    final int[] gateSeeds;
+    /**
+     * The gate lookahead nodes' transition rows: {@code (lo, hi, next)}
+     * triples in codepoint space ({@code next == -1} = the body died).
+     * Parallel to {@link #gateRowOff}/{@link #gateRowCount}/{@link
+     * #gateDone}.
+     */
+    final int[] gateRows;
+    /** Per gate node: its row offset into {@link #gateRows}. */
+    final int[] gateRowOff;
+    /** Per gate node: its row count (0 = terminal). */
+    final int[] gateRowCount;
+    /** Per gate node: 1 = the pending iteration COMPLETES here (the
+     *  gated accept is suppressed — java's possessive kill). */
+    final byte[] gateDone;
+    /**
      * The partial-whole side table completed: every cut context's uncut
      * transitions were recorded (bounded exploration never exhausted),
      * so whole-input walks on THIS artifact are exact and the facade
@@ -101,7 +121,8 @@ final class DeterminizedDfa {
 
     DeterminizedDfa(int stateCount, List<DfaStateBuilder> builders, BitSet accept, int[] entryMask, int[] acceptMask,
         int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, BitSet cutRejectAccept,
-        BitSet cutRejectInternal, BitSet cutRejectConsumed, int registerCount, boolean wholeSideComplete) {
+        BitSet cutRejectInternal, BitSet cutRejectConsumed, int registerCount, boolean wholeSideComplete,
+        int[] gateSeeds, int[] gateRows, int[] gateRowOff, int[] gateRowCount, byte[] gateDone) {
         this.stateCount = stateCount;
         this.builders = builders;
         this.accept = accept;
@@ -115,5 +136,10 @@ final class DeterminizedDfa {
         this.cutRejectConsumed = cutRejectConsumed;
         this.registerCount = registerCount;
         this.wholeSideComplete = wholeSideComplete;
+        this.gateSeeds = gateSeeds;
+        this.gateRows = gateRows;
+        this.gateRowOff = gateRowOff;
+        this.gateRowCount = gateRowCount;
+        this.gateDone = gateDone;
     }
 }

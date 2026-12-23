@@ -295,9 +295,10 @@ measured 63/255 cells on the composition battery before the switch
 divergences after; the unquantified compositions and the
 quantifier-final shapes keep their exact answers. The full record is
 the jur doc's "refusal landing" paragraph. The possessive face (the
-fixed-width family-A cells) has an exact rule available — kill the
-exit iff the iteration COMPLETES, a bounded lookahead when the body
-width is fixed — landing as the accept-time completion gate.
+fixed-width family-A cells) is FIXED (2026-12-23): kill the exit iff
+the iteration COMPLETES — a bounded lookahead when the body width is
+fixed — landed as the accept-time completion gate (the jur doc's
+"exit-gate landing" record; the 576-cell neighborhood 7 → 0).
 
 ## Known defect: Resolve cannot rebuild an Atomic
 

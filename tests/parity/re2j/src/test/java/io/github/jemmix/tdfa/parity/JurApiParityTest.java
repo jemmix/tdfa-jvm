@@ -688,6 +688,53 @@ class JurApiParityTest {
             .hasMessageContaining("java.util.regex supports this pattern");
     }
 
+    /** The possessive-exit completion gate (2026-12-23, the fork-grammar
+     *  boundary's fixed-width face — docs/fuzz-jur-2026-11-25.md): an
+     *  accept through a possessive fork's pure exit while the fork's body
+     *  is live in a SUSPENDED (loop-composition) kernel races the pending
+     *  iteration — java's kill fires exactly at the iteration's
+     *  COMPLETION, the one timing the flat artifact cannot know (kill at
+     *  the iteration's start breaks the mid-failure exits of family B,
+     *  kill at the completion is positionally late for family A's early
+     *  accept — the measured two-family trade-off). The gate: a
+     *  compile-time lookahead over the fork's symbol-acyclic body region
+     *  (the "just exponential" growth class — each step consumes one
+     *  symbol, the ITERATE crossing is the answer), consulted at the
+     *  accept; the recording is suppressed when the raced iteration
+     *  completes over the actual input. The controls: family B's
+     *  mid-failure exit, the unsuspended shapes (`a++`, `a*b*+a` — the
+     *  step-time drop already handles them exactly), and the
+     *  variable-width bodies (no gate — measured, their races do not
+     *  manifest). Measured on the live JDK. */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void possessiveExitCompletionGatesMatchTheJdk(RegexEngineFactory f) {
+        // family A: the exit's accept fires before the iteration's
+        // completion — the gate suppresses it, java refuses.
+        cutExpect("(?:(?>[ab])[ab])++a", "abab", 0, 4, "F", f);
+        cutExpect("(?:(?>[ab])[ab])++a", "aaab", 0, 4, "F", f);
+        cutExpect("(?:(?>[ab])[ab])++a", "ababc", 0, 5, "F", f);
+        cutExpect("(?:(?>[ab])a)++b", "ababa", 0, 5, "F", f);
+        cutExpect("(?:(?>[ab]){1,2}a)++b", "ababa", 0, 5, "F", f);
+        // family A's honest answers: the exit lives when the next
+        // iteration fails (mid-way or at the input's end).
+        cutExpect("(?:(?>[ab])[ab])++a", "aba", 0, 3, "[0..3)", f);
+        cutExpect("(?:(?>[ab])a)++b", "aab", 0, 3, "[0..3)", f);
+        // family B: the mid-failure exit — the lookahead says the body
+        // dies, the accept commits.
+        cutExpect("(?:(?>a)a)++b", "aab", 0, 3, "[0..3)", f);
+        cutExpect("(?:(?>a)a)++b", "aaab", 0, 4, "[1..4)", f);
+        // the unsuspended shapes: the step-time drop's exact territory,
+        // never gated (a*b*+a's exit@0 lives through it).
+        cutExpect("a++", "ab", 0, 2, "[0..1)", f);
+        cutExpect("a++", "aa", 0, 2, "[0..2)", f);
+        cutExpect("a*b*+a", "ab", 0, 2, "[0..1)", f);
+        // the variable-width bodies: no gate, unchanged.
+        cutExpect("(?:ab*)++x", "ababx", 0, 5, "[0..5)", f);
+        cutExpect("(?:ab*)++x", "abx", 0, 3, "[0..3)", f);
+        cutExpect("(?:a*b)++x", "abx", 0, 3, "[0..3)", f);
+    }
+
     /** find-all over a region, both the engine and the literal expectation. */
     private static void cutExpect(String p, String in, int from, int to, String expect, RegexEngineFactory f) {
         PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile(p, 0, f).matcher(in);
