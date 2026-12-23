@@ -231,10 +231,14 @@ final class DfaMinimizer {
         // E7/E9: stateMeta bits 17/18/19 (the cut-reject marks) — a marked
         // state must never merge with an unmarked one: the runner's
         // cluster-cut reject, the flag probes' read silencing and the
-        // boundary check's exit pin key on them.
+        // boundary check's exit pin key on them. Slot 7 carries bits 19
+        // AND above in one word: the possessive-exit completion gate
+        // (bits 20-31 — the flag and the seed node) rides the same
+        // signature, so a gated state's accept consult survives merging
+        // intact.
         sig[5] = (stateMeta[s] >>> 17) & 1;
         sig[6] = (stateMeta[s] >>> 18) & 1;
-        sig[7] = (stateMeta[s] >>> 19) & 1;
+        sig[7] = stateMeta[s] >>> 19;
         if (wholeRanges != null) {
             sig[sig.length - 1] = wholeBase != null && wholeBase[s] >= 0 ? wholeCount[s] : 0;
         }

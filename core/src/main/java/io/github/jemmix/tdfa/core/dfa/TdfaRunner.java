@@ -138,8 +138,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     /** {@link #probeEndFlags} bit: more input could undo the result (see {@link RegexEngine#PROBE_REQUIRE_END}). */
     public static final int PROBE_REQUIRE_END = RegexEngine.PROBE_REQUIRE_END;
 
-    /** stateMeta bit 17: an E7 cut-reject-accept — an accepting state whose
-     *  accept configs carry a `\X` cluster fork's EXIT bit. The region walk
+    /** stateMeta bit 17: an E7 cut-reject-accept — an accepting state whose     *  accept configs carry a `\X` cluster fork's EXIT bit. The region walk
      *  rejects such an accept at a position where the region end cuts a
      *  surrogate pair and the cluster continues into the cut code point
      *  (java's XGrapheme fail-whole; see graphemeBreakAtPos and
@@ -175,7 +174,34 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      */
     static final int CUT_CONSUMED_META = 1 << 19;
 
+    /**
+     * stateMeta bit 20: this state's accepts ride the POSSESSIVE-EXIT
+     * COMPLETION GATE (the fork-grammar boundary's fixed-width possessive
+     * face). The accept configs carry a possessive fork's pure-exit bit
+     * while the fork's body is still live in the kernel — the exit's
+     * accept raced the pending iteration, and java's kill fires exactly
+     * when that iteration COMPLETES, a fact the flat artifact cannot
+     * know at record time (the two-family trade-off: a start-time kill
+     * breaks the mid-failure exits, a completion-time kill is late for
+     * the early accept). Bits 21-31 carry the seed node of the compiled
+     * lookahead; the accept consults it (see {@link #exitGateKills}) and
+     * suppresses the recording when the raced iteration completes over
+     * the actual input. Only forks whose body region is symbol-acyclic
+     * ("just exponential" growth — one iteration's width is bounded)
+     * grow a gate; the variable-width shapes neither gate nor refuse
+     * (measured: their races do not manifest).
+     */
+    static final int EXIT_GATE_META = 1 << 20;
+
     final int[] stateMeta;
+    /** The possessive-exit completion gate's node tables (null when the
+     *  compile built none): rows are {@code (lo, hi, next)} codepoint
+     *  triples, {@code next == -1} = the body died. See
+     *  {@link #exitGateKills}. */
+    final int[] gateRows;
+    final int[] gateRowOff;
+    final int[] gateRowCount;
+    final byte[] gateDone;
     final int[] stateBase;
     final int[] ranges;
     final int[] ops;
@@ -475,6 +501,10 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         this.stateAcceptMask = tdfa.stateAcceptMask;
         this.ranges = tdfa.ranges;
         this.ops = tdfa.ops;
+        this.gateRows = tdfa.gateRows;
+        this.gateRowOff = tdfa.gateRowOff;
+        this.gateRowCount = tdfa.gateRowCount;
+        this.gateDone = tdfa.gateDone;
         this.wholeRanges = tdfa.wholeRanges;
         this.wholeBase = tdfa.wholeBase;
         this.wholeCount = tdfa.wholeCount;
@@ -664,6 +694,55 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  extract walk (the C7 scope-2 fold — pays regs cost on failed walks). */
     private boolean boolWalkAt(String input, int start, int to, MatchScratch sc) {
         return extractWalkAt(input, start, to, sc) != null;
+    }
+
+    /**
+     * The possessive-exit completion gate (Tdfa's gateRows): at a GATED
+     * accept, walk the compiled lookahead over the actual input from the
+     * accept position. True = the raced iteration COMPLETES over this
+     * input — java's possessive kill fires and the accept must not
+     * record (the caller continues the walk); false = the body dies
+     * first or the input ends — the accept commits. One node per
+     * codepoint (the walk mirrors the main dispatch's codepoint/width
+     * handling); the table is acyclic by construction (the fork's body
+     * region is symbol-acyclic), the step counter a belt against a
+     * malformed table.
+     */
+    private boolean exitGateKills(CharSequence input, int pos, int to, int meta) {
+        final int[] rows = this.gateRows;
+        final int[] rowOff = this.gateRowOff;
+        final int[] rowCnt = this.gateRowCount;
+        final byte[] done = this.gateDone;
+        int node = (meta >>> 21) & 0x7FF;
+        if (WTRACE) {
+            System.err.println("[gate] consult pos=" + pos + " to=" + to + " node=" + node);
+        }
+        int steps = done.length + 1; // belt: acyclic by construction
+        while (steps-- > 0) {
+            if (done[node] != 0) {
+                return true; // the iteration completes: java's kill fires
+            }
+            if (pos >= to) {
+                return false; // no input left: the body cannot complete
+            }
+            int c = Alphabet.decode(input, pos, to);
+            int off = rowOff[node];
+            int cnt = rowCnt[node];
+            int next = -1;
+            for (int r = 0; r < cnt; r++) {
+                int o = (off + r) * 3;
+                if (c >= rows[o] && c <= rows[o + 1]) {
+                    next = rows[o + 2];
+                    break;
+                }
+            }
+            if (next < 0) {
+                return false; // the body dies on this codepoint: the accept commits
+            }
+            node = next;
+            pos += c > 0xFFFF ? 2 : 1;
+        }
+        return false; // unreachable on a well-formed table
     }
 
     /** Extract single-start walk for the scan loops, mode-selected. */
@@ -1633,6 +1712,21 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     cutRejected = b != pos;
                     if (!cutRejected) {
                         gbPrev = pos;
+                    }
+                }
+                if (!cutRejected) {
+                    // The possessive-exit completion gate: the accept rode a
+                    // possessive fork's pure exit while the fork's body is
+                    // still live in this kernel — java's kill fires iff the
+                    // pending iteration completes, decided here by the
+                    // compiled lookahead over the actual input (the one
+                    // timing the flat artifact could not know: too early
+                    // kills the mid-failure exits of family B, too late
+                    // records the early accept of family A). Suppressed →
+                    // the walk continues, exactly as java's backtracker
+                    // would after the exit died.
+                    if ((meta & EXIT_GATE_META) != 0 && exitGateKills(input, pos, to, meta)) {
+                        cutRejected = true;
                     }
                 }
                 if (!cutRejected) {
@@ -2755,38 +2849,46 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         for (; pos <= to; pos++) {
             int meta = sm[state];
             if ((meta & 1) != 0) {
-                final int[] fm = this.finalOpsByMask;
-                if (fm != null) {
-                    if (posFlags < 0) {
-                        posFlags = positionFlags(input, pos, to);
-                    }
-                    int cell = fm[state * posCells + posFlags];
-                    // cell < 0 (position-suppressed accept): do NOT record and
-                    // do NOT stop — fall through to the transition, exactly
-                    // like extractFrom (a `continue` here would skip the
-                    // transition and freeze the walk state while pos advanced).
-                    if (cell >= 0) {
-                        haveAccept = true;
-                        lastAcceptPos = pos;
-                        if (regs != null && cell != 0) {
-                            applyOps(op, cell, regs, pos, tree);
-                        }
-                        if (pm && stopNow(state, posFlags)) {
-                            break;
-                        }
-                    }
+                // The possessive-exit completion gate (see extractFrom's
+                // check): a gated accept records only when the raced
+                // iteration does NOT complete over the actual input.
+                if ((meta & EXIT_GATE_META) != 0 && exitGateKills(input, pos, to, meta)) {
+                    // fall through to the transition — the accept is
+                    // suppressed, the walk continues (java's kill).
                 } else {
-                    haveAccept = true;
-                    lastAcceptPos = pos;
-                    if (regs != null) {
-                        applyFinalOps(state, regs, pos, tree);
-                    }
-                    if (pm) {
-                        if (stopMaskUniform == null) {
+                    final int[] fm = this.finalOpsByMask;
+                    if (fm != null) {
+                        if (posFlags < 0) {
                             posFlags = positionFlags(input, pos, to);
                         }
-                        if (stopNow(state, posFlags)) {
-                            break;
+                        int cell = fm[state * posCells + posFlags];
+                        // cell < 0 (position-suppressed accept): do NOT record and
+                        // do NOT stop — fall through to the transition, exactly
+                        // like extractFrom (a `continue` here would skip the
+                        // transition and freeze the walk state while pos advanced).
+                        if (cell >= 0) {
+                            haveAccept = true;
+                            lastAcceptPos = pos;
+                            if (regs != null && cell != 0) {
+                                applyOps(op, cell, regs, pos, tree);
+                            }
+                            if (pm && stopNow(state, posFlags)) {
+                                break;
+                            }
+                        }
+                    } else {
+                        haveAccept = true;
+                        lastAcceptPos = pos;
+                        if (regs != null) {
+                            applyFinalOps(state, regs, pos, tree);
+                        }
+                        if (pm) {
+                            if (stopMaskUniform == null) {
+                                posFlags = positionFlags(input, pos, to);
+                            }
+                            if (stopNow(state, posFlags)) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -3071,10 +3173,19 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         for (;; pos++) {
             int meta = sm[state];
             if ((meta & 1) != 0) {
+                // The possessive-exit completion gate (see extractFrom's
+                // check): a gated accept records only when the raced
+                // iteration does NOT complete over the actual input —
+                // no `continue` here (it would skip the transition and
+                // freeze the walk state); the suppressed accept simply
+                // falls through to the step below.
+                boolean gateKilled = (meta & EXIT_GATE_META) != 0 && exitGateKills(input, pos, to, meta);
                 int acceptMask = sam[state];
                 if (acceptMask == 0) {
-                    haveAccept = true;
-                    lastAcceptPos = pos;
+                    if (!gateKilled) {
+                        haveAccept = true;
+                        lastAcceptPos = pos;
+                    }
                     if (!longestMatch) {
                         if (posFlags < 0 && stopMaskUniform == null) {
                             posFlags = positionFlags(input, pos, to);
@@ -3087,7 +3198,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     if (posFlags < 0) {
                         posFlags = positionFlags(input, pos, to);
                     }
-                    if ((posFlags & acceptMask) == acceptMask) {
+                    if ((posFlags & acceptMask) == acceptMask && !gateKilled) {
                         haveAccept = true;
                         lastAcceptPos = pos;
                         if (!longestMatch && stopNow(state, posFlags)) {
@@ -3621,12 +3732,21 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                         }
                     }
                     final int[] fm = this.finalOpsByMask;
+                    // The possessive-exit completion gate (the region walk's
+                    // twin of extractFrom's check): the accept rode a
+                    // possessive fork's pure exit while its body is live —
+                    // suppress the recording when the compiled lookahead
+                    // says the pending iteration completes over the actual
+                    // region input (java's kill timing, the one fact the
+                    // flat artifact cannot know at record time).
+                    boolean gateKilled =
+                        (meta & EXIT_GATE_META) != 0 && !cutRejected && exitGateKills(input, pos, to, meta);
                     if (fm != null) {
                         if (posFlags < 0) {
                             posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                         }
                         int cell = fm[state * posCells + posFlags];
-                        if (cell >= 0 && !cutRejected) {
+                        if (cell >= 0 && !cutRejected && !gateKilled) {
                             lastAcceptPos = pos;
                             haveAccept = true;
                             if (regs != null && cell != 0) {
@@ -3639,7 +3759,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     } else {
                         int acceptMask = stateAcceptMask[state];
                         if (acceptMask == 0) {
-                            if (!cutRejected) {
+                            if (!cutRejected && !gateKilled) {
                                 lastAcceptPos = pos;
                                 haveAccept = true;
                                 if (regs != null) {
@@ -3658,7 +3778,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                             if (posFlags < 0) {
                                 posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
                             }
-                            if ((posFlags & acceptMask) == acceptMask && !cutRejected) {
+                            if ((posFlags & acceptMask) == acceptMask && !cutRejected && !gateKilled) {
                                 lastAcceptPos = pos;
                                 haveAccept = true;
                                 if (regs != null) {

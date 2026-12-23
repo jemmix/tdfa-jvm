@@ -43,6 +43,13 @@ import static io.github.jemmix.tdfa.core.dfa.Tdfa.OP_COPY;
  */
 final class TdfaCompiler {
     static final int[] EMPTY = new int[0];
+    /** Regions larger than this are conservatively not gateable (see
+     *  regionSymbolAcyclic — the dense cycle analysis is O(n³/64)). */
+    private static final int MAX_GATE_REGION = 1024;
+
+    /** The exit-gate lookahead's node cap: the seed field the materializer
+     *  packs into stateMeta is 11 bits (bits 21-31). */
+    static final int MAX_GATE_NODES = 1 << 11;
     static final int TAG_POS = 1;
     /**
      * Hash-consed tag-history table backing Config.h/.l ids.
@@ -217,6 +224,64 @@ final class TdfaCompiler {
      *  (unconsumed); OUTSIDE it the config is mid-cluster (consumed). Null
      *  when the pattern has no {@code \X}. */
     private final boolean[][] cutEntryZone;
+    /**
+     * The possessive-exit completion gate's fork set: bit f = fork f's
+     * body region (the sub-automaton between its BODY edge and its
+     * boundary edges) contains no cycle through a symbol edge — the
+     * "just exponential" growth class (a fixed bound W on one
+     * iteration's width). For such forks, an accept through the fork's
+     * pure-exit while the fork's body is live in the kernel can be
+     * gated exactly: the lookahead "does the pending iteration
+     * complete over the actual input" is a bounded forward simulation
+     * (see buildExitGates). Variable-width forks (an inner loop in the
+     * body) are NOT gateable — measured, their races do not manifest
+     * (the 576-cell possessive neighborhood: every variable-width
+     * shape passes), so they neither gate nor refuse.
+     */
+    final int gateableForks;
+    /**
+     * Sub-simulation mode for the exit-gate lookahead (see
+     * {@link #buildExitGates}): the fork whose boundary edges the
+     * closure must NOT cross — leaving the construct drops the config
+     * from the simulation — and whose ITERATE edge records completion
+     * instead of traversing. {@code -1} = off (the main
+     * determinization; every edge crossable).
+     */
+    int simFork = -1;
+    /**
+     * Set by {@link #epsilonClosure} when the {@link #simFork}'s ITERATE
+     * edge is crossed — one pending iteration COMPLETES over the
+     * simulated input. Only counted when {@link #simCountCompletion} (the
+     * seed closure's boundary crossings are the next iteration's ENTRY,
+     * not completions — see epsilonOf). Reset by the sub-simulation
+     * driver before each closure call; read after.
+     */
+    boolean simCompleted;
+    /** Whether the current sub-simulation closure counts ITERATE
+     *  crossings as completions (see epsilonOf). */
+    boolean simCountCompletion;
+    /**
+     * The possessive-exit gates built by this compile: [state] → the
+     * seed node of the state's completion lookahead, or -1 when the
+     * state's accepts are ungated. Packed into stateMeta bits 20-31 by
+     * the materializer (bit 20 = gated, bits 21-31 = the seed node id,
+     * so the minimizer's attribute signature carries it for free).
+     */
+    int[] gateSeeds;
+    /**
+     * The gate lookahead nodes' transition rows, as {@code (lo, hi,
+     * next)} triples in codepoint space (the runner consults one row
+     * per codepoint, linear over the node's few rows). {@code next ==
+     * -1} = the body died (the gated accept commits).
+     */
+    int[] gateRows;
+    /** Per gate node: the offset of its rows in {@link #gateRows}. */
+    int[] gateRowOff;
+    /** Per gate node: its row count (0 = a terminal node). */
+    int[] gateRowCount;
+    /** Per gate node: 1 = the pending iteration COMPLETES here (the
+     *  gated accept is suppressed — java's possessive kill). */
+    byte[] gateDone;
     /**
      * Number of distinct active edge sets.
      */
@@ -504,6 +569,151 @@ final class TdfaCompiler {
         } else {
             this.cutEntryZone = null;
         }
+        // The exit-gate's gateable forks (see gateableForks): non-cutReject
+        // forks whose body region is symbol-acyclic. The region = the
+        // states reachable from the fork's BODY (rank-0) edge targets
+        // without crossing any of the fork's own role edges (BODY re-entry
+        // included) — one iteration of the construct. A cycle through a
+        // symbol edge inside means the iteration's width is unbounded: no
+        // bounded lookahead exists, and (measured, the 576-cell possessive
+        // neighborhood) the race does not manifest for those shapes — no
+        // gate, no refusal.
+        int gateable = 0;
+        if (possessiveForks > 0) {
+            for (int f = 0; f < possessiveForks; f++) {
+                if ((nfa.cutRejectForks & (1 << f)) != 0) {
+                    continue; // the \X wraps: owned by the guard + E7/E9
+                }
+                if (regionSymbolAcyclic(f)) {
+                    gateable |= 1 << f;
+                }
+            }
+        }
+        this.gateableForks = gateable;
+    }
+
+    /**
+     * One fork's body region is free of cycles through symbol edges (the
+     * "just exponential" growth class — see gateableForks). The region:
+     * BFS from the fork's rank-0 (BODY) edge targets over ε and symbol
+     * edges, never crossing an ε-edge whose role names THIS fork (its
+     * EXIT/ITERATE/ENTER edges are the construct's boundaries; a nested
+     * fork's role edges are internal and crossed freely). Cycle test:
+     * full reachability over the region's edges (bitset per state, the
+     * region is bounded by the pattern's own size; regions beyond
+     * MAX_GATE_REGION states are conservatively NOT gateable), then a
+     * symbol edge (u→v) is cyclic iff v reaches u.
+     */
+    private boolean regionSymbolAcyclic(int fork) {
+        // Roots: the targets of this fork's rank-0 edges.
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        BitSet region = new BitSet();
+        for (int e = 0; e < nfa.epsForkRole.length; e++) {
+            int role = nfa.epsForkRole[e] - 1;
+            if (role >= 0 && (role >>> 2) == fork && (role & 3) == 0) {
+                int t = nfa.epsTo[e];
+                if (!region.get(t)) {
+                    region.set(t);
+                    queue.push(t);
+                }
+            }
+        }
+        if (region.isEmpty()) {
+            return false; // no body edge found (a shape we do not model): no gate
+        }
+        // BFS the region, never crossing this fork's own role edges.
+        while (!queue.isEmpty()) {
+            int st = queue.pop();
+            meter.tick();
+            for (int idx : epsOut[st]) {
+                int role = nfa.epsForkRole[idx] - 1;
+                if (role >= 0 && (role >>> 2) == fork) {
+                    continue; // the construct's boundary edge
+                }
+                if (nfa.epsEmptyMask[idx] != 0) {
+                    // An assertion gate inside the body: the lookahead
+                    // simulation steps without position flags, so a gated
+                    // body's completion is not decidable from the lookahead
+                    // alone — no gate (conservative; today's behavior).
+                    return false;
+                }
+                int t = nfa.epsTo[idx];
+                if (!region.get(t)) {
+                    region.set(t);
+                    queue.push(t);
+                }
+            }
+            for (int idx : symOut[st]) {
+                int t = nfa.symTo[idx];
+                if (!region.get(t)) {
+                    region.set(t);
+                    queue.push(t);
+                }
+            }
+        }
+        int n = region.length();
+        if (n > MAX_GATE_REGION) {
+            return false; // too large to analyze densely: no gate (conservative)
+        }
+        // Dense reachability over the region's edges: reach[s] = the set of
+        // states s can reach (excluding itself unless on a cycle).
+        long[][] reach = new long[n][(n + 63) >> 6];
+        int[] id = new int[nfa.stateCount];
+        int next = 0;
+        for (int s = region.nextSetBit(0); s >= 0; s = region.nextSetBit(s + 1)) {
+            id[s] = next++;
+        }
+        // Direct edges.
+        for (int s = region.nextSetBit(0); s >= 0; s = region.nextSetBit(s + 1)) {
+            int si = id[s];
+            for (int idx : epsOut[s]) {
+                int role = nfa.epsForkRole[idx] - 1;
+                if (role >= 0 && (role >>> 2) == fork) {
+                    continue;
+                }
+                int t = nfa.epsTo[idx];
+                if (region.get(t)) {
+                    reach[si][id[t] >> 6] |= 1L << (id[t] & 63);
+                }
+            }
+            for (int idx : symOut[s]) {
+                int t = nfa.symTo[idx];
+                if (region.get(t)) {
+                    reach[si][id[t] >> 6] |= 1L << (id[t] & 63);
+                }
+            }
+        }
+        // Transitive closure by iteration (the region is small; a work-list
+        // would be faster but this is compile-once code).
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            meter.tick(n);
+            for (int a = 0; a < n; a++) {
+                for (int b = 0; b < n; b++) {
+                    if ((reach[a][b >> 6] & (1L << (b & 63))) != 0) {
+                        for (int w = 0; w < reach[a].length; w++) {
+                            long before = reach[a][w];
+                            reach[a][w] |= reach[b][w];
+                            if (reach[a][w] != before) {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A symbol edge (u→v) inside the region is on a cycle iff v reaches u.
+        for (int s = region.nextSetBit(0); s >= 0; s = region.nextSetBit(s + 1)) {
+            int si = id[s];
+            for (int idx : symOut[s]) {
+                int t = nfa.symTo[idx];
+                if (region.get(t) && (reach[id[t]][si >> 6] & (1L << (si & 63))) != 0) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /** Whether any ε-edge of {@code nfa} is gated on {@link Tnfa#FINAL_END}
@@ -940,6 +1150,7 @@ final class TdfaCompiler {
         long tDet = System.nanoTime();
         determinize();
         StateTables tables = computeStateTables();
+        buildExitGates();
         solveFinalOps();
         if (Boolean.getBoolean("tdfa.debug.closure")) {
             System.err.println(
@@ -971,7 +1182,296 @@ final class TdfaCompiler {
         obs.stage(CompileObserver.Stage.DETERMINIZE, System.nanoTime() - tDet, n);
         return new DeterminizedDfa(n, builders, accept, tables.entryMask, tables.acceptMask, tables.stopOnAcceptMask,
             posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, tables.cutRejectInternal,
-            tables.cutRejectConsumed, nextReg, wholeComplete);
+            tables.cutRejectConsumed, nextReg, wholeComplete, gateSeeds, gateRows, gateRowOff, gateRowCount, gateDone);
+    }
+
+    /**
+     * The possessive-exit completion gates (the fork-grammar boundary's
+     * possessive face, the "just exponential" class — see
+     * {@link #gateableForks}): an accepting kernel whose ACCEPT configs
+     * carry a gateable fork's PURE EXIT while the fork's BODY is still
+     * live is a raced accept — java's possessive kill fires exactly when
+     * the pending iteration COMPLETES, which the flat artifact cannot
+     * know at the recording moment (the two-family trade-off: kill at
+     * the iteration's start breaks the mid-failure exits, kill at the
+     * completion is positionally too late for the early accept). The
+     * gate: per such state, a bounded lookahead DFA answering "does the
+     * pending iteration complete over the actual input from here" —
+     * the fork's body configs simulated forward over the breakpoint
+     * cells (each step consumes one symbol, the region is
+     * symbol-acyclic so the simulation terminates within one
+     * iteration's width), the ITERATE crossing = completion. The
+     * runner consults it at the accept: the recording is suppressed
+     * when the lookahead says the iteration completes, and the walk
+     * continues exactly as java's kill demands.
+     *
+     * <p>Soundness of the simulation: it runs the SAME closure and step
+     * machinery as the determinization, in sub-simulation mode
+     * ({@link #simFork} — the fork's boundary edges are not crossed,
+     * its ITERATE records completion), with the nested forks' kills
+     * ACTIVE (the step's give-back is never suspended in sub-sim mode:
+     * the suspension exists to protect the loop's backtrack fallbacks,
+     * which are not part of a body's own completion — keeping the
+     * kills can only REMOVE simulated paths, so the lookahead
+     * UNDER-approximates "completes": a missed suppression falls back
+     * to today's behavior, never a new wrong suppression).
+     *
+     * <p>Perl mode only — under leftmost-longest the accept race has a
+     * different resolution (extend-to-longest) and the gates would
+     * fire on stop-tables that do not exist.
+     */
+    private void buildExitGates() {
+        if (possessiveForks == 0 || gateableForks == 0 || longest) {
+            return;
+        }
+        int n = kernels.size();
+        this.gateSeeds = new int[n];
+        Arrays.fill(gateSeeds, -1);
+        HashMap<SigKey, Integer> nodes = new HashMap<>();
+        ArrayList<List<Config>> nodeConfigs = new ArrayList<>();
+        ArrayList<Boolean> nodeDone = new ArrayList<>();
+        ArrayList<Integer> nodeFork = new ArrayList<>();
+        ArrayList<int[]> nodeRowBounds = new ArrayList<>(); // per node: {rowOff, rowCount}
+        ArrayList<Integer> rowList = new ArrayList<>(); // (lo, hi, child) triples
+        for (int s = 0; s < n; s++) {
+            if (!accept.get(s)) {
+                continue;
+            }
+            Kernel k = kernels.get(s);
+            // The suspension test (stepOnSymbol's loopComposition, at
+            // marking time): a kernel carrying any fork's BOTH-bits member
+            // is where the step-time give-back is SUSPENDED — the loop's
+            // backtrack fallbacks it protects. Only there can a raced
+            // exit ride to an accept (every non-suspended kernel's exits
+            // were already dropped per-range by the step-time rule:
+            // `a*b*+a` on "ab" answers [0,1) through exactly that drop,
+            // and `a++`'s kernels never gate). The gate restores the kill
+            // the suspension removed — with java's exact timing.
+            boolean composition = false;
+            for (int i = 0; i < k.size() && !composition; i++) {
+                int fa = k.forkAt(i);
+                for (int f = 0; f < possessiveForks && fa != 0; f++, fa >>>= 2) {
+                    if ((fa & 3) == 3) {
+                        composition = true;
+                        break;
+                    }
+                }
+            }
+            if (!composition) {
+                continue;
+            }
+            int fork = -1;
+            for (int f = 0; f < possessiveForks; f++) {
+                if ((gateableForks & (1 << f)) == 0) {
+                    continue;
+                }
+                boolean exitAccept = false;
+                boolean bodyLive = false;
+                for (int i = 0; i < k.size() && !(exitAccept && bodyLive); i++) {
+                    int pair = (k.forkAt(i) >> (2 * f)) & 3;
+                    if (k.stateAt(i) == nfa.accept && pair == 2) {
+                        exitAccept = true; // the accept rode the fork's pure exit
+                    }
+                    if (pair == 1 || pair == 3) {
+                        bodyLive = true; // the fork's body: mid-iteration or re-entry
+                    }
+                }
+                if (exitAccept && bodyLive) {
+                    fork = f;
+                    break;
+                }
+            }
+            if (fork < 0) {
+                continue;
+            }
+            // Seeds: the kernel's configs of the fork's body side, in the
+            // kernel's priority order, as stripped Configs (the lookahead
+            // needs no registers or histories).
+            List<Config> seeds = new ArrayList<>();
+            for (int i = 0; i < k.size(); i++) {
+                if ((k.forkAt(i) & (1 << (2 * fork))) != 0) {
+                    seeds.add(new Config(k.stateAt(i), null, HistTable.EMPTY_ID, HistTable.EMPTY_ID, k.maskAt(i), 0,
+                        k.forkAt(i)));
+                }
+            }
+            if (seeds.isEmpty()) {
+                continue; // bodyLive guarantees non-empty; belt for the packed path
+            }
+            ClosureOutcome closed = epsilonOf(seeds, fork, false);
+            int seed = internGateNode(closed, fork, nodes, nodeConfigs, nodeDone, nodeFork, nodeRowBounds);
+            gateSeeds[s] = seed;
+            if (debug) {
+                System.err.println("[gate] state " + s + " fork " + fork + " seed " + seed);
+            }
+        }
+        if (nodeConfigs.isEmpty()) {
+            this.gateSeeds = null;
+            return;
+        }
+        // BFS the nodes: index 0 upward (the arrayList is the queue); every
+        // node gets its rows before the loop moves on, and an interned node
+        // is processed exactly once.
+        for (int node = 0; node < nodeConfigs.size(); node++) {
+            if (nodeDone.get(node)) {
+                continue; // terminal: the completion already recorded
+            }
+            List<Config> cfgs = nodeConfigs.get(node);
+            int simFork = nodeFork.get(node);
+            int[] childByCell = new int[cellCount];
+            for (int cell = 0; cell < cellCount; cell++) {
+                meter.tick();
+                List<Config> stepped = stepOnSymbol(cfgs, rangeActiveEdges[cell], 0, false);
+                if (stepped.isEmpty()) {
+                    childByCell[cell] = -1; // the body dies on this class: the accept commits
+                    continue;
+                }
+                childByCell[cell] = internGateNode(epsilonOf(stepped, simFork, true), simFork, nodes, nodeConfigs,
+                    nodeDone, nodeFork, nodeRowBounds);
+            }
+            // Coalesce adjacent cells with the same child into (lo, hi) rows.
+            int off = rowList.size();
+            int count = 0;
+            int cell = 0;
+            while (cell < cellCount) {
+                int child = childByCell[cell];
+                if (child < 0) {
+                    cell++;
+                    continue;
+                }
+                int start = cell;
+                while (cell + 1 < cellCount && childByCell[cell + 1] == child) {
+                    cell++;
+                }
+                rowList.add(breakpoints[start]);
+                rowList.add(breakpoints[cell + 1] - 1);
+                rowList.add(child);
+                count++;
+                cell++;
+            }
+            nodeRowBounds.get(node)[0] = off;
+            nodeRowBounds.get(node)[1] = count;
+        }
+        this.gateRows = new int[rowList.size()];
+        for (int i = 0; i < rowList.size(); i++) {
+            this.gateRows[i] = rowList.get(i);
+        }
+        this.gateRowOff = new int[nodeConfigs.size()];
+        this.gateRowCount = new int[nodeConfigs.size()];
+        this.gateDone = new byte[nodeConfigs.size()];
+        for (int node = 0; node < nodeConfigs.size(); node++) {
+            this.gateRowOff[node] = nodeRowBounds.get(node)[0];
+            this.gateRowCount[node] = nodeRowBounds.get(node)[1];
+            this.gateDone[node] = nodeDone.get(node) ? (byte) 1 : (byte) 0;
+            if (debug) {
+                StringBuilder d = new StringBuilder("[gate] node " + node + " done=" + this.gateDone[node]);
+                for (int r = 0; r < this.gateRowCount[node]; r++) {
+                    d.append(" [").append(this.gateRows[this.gateRowOff[node] + r * 3]).append(',')
+                        .append(this.gateRows[this.gateRowOff[node] + r * 3 + 1]).append("]->")
+                        .append(this.gateRows[this.gateRowOff[node] + r * 3 + 2]);
+                }
+                System.err.println(d);
+            }
+        }
+    }
+
+    /**
+     * Intern one lookahead node: ε-close the configs in sub-simulation mode
+     * ({@code simFork} — the closure skips the fork's boundary edges and
+     * records its ITERATE crossing as completion) and register the closure
+     * output. Called with {@code simFork >= 0} from the seed path (the
+     * closure runs INSIDE this method); the BFS's child path passes the
+     * already-closed list with {@code simFork = -1} (the closure ran in
+     * the driver, which read {@link #simCompleted} itself — passed as
+     * {@code completed}).
+     */
+    /** An ε-closure's output plus whether it crossed the sub-simulation's
+     *  completion edge (see {@link #epsilonOf}). */
+    private static final class ClosureOutcome {
+        final List<Config> configs;
+        final boolean completed;
+
+        ClosureOutcome(List<Config> configs, boolean completed) {
+            this.configs = configs;
+            this.completed = completed;
+        }
+    }
+
+    /**
+     * The ε-closure in sub-simulation mode: sets {@link #simFork} to
+     * {@code fork} (the closure then skips the fork's boundary edges and
+     * records its ITERATE crossing in {@link #simCompleted}), runs the
+     * SAME {@link #epsilonClosure} the determinization uses, and restores
+     * the mode before returning.
+     *
+     * <p>{@code countCompletion}: the SEED closure (the kernel's own
+     * body configs) sits at an ITERATION BOUNDARY — the kernel's
+     * construction already crossed the loop's back edge, so a rank-2
+     * crossing reachable from the seed without consuming a symbol is the
+     * NEXT iteration's ENTRY, not a completion ({\tt a++}'s hub-seeded
+     * closure would otherwise mark every node done and suppress
+     * everything). The CHILD closures (post-symbol, each one symbol
+     * consumed) count their rank-2 crossings: an iteration completing
+     * over ≥1 consumed symbol is exactly the lookahead's answer.
+     */
+    private ClosureOutcome epsilonOf(List<Config> configs, int fork, boolean countCompletion) {
+        int prev = this.simFork;
+        boolean prevCount = this.simCountCompletion;
+        this.simFork = fork;
+        this.simCountCompletion = countCompletion;
+        this.simCompleted = false;
+        try {
+            List<Config> closed = epsilonClosure(configs);
+            return new ClosureOutcome(closed, simCompleted);
+        } finally {
+            this.simFork = prev;
+            this.simCountCompletion = prevCount;
+            this.simCompleted = false;
+        }
+    }
+
+    /**
+     * Intern one lookahead node: the closure output (in arrival order —
+     * the key includes the (state, mask, forkArr) sequence, so two
+     * closures with identical behavior share a node) plus its completion
+     * flag. The node cap is the 11-bit seed field the materializer packs
+     * into stateMeta: a pattern whose lookahead product exceeds it is a
+     * budget refusal (the exponential growth, priced).
+     */
+    private int internGateNode(ClosureOutcome closed, int fork, HashMap<SigKey, Integer> nodes,
+        ArrayList<List<Config>> nodeConfigs, ArrayList<Boolean> nodeDone, ArrayList<Integer> nodeFork,
+        ArrayList<int[]> nodeRowBounds) {
+        List<Config> cfgs = closed.configs;
+        int[] sig = new int[cfgs.size() * 3];
+        for (int i = 0; i < cfgs.size(); i++) {
+            Config c = cfgs.get(i);
+            sig[i * 3] = c.state;
+            sig[i * 3 + 1] = c.emptyMask;
+            sig[i * 3 + 2] = c.forkArr;
+        }
+        SigKey key = new SigKey(sig);
+        Integer existing = nodes.get(key);
+        if (existing != null) {
+            if (nodeDone.get(existing) != closed.completed) {
+                // Same config list, different completion: impossible (the
+                // closure is a pure function of the list) — a soundness
+                // invariant, fail loudly rather than pick one.
+                throw new IllegalStateException("gate node completion mismatch");
+            }
+            return existing;
+        }
+        if (nodeConfigs.size() >= MAX_GATE_NODES) {
+            throw new PatternTooLargeException("pattern too large: the possessive-exit completion gate's lookahead"
+                + " exceeds the " + MAX_GATE_NODES + "-node field (" + nodeConfigs.size() + " nodes — the bounded"
+                + " window's product is itself too large; raise -D" + Budgets.COMPILE_MEMORY_PROP + " will not lift"
+                + " this structural cap)");
+        }
+        int id = nodeConfigs.size();
+        nodes.put(key, id);
+        nodeConfigs.add(cfgs);
+        nodeDone.add(closed.completed);
+        nodeFork.add(fork);
+        nodeRowBounds.add(new int[]{0, 0});
+        return id;
     }
 
     /**
@@ -2102,6 +2602,23 @@ final class TdfaCompiler {
                 int newMask = c.emptyMask | edgeEmpty;
                 int edgeFork = nfa.epsForkRole[idx];
                 int newFork = c.forkArr;
+                if (simFork >= 0 && edgeFork != 0) {
+                    // Sub-simulation mode (the exit-gate lookahead, see
+                    // buildExitGates): this fork's boundary edges are not
+                    // crossed. ITERATE records completion — the pending
+                    // iteration finishing over the simulated input is the
+                    // answer the lookahead exists to compute — and every
+                    // other role (BODY re-entry, EXIT, ENTER) simply drops
+                    // the config from the simulation (it left the
+                    // construct; it can no longer complete this iteration).
+                    int role = edgeFork - 1;
+                    if ((role >>> 2) == simFork) {
+                        if ((role & 3) == 2 && simCountCompletion) {
+                            simCompleted = true;
+                        }
+                        continue;
+                    }
+                }
                 if (edgeFork != 0) {
                     // The role encoding: (forkId << 2) | rank — rank 0 = BODY
                     // (the construct's entry edge: set the fork's body bit),
@@ -2376,7 +2893,7 @@ final class TdfaCompiler {
                 }
             }
         }
-        int fired = possessiveForks > 0 && !loopComposition ? 0 : -1;
+        int fired = possessiveForks > 0 && (simFork >= 0 || !loopComposition) ? 0 : -1;
         for (int ci = 0; ci < configs.size(); ci++) {
             if (suppress && ci > firstAcceptIdx) {
                 continue; // pike-cut: lower-priority paths past the first live accept

@@ -40,7 +40,7 @@ class TdfaValidateHardeningTest {
         return new Tdfa(0, 0, null, 0, 0, 0, 1, new int[]{0}, new int[]{0}, new int[]{0}, null, null, new int[0],
             new int[0], new int[0], new int[]{0}, new int[]{0}, false, null, null, false, false, null, null, null, null,
             false, null, null, null, null, false, false, Semantics.of(), 64, false, false, gateOrder, cyclicGates, null,
-            null);
+            null, null, null, null, null);
     }
 
     private static Tdfa build(Object[] a, int[] gateOrder) {
@@ -50,7 +50,7 @@ class TdfaValidateHardeningTest {
         return new Tdfa(0, 0, null, 0, 0, 0, (Integer) a[0], (int[]) a[1], (int[]) a[2], (int[]) a[3], (int[]) a[4],
             null, (int[]) a[5], (int[]) a[6], (int[]) a[7], (int[]) a[8], (int[]) a[9], false, null, null, false, false,
             null, null, null, null, false, null, null, null, null, false, false, Semantics.of(), 64, false, false,
-            gateOrder, 0, null, null);
+            gateOrder, 0, null, null, null, null, null, null);
     }
 
     private static Tdfa buildValid() {

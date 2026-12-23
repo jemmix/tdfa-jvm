@@ -416,6 +416,10 @@ final class TdfaMaterializer {
         // Second pass: allocate flat arrays and populate.
         FlatDfa flat = new FlatDfa(n, totalRanges, totalWholeRanges, totalOpsSlots, det, nfa.tagCount, finalRegBase,
             det.cutRejectInternal != null && !det.cutRejectInternal.isEmpty());
+        flat.gateRows = det.gateRows;
+        flat.gateRowOff = det.gateRowOff;
+        flat.gateRowCount = det.gateRowCount;
+        flat.gateDone = det.gateDone;
         int opsHead = 1; // next free slot in ops (slot 0 reserved)
         int rangesHead = 0; // next free slot in ranges (in units of 5 ints)
         int wholeHead = 0; // next free slot in wholeRanges (in units of 5 ints)
@@ -526,11 +530,22 @@ final class TdfaMaterializer {
             // continues into the cut code point), bit 18 E9's
             // cut-reject-internal (the \X cluster's CONSUMED states — the
             // flag probes silence their end reads unless the region end
-            // cuts a pair at to-1).
+            // cuts a pair at to-1), bit 19 E7's cut-reject-consumed, and
+            // bits 20-31 the possessive-exit completion gate (bit 20 =
+            // the state's accepts are gated; bits 21-31 = the lookahead's
+            // seed node — the runner consults it at the accept and
+            // suppresses the recording when the raced iteration completes
+            // over the actual input). Riding meta keeps the minimizer's
+            // remap correct for free (the attribute signature keys the
+            // bits).
+            int gateBits = 0;
+            if (det.gateSeeds != null && det.gateSeeds[s] >= 0) {
+                gateBits = (1 << 20) | ((det.gateSeeds[s] & 0x7FF) << 21);
+            }
             flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0)
                 | (det.cutRejectAccept != null && det.cutRejectAccept.get(s) ? (1 << 17) : 0)
                 | (det.cutRejectInternal != null && det.cutRejectInternal.get(s) ? (1 << 18) : 0)
-                | (det.cutRejectConsumed != null && det.cutRejectConsumed.get(s) ? (1 << 19) : 0);
+                | (det.cutRejectConsumed != null && det.cutRejectConsumed.get(s) ? (1 << 19) : 0) | gateBits;
             flat.finalOpsOff[s] = finalOpsOff;
             if (sb.finalOpsVariants != null && isAccept) {
                 finalVariantState[s] = true;
@@ -945,6 +960,8 @@ final class TdfaMaterializer {
                 + ",ops=" + (flat.ops.length * 4L) + ",hiPrefix=" + (hiPrefix.length * 4L) + ",scalars="
                 + ((flat.meta.length + flat.base.length + flat.finalOpsOff.length) * 4L + stateCount) + "}"
                 + " stopMaskUniform=" + (perStateUniform ? (globalUniform ? "global" : "perState") : "no")
+                + (flat.gateRows != null
+                    ? " exitGate{nodes=" + flat.gateRowOff.length + ",rows=" + (flat.gateRows.length / 3) + "}" : "")
                 + (flat.wholeRanges != null ? " wholeSide{entries=" + (flat.wholeRanges.length / 5) + ",bytes="
                     + ((flat.wholeRanges.length + flat.wholeBase.length + flat.wholeCount.length
                         + (flat.wholeHiPrefix != null ? flat.wholeHiPrefix.length : 0)) * 4L)
@@ -958,7 +975,8 @@ final class TdfaMaterializer {
             fixed ? nfa.fixedOffset : null, flat.pikeCutMatters, flat.wholeRanges, flat.wholeBase, flat.wholeCount,
             flat.wholeHiPrefix, flat.wholeSideComplete, nfa.multiValuedTags, nfa.semantics, flat.posFlagCells,
             nfa.hasSupplementaryStarts, nfa.rootBeginAnchor, gateOrder == null ? null : gateOrder.order,
-            gateOrder == null ? 0 : gateOrder.cyclic, flat.rangeSil, flat.wholeRangeSil);
+            gateOrder == null ? 0 : gateOrder.cyclic, flat.rangeSil, flat.wholeRangeSil, flat.gateRows, flat.gateRowOff,
+            flat.gateRowCount, flat.gateDone);
     }
 
     /**
@@ -1008,6 +1026,17 @@ final class TdfaMaterializer {
          * probes skip it (java's capped scan). Null when no {@code \X}.
          */
         byte[] rangeSil;
+        /**
+         * The possessive-exit completion gate's node tables, copied
+         * verbatim from the determinized value (they are state-INDEPENDENT
+         * — the minimizer never touches them; the per-state seeds ride
+         * meta, which it does remap). Null when the compile built no
+         * gates.
+         */
+        int[] gateRows;
+        int[] gateRowOff;
+        int[] gateRowCount;
+        byte[] gateDone;
         /**
          * Partial-whole side table (null when the compile never fired the
          * pike cut on any state or the side was abandoned): 5 ints per

@@ -3539,6 +3539,16 @@ public final class DifferentialFuzzer {
                 return "BUDGET_REJECT";
             }
             if (o.asm.startsWith("<reject") || o.vm.startsWith("<reject")) {
+                // The refusal family (2026-12-22): the construct refusals
+                // (the QuantifiedClusterGuard's "pattern unsupported"
+                // message) are the engine's honest answer to a pattern
+                // java supports — a REFUSAL, not a parity failure (the
+                // <reject:> rendering carries the reason). Anything else
+                // rejecting where the oracle compiles stays a parity
+                // finding.
+                if (o.asm.contains("pattern unsupported") || o.vm.contains("pattern unsupported")) {
+                    return "CONSTRUCT_REJECT";
+                }
                 return "COMPILE_PARITY (tdfa rejects)";
             }
             if (!o.asm.equals(o.oracle) && !o.vm.equals(o.oracle)) {
