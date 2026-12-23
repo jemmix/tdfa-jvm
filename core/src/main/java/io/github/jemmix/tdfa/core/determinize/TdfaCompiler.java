@@ -233,7 +233,7 @@ final class TdfaCompiler {
      * pure-exit while the fork's body is live in the kernel can be
      * gated exactly: the lookahead "does the pending iteration
      * complete over the actual input" is a bounded forward simulation
-     * (see buildExitGate). Variable-width forks (an inner loop in the
+     * (see buildExitGates). Variable-width forks (an inner loop in the
      * body) are NOT gateable — measured, their races do not manifest
      * (the 576-cell possessive neighborhood: every variable-width
      * shape passes), so they neither gate nor refuse.
@@ -241,7 +241,7 @@ final class TdfaCompiler {
     final int gateableForks;
     /**
      * Sub-simulation mode for the exit-gate lookahead (see
-     * {@link #buildExitGate}): the fork whose boundary edges the
+     * {@link #buildExitGates}): the fork whose boundary edges the
      * closure must NOT cross — leaving the construct drops the config
      * from the simulation — and whose ITERATE edge records completion
      * instead of traversing. {@code -1} = off (the main
@@ -2604,7 +2604,7 @@ final class TdfaCompiler {
                 int newFork = c.forkArr;
                 if (simFork >= 0 && edgeFork != 0) {
                     // Sub-simulation mode (the exit-gate lookahead, see
-                    // buildExitGate): this fork's boundary edges are not
+                    // buildExitGates): this fork's boundary edges are not
                     // crossed. ITERATE records completion — the pending
                     // iteration finishing over the simulated input is the
                     // answer the lookahead exists to compute — and every
