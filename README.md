@@ -38,11 +38,17 @@ Apache 2.0.
 
 The trade: compilation is eager and slower — ~0.2 ms (VM) / ~0.4 ms (ASM) per
 pattern once warm, 10–50 ms for a fresh JVM's first compiles, vs under 2 µs
-for `java.util.regex`. The payoff is bytecode-fast linear-time matching. Patterns whose TDFA would be too
-large fail compilation with a clean `PatternTooLargeException` ("pattern too
-large" — raised where the budget trips, distinct from the parser's
-`PatternSyntaxException` for malformed syntax) instead of
-exhausting time and memory; the limits are three `-D` properties
+for `java.util.regex`. The payoff is bytecode-fast linear-time matching. Patterns this engine will not answer fail
+compilation with a clean `UnsupportedPatternException` ("other libraries may
+support this but we don't") instead of exhausting time and memory or silently
+returning a different answer than the JDK. Two families land there: patterns
+whose TDFA would be too large (`PatternTooLargeException`, "pattern too
+large" — raised where the budget trips) and the construct refusals — today
+the quantified `\X` compositions (`\X+\X\X`-shaped), whose truncated-exit
+race needs unbounded lookahead the flat-DFA design does not build
+(`java.util.regex` runs them; we refuse rather than diverge). Both are
+distinct from the parser's `PatternSyntaxException` for malformed syntax.
+The budget limits are three `-D` properties
 (`tdfa.budget.compile.memory`, `tdfa.budget.compile.compute`,
 `tdfa.budget.runtime.memory`) — raise them if you legitimately need bigger.
 One rejection family has an API escape hatch: by default one artifact serves

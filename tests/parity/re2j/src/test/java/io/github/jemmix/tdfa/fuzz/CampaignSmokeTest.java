@@ -63,6 +63,7 @@ class CampaignSmokeTest {
         // finding 3) are the remaining group-family skips, skeleton-gated
         // + exact
         "SKIP_NESTED_LOOP_CAPTURE", "SKIP_RESTART_TAG_LEAK", "SKIP_GROUPCURLY_STALE_WRITE", "JURLANE_BUDGET",
+        "JURLANE_UNSUPPORTED",
         // the JDK-8394894 grapheme family (generator v5): the re2j
         // surface's literal-brace reading of \b{g} is untranslatable
         // against the oracle's grapheme semantics — the soak's JUR lane

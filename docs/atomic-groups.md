@@ -283,6 +283,22 @@ the fix is a runner change (deferred-accept state) that revisits the
 #195 constraint itself. Until then: they differ, they are counted, and
 the battery reproduces them.
 
+**The \X face is CLOSED BY REFUSAL (2026-12-22).** The remaining 13
+(the truncated-atom exits) are the superexponential class of this
+boundary — the lookahead their resolution needs is unbounded — and the
+contract changed: `Tnfa`'s `QuantifiedClusterGuard` refuses the whole
+quantified-\X-composition class at the compile with
+`UnsupportedPatternException` ("other libraries may support this but
+we don't") instead of returning java-divergent spans. The family
+measured 63/255 cells on the composition battery before the switch
+(broader than the 13 — the narrow battery under-counted); zero
+divergences after; the unquantified compositions and the
+quantifier-final shapes keep their exact answers. The full record is
+the jur doc's "refusal landing" paragraph. The possessive face (the
+fixed-width family-A cells) has an exact rule available — kill the
+exit iff the iteration COMPLETES, a bounded lookahead when the body
+width is fixed — landing as the accept-time completion gate.
+
 ## Known defect: Resolve cannot rebuild an Atomic
 
 `Resolve.Frame.resume` rebuilds a node whose child the resolver changed as

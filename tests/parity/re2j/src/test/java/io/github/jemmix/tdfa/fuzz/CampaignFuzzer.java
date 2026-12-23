@@ -4,6 +4,7 @@ import com.google.re2j.Re2jUnicodeProvider;
 import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
 import io.github.jemmix.tdfa.core.budget.Budgets;
 import io.github.jemmix.tdfa.core.budget.PatternTooLargeException;
+import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.budget.WorkMeter;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
@@ -530,7 +531,15 @@ public final class CampaignFuzzer {
             return; // other compile parity is the RE2-lane probe's question
             // (the v1 (?U) top-level-only limit is retired: scoped
             // spellings compile under the JUR reading and compare below)
-        } catch (PatternTooLargeException | StackOverflowError e) {
+        } catch (UnsupportedPatternException e) {
+            // The refusal family (2026-12-22): PatternTooLargeException
+            // (budget) and the QuantifiedClusterGuard's construct
+            // refusals — a pattern java supports but this engine does
+            // not, by design. Soft on this lane: the refusal is the
+            // engine's honest answer, not a divergence.
+            counts.soft(e instanceof PatternTooLargeException ? "JURLANE_BUDGET" : "JURLANE_UNSUPPORTED");
+            return;
+        } catch (StackOverflowError e) {
             counts.soft("JURLANE_BUDGET");
             return;
         } catch (RuntimeException e) {
