@@ -674,7 +674,57 @@ class JurApiParityTest {
         cutExpect("\\X\\X", "a\u0301bc", 0, 4, "[0..3)", f);
         cutExpect("\\X\\X+", "a\u0301bc", 0, 4, "[0..4)", f);
         cutExpect("\\X\\X?", "a\u0301bc", 0, 4, "[0..3)[3..4)", f);
-        cutExpect("\\X+x", "a\u0301x", 0, 3, "[0..3)", f);
+    }
+
+    /**
+     * The 2026-12-24 overnight jur soak's residue — the two \X positions
+     * the flat DFA cannot answer, now REFUSED by the extended guard
+     * instead of silently missing java's match:
+     * a quantified {@code \X} with ANY tail (the loop's fallback exit
+     * and the truncated exit are one config: {@code \X+a} on
+     * {@code " a\u0301"} under {@code (?m)}, on a non-String input and
+     * in the multi-valued compile found nothing where java matches
+     * {@code [0,2)} — 157 RESULT_MISMATCH, 34 MVT_SINGLE and 10
+     * SEQ_PATH_MISMATCH records over the run), and a {@code \X} after a
+     * construct of variable length (two paths enter the atom at one
+     * position and one invocation's step drops the other's completed
+     * exit: {@code a?\Xb} on {@code "ab"}, {@code .*\XZ} on
+     * {@code "ZZ"}, both tiers, every walk). The fixed-length prefixes and
+     * the quantifier-final shapes stay exact and keep compiling.
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void clusterCompositionsTheFlatDfaCannotAnswerAreRefused(RegexEngineFactory f) {
+        for (String p : new String[]{"\\X+a", "\\X+x", "(?:\\X)+a", "\\X{1,}a", "\\X?\\b{g}\\XZ", "\\b{g}\\X+a",
+            "\\X+\\X?", ".*\\XZ", ".?\\XZ", "\\s*\\XZ", "a?\\Xb", "a{0,2}\\Xb", "(?:ab|a)\\Xb", "(x|)\\Xb", ".*\\X\\X",
+            "\\X\\X+a"}) {
+            cutRefuse(p, f);
+        }
+    }
+
+    /** What the extended guard must keep compiling and exact: the
+     *  fixed-length prefixes (a literal, an anchor, a single-width class
+     *  or dot, an exact count, an equal-length alternation, a preceding
+     *  unquantified {@code \X}) and the quantifier-final shapes. */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void clusterCompositionRefusalKeepsTheExactShapes(RegexEngineFactory f) {
+        JurOracle.assertSameFind("ab\\Xb", "abb", f);
+        JurOracle.assertSameFind("\\b\\Xb", "ab", f);
+        JurOracle.assertSameFind("(?:a|b)\\Xb", "ab", f);
+        JurOracle.assertSameFind("(?:ab|cd)\\Xx", "abx", f);
+        JurOracle.assertSameFind(".\\Xb", "ab", f);
+        JurOracle.assertSameFind(".{2}\\Xb", "abb", f);
+        JurOracle.assertSameFind("[ab]\\Xb", "ab", f);
+        JurOracle.assertSameFind("a(\\b)*\\Xb", "ab", f);
+        JurOracle.assertSameFind("\\X\\Xb", "ab\u0301", f);
+        JurOracle.assertSameFind("\\X\\X\\X", "a\u0301bc", f);
+        JurOracle.assertSameFind("\\X+", "cafe\u0301", f);
+        JurOracle.assertSameFind("(?:\\X)+", "cafe\u0301", f);
+        JurOracle.assertSameFind("\\X\\X+", "a\u0301bc", f);
+        JurOracle.assertSameFind("\\X\\X?", "a\u0301bc", f);
+        JurOracle.assertSameFind("\\X{1,2}", "a\u0301bc", f);
+        JurOracle.assertSameFind("\\X\\.\\X", "a\u0301", f);
     }
 
     /** The refusal's type contract: the pattern is not malformed — other
