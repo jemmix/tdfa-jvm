@@ -224,6 +224,16 @@ final class TdfaCompiler {
      *  (unconsumed); OUTSIDE it the config is mid-cluster (consumed). Null
      *  when the pattern has no {@code \X}. */
     private final boolean[][] cutEntryZone;
+    /** Every fork's entry zone: the ε-closure of its rank-0 entry edge
+     *  (see the constructor); row null for a fork with no rank-0 edge. */
+    private final boolean[][] forkEntryZone;
+
+    /** Per fork, its FRESH-entry states (see the constructor): the entry
+     *  zone's states no path inside the body leads back to. */
+    private final boolean[][] forkFreshEntry;
+
+    /** Bit f = fork f's body can match empty (see the constructor). */
+    private final int forkNullableBodies;
     /**
      * The possessive-exit completion gate's fork set: bit f = fork f's
      * body region (the sub-automaton between its BODY edge and its
@@ -528,47 +538,122 @@ final class TdfaCompiler {
                 this.loopForks |= 1 << (role >>> 2);
             }
         }
-        // E9: the per-fork ENTRY zones — the ε-closure (symbol-free) of each
-        // cutReject fork's rank-0 entry edge (the \X alternation head),
-        // computed once here. Two consumers: computeStateTables' state mark
-        // (bit 18: the atom's post-entry configs) and allStepInternal (the
-        // per-TRANSITION silencing flag — the atom's own edges).
-        if (nfa.cutRejectForks != 0) {
-            this.cutEntryZone = new boolean[possessiveForks][];
-            for (int f = 0; f < possessiveForks; f++) {
-                if ((nfa.cutRejectForks & (1 << f)) == 0) {
-                    continue;
-                }
-                int want = (f << 2) + 1; // rank 0 (the atom's entry edge) stored +1
-                int root = -1;
-                for (int e = 0; e < nfa.epsForkRole.length; e++) {
-                    if (nfa.epsForkRole[e] == want) {
-                        root = nfa.epsTo[e];
-                        break;
+        // E9 + the cross-invocation rule: the per-fork ENTRY zones — the
+        // ε-closure (symbol-free) of each fork's rank-0 entry edge —
+        // computed once here for every fork. A config carrying the fork's
+        // body bit INSIDE the zone is at one of the construct's entry
+        // states. E9's consumers (computeStateTables' state mark, bit 18:
+        // the atom's post-entry configs; allStepInternal's per-TRANSITION
+        // silencing flag) read it for the \X wraps as before.
+        //
+        // forkFreshEntry / forkNullableBodies — the cross-invocation rule.
+        // A fork's two commit rules (the closure's alternation commit, the
+        // step's give-back) kill a body member or an exit of the SAME
+        // invocation: java's atomic/possessive construct commits to its
+        // own first completing alternative and never gives its own exit
+        // back. Two threads can enter the SAME construct at one position
+        // by different routes — a?(?>a|..)b on "abb": the greedy thread
+        // takes the a and enters the group at 1, the skip thread entered
+        // at 0 and has completed — and the rules, reading only the fork's
+        // bits, killed the other invocation's exit (java matches [0,2);
+        // both engine tiers found nothing). A body member that has
+        // consumed NOTHING of its own cannot be the same invocation as any
+        // exit beside it when the body cannot match empty: such a member
+        // fires neither rule. "Consumed nothing" is read off the NFA — the
+        // FRESH-entry states, the zone's states no path inside the body
+        // leads back to. A body with an inner loop re-visits its entry
+        // zone after consuming ((?>a+) is back at its first-symbol state):
+        // those states are not fresh and keep firing ((?>a+)a on "aa" must
+        // not match).
+        // forkNullableBodies: bit f = the exit edge is ε-reachable from the
+        // body entry (a?+, a*+, the {0,n}+ wrap, (?>a*|b)) — an unconsumed
+        // member and an exit of ONE invocation can share a kernel there,
+        // so the rule stays off; so it does for a fork with no rank-0 edge.
+        this.forkEntryZone = new boolean[possessiveForks][];
+        this.forkFreshEntry = new boolean[possessiveForks][];
+        int nullableBodies = 0;
+        for (int f = 0; f < possessiveForks; f++) {
+            int want = (f << 2) + 1; // rank 0 (the construct's entry edge) stored +1
+            ArrayDeque<Integer> q = new ArrayDeque<>();
+            boolean[] z = new boolean[nfa.stateCount];
+            for (int e = 0; e < nfa.epsForkRole.length; e++) {
+                if (nfa.epsForkRole[e] == want) {
+                    int t = nfa.epsTo[e];
+                    if (!z[t]) {
+                        z[t] = true;
+                        q.push(t);
                     }
                 }
-                if (root < 0) {
-                    continue;
-                }
-                boolean[] z = new boolean[nfa.stateCount];
-                ArrayDeque<Integer> q = new ArrayDeque<>();
-                z[root] = true;
-                q.push(root);
-                while (!q.isEmpty()) {
-                    int st = q.pop();
-                    for (int idx : epsOut[st]) {
-                        int t = nfa.epsTo[idx];
-                        if (!z[t]) {
-                            z[t] = true;
-                            q.push(t);
-                        }
-                    }
-                }
-                this.cutEntryZone[f] = z;
             }
-        } else {
-            this.cutEntryZone = null;
+            if (q.isEmpty()) {
+                nullableBodies |= 1 << f;
+                continue;
+            }
+            boolean nullable = false;
+            int exitRole = (f << 2) + 2; // rank 1 (EXIT) stored +1
+            while (!q.isEmpty()) {
+                int st = q.pop();
+                for (int idx : epsOut[st]) {
+                    if (!nullable && nfa.epsForkRole[idx] == exitRole) {
+                        nullable = true; // the exit's source is ε-reachable: an empty body
+                    }
+                    int t = nfa.epsTo[idx];
+                    if (!z[t]) {
+                        z[t] = true;
+                        q.push(t);
+                    }
+                }
+            }
+            this.forkEntryZone[f] = z;
+            if (nullable) {
+                nullableBodies |= 1 << f;
+                continue;
+            }
+            // The re-enterable zone states: every state a path from the
+            // zone reaches through a symbol edge (then ε) inside the body
+            // region — never crossing the fork's own role edges.
+            boolean[] seen = new boolean[nfa.stateCount];
+            boolean[] again = new boolean[nfa.stateCount];
+            for (int st = 0; st < nfa.stateCount; st++) {
+                if (z[st]) {
+                    seen[st] = true;
+                    q.push(st);
+                }
+            }
+            while (!q.isEmpty()) {
+                int st = q.pop();
+                meter.tick();
+                for (int idx : symOut[st]) {
+                    int t = nfa.symTo[idx];
+                    if (!seen[t]) {
+                        seen[t] = true;
+                        q.push(t);
+                    }
+                    again[t] = true;
+                }
+                for (int idx : epsOut[st]) {
+                    int role = nfa.epsForkRole[idx] - 1;
+                    if (role >= 0 && (role >>> 2) == f) {
+                        continue; // the construct's boundary
+                    }
+                    int t = nfa.epsTo[idx];
+                    if (again[st]) {
+                        again[t] = true;
+                    }
+                    if (!seen[t]) {
+                        seen[t] = true;
+                        q.push(t);
+                    }
+                }
+            }
+            boolean[] fresh = new boolean[nfa.stateCount];
+            for (int st = 0; st < nfa.stateCount; st++) {
+                fresh[st] = z[st] && !again[st];
+            }
+            this.forkFreshEntry[f] = fresh;
         }
+        this.forkNullableBodies = nullableBodies;
+        this.cutEntryZone = nfa.cutRejectForks != 0 ? this.forkEntryZone : null;
         // The exit-gate's gateable forks (see gateableForks): non-cutReject
         // forks whose body region is symbol-acyclic. The region = the
         // states reachable from the fork's BODY (rank-0) edge targets
@@ -590,6 +675,19 @@ final class TdfaCompiler {
             }
         }
         this.gateableForks = gateable;
+    }
+
+    /** Whether an unconsumed pure-body member of fork {@code f} at NFA
+     *  state {@code st} may fire the fork's commit kills (the closure's
+     *  alternation commit, the step's give-back): only outside its
+     *  FRESH-entry states, or when the body is nullable (a same-invocation
+     *  exit can share the kernel — see forkNullableBodies). */
+    private boolean zoneBodyFires(int f, int st) {
+        if ((forkNullableBodies & (1 << f)) != 0) {
+            return true;
+        }
+        boolean[] fresh = forkFreshEntry[f];
+        return fresh == null || !fresh[st];
     }
 
     /**
@@ -2528,8 +2626,13 @@ final class TdfaCompiler {
                     if (fa == 2) {
                         committedForks |= 1 << f;
                     } else if (fa == 1 && (committedForks & (1 << f)) != 0) {
-                        c = null; // body-only member of a committed fork: dead
-                        break;
+                        if (zoneBodyFires(f, c.state)) {
+                            c = null; // body-only member of a committed fork: dead
+                            break;
+                        }
+                        // An unconsumed member of a non-nullable body after
+                        // an exit: another invocation's fresh entry (see
+                        // forkFreshEntry) — alive.
                     }
                 }
                 if (c == null) {
@@ -2952,7 +3055,12 @@ final class TdfaCompiler {
                     // fork's exit continuation beside it is a FOLLOWING
                     // construct's path (\X+\X's second \X), not the
                     // give-back the fork must prevent.
-                    if (((c.forkArr >> (2 * f)) & 3) == 1 && (loopForks & (1 << f)) == 0) {
+                    // An unconsumed pure body of a NON-NULLABLE fork does
+                    // not fire either (zoneBodyFires): nothing of its own
+                    // invocation is consumed, so every exit beside it is
+                    // another invocation's completed exit — the backtrack
+                    // fallback java keeps (a?(?>a|..)b on "abb").
+                    if (((c.forkArr >> (2 * f)) & 3) == 1 && (loopForks & (1 << f)) == 0 && zoneBodyFires(f, c.state)) {
                         fired |= 1 << (2 * f);
                     }
                 }
