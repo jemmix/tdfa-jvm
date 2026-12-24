@@ -110,6 +110,22 @@ class MeaningResolutionTest {
         // The wrapper: the capture is NOT the quantified atom — unmarked.
         Tnfa wrapped = tnfa("(?:(\\b))*", Semantics.of());
         assertThat(wrapped.dissolvedTags).as("(?:(\\b))* keeps the span").isNull();
+        // The wrapper around the capture's OWN quantifier: an unquantified
+        // non-capturing group returns its body, so the repeat inside it is
+        // still the capture's quantified atom — marked like the bare
+        // spelling (the 2026-12-24 overnight jur soak: the wrapper's
+        // non-capturing fact was stamped over the body's, and the pair
+        // kept the span where java's GroupCurly rolls it back).
+        Tnfa around = tnfa("(?:(\\b)*)", Semantics.of());
+        assertThat(around.dissolvedTags).as("(?:(\\b)*) is (\\b)* inside a wrapper").isNotNull();
+        assertThat(around.dissolvedTags[1]).isTrue();
+        assertThat(around.dissolvedTags[2]).isTrue();
+        assertThat(tnfa("\\z(?:(\\z)*)", Semantics.of()).dissolvedTags).as("\\z(?:(\\z)*) likewise").isNotNull();
+        assertThat(tnfa("(?:(\\b){0,2})", Semantics.of()).dissolvedTags).as("the bounded greedy spelling").isNotNull();
+        // A quantifier on the WRAPPER is the wrapper's own atom: the inner
+        // repeat stays the capture's quantified atom — its pair keeps its
+        // mark.
+        assertThat(tnfa("(?:(\\b){0,2})*", Semantics.of()).dissolvedTags).as("the inner pair still marked").isNotNull();
         // The axis-set reading never marks.
         assertThat(tnfa("(\\b)*", RE2).dissolvedTags).as("re2 lane never dissolves").isNull();
     }

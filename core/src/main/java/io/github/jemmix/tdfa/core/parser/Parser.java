@@ -1115,7 +1115,12 @@ public final class Parser {
                     Collections.unmodifiableList(Arrays.asList(new Ast.Tag(f.open), body, new Ast.Tag(f.close))))
                 : body;
         Ast quantified = applyQuantifier(group);
-        if (quantified instanceof Ast.Repeat) {
+        // An unquantified non-capturing wrapper returns its body as-is: the
+        // atom just closed is the BODY'S own repeat ((?:(\b)*) is the
+        // repeat (\b)* — quantified by its own quantifier), whose structural
+        // fact is already on it. Stamping the wrapper's here erased it (the
+        // dissolve mark lost its key; the span survived).
+        if (quantified != group && quantified instanceof Ast.Repeat) {
             // Structural fact for the meaning-resolution pass: the directly
             // quantified atom was this CAPTURE's tag-pair product — the
             // family-6 marks key on it ((\b)* dissolves; (?:(\b))* keeps
