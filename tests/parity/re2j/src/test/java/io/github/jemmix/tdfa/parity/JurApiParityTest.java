@@ -1180,8 +1180,8 @@ class JurApiParityTest {
                                 cells++;
                                 String why = "%s on %s region(%d,%d) %s%s";
                                 String ctx = String.format(why, p, vis(in), from, to, anch ? "a" : "A", tr ? "t" : "T");
-                                Matcher jm = jp.matcher(in).region(from, to).useAnchoringBounds(anch)
-                                    .useTransparentBounds(tr);
+                                Matcher jm =
+                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
                                 io.github.jemmix.tdfa.core.engine.Matcher om = compiled.matcher(in).region(from, to)
                                     .useAnchoringBounds(anch).useTransparentBounds(tr);
                                 StringBuilder js = new StringBuilder();
@@ -1193,14 +1193,15 @@ class JurApiParityTest {
                                     os.append('[').append(om.start()).append("..").append(om.end()).append(')');
                                 }
                                 assertThat(os.toString()).as("find " + ctx).isEqualTo(js.toString());
-                                Matcher jl = jp.matcher(in).region(from, to).useAnchoringBounds(anch)
-                                    .useTransparentBounds(tr);
+                                Matcher jl =
+                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
                                 io.github.jemmix.tdfa.core.engine.Matcher ol = compiled.matcher(in).region(from, to)
                                     .useAnchoringBounds(anch).useTransparentBounds(tr);
-                                assertThat(ol.lookingAt() ? ol.start() + ".." + ol.end() : "none").as("lookingAt " + ctx)
+                                assertThat(ol.lookingAt() ? ol.start() + ".." + ol.end() : "none")
+                                    .as("lookingAt " + ctx)
                                     .isEqualTo(jl.lookingAt() ? jl.start() + ".." + jl.end() : "none");
-                                Matcher jmm = jp.matcher(in).region(from, to).useAnchoringBounds(anch)
-                                    .useTransparentBounds(tr);
+                                Matcher jmm =
+                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
                                 io.github.jemmix.tdfa.core.engine.Matcher omm = compiled.matcher(in).region(from, to)
                                     .useAnchoringBounds(anch).useTransparentBounds(tr);
                                 assertThat(omm.matches() ? omm.start() + ".." + omm.end() : "none").as("matches " + ctx)

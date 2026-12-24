@@ -561,8 +561,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         this.needsWordFlags = (tdfa.posFlagDeps() & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0;
         this.needsLineFlags = (tdfa.posFlagDeps() & (Tnfa.BEGIN_TEXT | Tnfa.END_TEXT)) != 0;
         this.needsFinalEnd = (tdfa.posFlagDeps() & Tnfa.FINAL_END) != 0;
-        this.needsDollarEnds = (tdfa.posFlagDeps()
-            & (Tnfa.FINAL_END | Tnfa.END_TEXT | Tnfa.FINAL_END_OTHER | Tnfa.END_TEXT_OTHER)) != 0;
+        this.needsDollarEnds =
+            (tdfa.posFlagDeps() & (Tnfa.FINAL_END | Tnfa.END_TEXT | Tnfa.FINAL_END_OTHER | Tnfa.END_TEXT_OTHER)) != 0;
         this.needsPrevEnd = (tdfa.posFlagDeps() & Tnfa.PREV_MATCH_END) != 0;
         this.needsGraphBound = (tdfa.posFlagDeps() & Tnfa.GRAPH_BOUNDARY) != 0;
         this.needsUnixBits =
