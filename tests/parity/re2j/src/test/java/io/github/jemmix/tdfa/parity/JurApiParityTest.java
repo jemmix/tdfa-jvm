@@ -1146,6 +1146,75 @@ class JurApiParityTest {
         assertThat(cells).as("the corpus's size — a silently empty grid must fail").isEqualTo(4536);
     }
 
+    /**
+     * A {@code $}-carrying pattern over a region that starts at the
+     * {@code \n} of a {@code \r\n} (the 2026-12-24 overnight jur soak:
+     * {@code $} on {@code "…\r\n\r"} with {@code region(15, 16)} under the
+     * default bounds matched at 15 where java holds for 16; 12
+     * {@code REGION_MISMATCH} records over the run). java's {@code Dollar}
+     * refuses the position between {@code \r} and {@code \n} by reading the
+     * unit BEFORE the position against the full text — under every bounds
+     * combo, so also under the default one, where the engine serves a
+     * subSequence view that cannot see a {@code \r} before its start.
+     * The same read is in {@code \Z}, {@code (?m)$} and the scoped
+     * {@code (?-d)} twin; {@code (?d)$} (java's {@code UnixDollar}) and
+     * {@code \b} have no such read and stay view-exact (the controls).
+     * Spans only — find iteration, {@code lookingAt()} and {@code matches()}
+     * — all four bounds combos, every region of each input.
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
+    void dollarNeverSplitsACrLfAtTheRegionStart(RegexEngineFactory f) {
+        String[] pats = {"$", "\\Z", "(?m)$", "(?-d)$", "(?:Z)?$", "\\r?$", "a$", "x$", "(?d)$", "\\b"};
+        String[] ins = {"a\r\nb\r\n", "\r\n", "a\r\n\r\n", "xz\n", "\r\n\r\n", "a\nb\n"};
+        int cells = 0;
+        for (String p : pats) {
+            java.util.regex.Pattern jp = java.util.regex.Pattern.compile(p);
+            TDFAPattern compiled = (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(p, 0, f);
+            for (String in : ins) {
+                int len = in.length();
+                for (int from = 0; from <= len; from++) {
+                    for (int to = from; to <= len; to++) {
+                        for (boolean anch : new boolean[]{true, false}) {
+                            for (boolean tr : new boolean[]{false, true}) {
+                                cells++;
+                                String why = "%s on %s region(%d,%d) %s%s";
+                                String ctx = String.format(why, p, vis(in), from, to, anch ? "a" : "A", tr ? "t" : "T");
+                                Matcher jm =
+                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                io.github.jemmix.tdfa.core.engine.Matcher om = compiled.matcher(in).region(from, to)
+                                    .useAnchoringBounds(anch).useTransparentBounds(tr);
+                                StringBuilder js = new StringBuilder();
+                                while (jm.find()) {
+                                    js.append('[').append(jm.start()).append("..").append(jm.end()).append(')');
+                                }
+                                StringBuilder os = new StringBuilder();
+                                while (om.find()) {
+                                    os.append('[').append(om.start()).append("..").append(om.end()).append(')');
+                                }
+                                assertThat(os.toString()).as("find " + ctx).isEqualTo(js.toString());
+                                Matcher jl =
+                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                io.github.jemmix.tdfa.core.engine.Matcher ol = compiled.matcher(in).region(from, to)
+                                    .useAnchoringBounds(anch).useTransparentBounds(tr);
+                                assertThat(ol.lookingAt() ? ol.start() + ".." + ol.end() : "none")
+                                    .as("lookingAt " + ctx)
+                                    .isEqualTo(jl.lookingAt() ? jl.start() + ".." + jl.end() : "none");
+                                Matcher jmm =
+                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                io.github.jemmix.tdfa.core.engine.Matcher omm = compiled.matcher(in).region(from, to)
+                                    .useAnchoringBounds(anch).useTransparentBounds(tr);
+                                assertThat(omm.matches() ? omm.start() + ".." + omm.end() : "none").as("matches " + ctx)
+                                    .isEqualTo(jmm.matches() ? jmm.start() + ".." + jmm.end() : "none");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(cells).as("the grid's size — a silently empty grid must fail").isEqualTo(3_800);
+    }
+
     // ---- usePattern / snapshot / function replace ----
 
     @ParameterizedTest

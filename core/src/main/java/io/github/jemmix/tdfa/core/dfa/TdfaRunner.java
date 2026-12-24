@@ -316,6 +316,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      */
     private final boolean needsFinalEnd;
     /**
+     * Whether the artifact consults the {@code $} end-anchor family —
+     * FINAL_END ({@code $}, {@code \Z}), END_TEXT ({@code (?m)$}) or
+     * their {@code (?-d)} twins — whose java node reads the unit before
+     * the position against the full text regardless of bounds (see
+     * {@link #usesDollarEnds()}).
+     */
+    private final boolean needsDollarEnds;
+    /**
      * Derived (see {@link Tdfa#absBeginBound()}): every accepting path
      * crosses an {@code \A} gate, so no walk started past position 0 can
      * accept — the restart ladders collapse to the exact walk at the
@@ -553,6 +561,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         this.needsWordFlags = (tdfa.posFlagDeps() & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0;
         this.needsLineFlags = (tdfa.posFlagDeps() & (Tnfa.BEGIN_TEXT | Tnfa.END_TEXT)) != 0;
         this.needsFinalEnd = (tdfa.posFlagDeps() & Tnfa.FINAL_END) != 0;
+        this.needsDollarEnds =
+            (tdfa.posFlagDeps() & (Tnfa.FINAL_END | Tnfa.END_TEXT | Tnfa.FINAL_END_OTHER | Tnfa.END_TEXT_OTHER)) != 0;
         this.needsPrevEnd = (tdfa.posFlagDeps() & Tnfa.PREV_MATCH_END) != 0;
         this.needsGraphBound = (tdfa.posFlagDeps() & Tnfa.GRAPH_BOUNDARY) != 0;
         this.needsUnixBits =
@@ -1156,6 +1166,15 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     @Override
     public boolean usesGraphemeBounds() {
         return needsGraphBound;
+    }
+
+    /** {@inheritDoc} — the {@code $} family reads the unit before the
+     *  position against the full text (java's {@code Dollar}), bounds or
+     *  none: a region view starting at a {@code \r\n}'s {@code \n} would
+     *  hide the {@code \r}. */
+    @Override
+    public boolean usesDollarEnds() {
+        return needsDollarEnds;
     }
 
     @EmittedSurface

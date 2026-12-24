@@ -117,6 +117,11 @@ public abstract class DelegateEngineBase implements RegexEngine, WholeEngine, St
     }
 
     @Override
+    public boolean usesDollarEnds() {
+        return runner.usesDollarEnds();
+    }
+
+    @Override
     public StreamMatcher streamingMatcher(ChunkSource source) {
         return runner.streamingMatcher(source);
     }
