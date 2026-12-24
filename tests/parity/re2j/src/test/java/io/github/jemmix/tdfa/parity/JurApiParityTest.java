@@ -1846,46 +1846,92 @@ class JurApiParityTest {
 
     /**
      * Two invocations of one atomic group sharing a position (found on the
-     * 2026-12-24 overnight jur soak's trail, family C). A greedy optional
-     * prefix puts two threads at the group's entry at once — the greedy
-     * thread enters {@code (?>a|..)} at 1 after taking the {@code a}, the
-     * skip thread entered at 0 — and the skip thread's completed exit sat
-     * beside the greedy thread's fresh entry. The fork's commit rules,
-     * reading only the fork's bits, took the fresh entry for the same
-     * invocation's surviving alternative and killed the other invocation's
-     * exit: {@code a?(?>a|..)b} on {@code "abb"} found nothing on both
-     * tiers where java matches {@code [0,2)}. A body member that has
-     * consumed nothing of its own can never be the same invocation as an
-     * exit beside it (the body is not empty-capable), so it fires neither
-     * rule now. The controls pin what the rule must keep: the re-visited
-     * entry state of an inner loop still fires ({@code (?>a+)a}), the
-     * empty-capable bodies keep the pre-rule behavior, and a group without
-     * the competing entry is unchanged.
+     * 2026-12-24 overnight jur soak's trail). A greedy optional prefix puts
+     * two threads at the group's entry at once — the greedy thread enters
+     * {@code (?>a|..)} at 1 after taking the {@code a}, the skip thread
+     * entered at 0 — and the fork's commit rules, reading only the fork's
+     * bits, cannot tell which invocation a config belongs to. The
+     * determinizer's fresh-entry rule (landed first, #249) kept the one
+     * shape whose tail is a single character exact; the same bodies with a
+     * longer tail lose the skip thread's exit continuation to the greedy
+     * thread's consumed step ({@code a?(?>a|..)bx} on {@code "abx"},
+     * {@code a?(?>\w\w)x} on {@code "abx"}: java matches, both tiers
+     * found nothing). A multi-step atomic body after a construct of
+     * variable length is REFUSED now, the whole family; these cells pin
+     * the refusal. The controls pin what stays exact and compiling.
      */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
-    void anAtomicGroupsFreshEntryKeepsAnotherInvocationsExit(RegexEngineFactory f) {
-        JurOracle.assertSameFind("a?(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a?(?>a|..)b", "aab", f);
-        JurOracle.assertSameFind("a??(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("xa?(?>a|..)b", "xabb", f);
-        JurOracle.assertSameFind("[ab]?(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("(?:a|)?(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a{0,1}(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a?(?>a|..)b", "abxb", f);
-        JurOracle.assertSameFind("a?(?>a|...)d", "abxcd", f);
-        JurOracle.assertSameFind("a?(?>a|..)(b)", "abb", f);
-        JurOracle.assertSameFind("(a)?(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a?(?>a|..)\\b", "abb", f);
-        // The controls
+    void anAtomicGroupAfterAVariableLengthPrefixIsRefused(RegexEngineFactory f) {
+        for (String p : new String[]{"a?(?>a|..)b", "a?(?>..|a)b", "a?(?>a|..)bx", "a?(?>\\w\\w)x", ".?(?>..)xy",
+            "(?:a|)?(?>..)xy", ".{0,2}(?>..)xy", "a??(?>..|a)b", "xa?(?>..|a)b", "[ab]?(?>a|..)b", "(?:a|)?(?>a|..)b",
+            "a{0,1}(?>a|..)b", "(a)?(?>a|..)b"}) {
+            cutRefuse(p, f);
+        }
+        // The controls: a fixed-length prefix, a single-step body, and
+        // the possessive loops keep exact answers.
+        JurOracle.assertSameFind("b(?>..)xy", "babxy", f);
+        JurOracle.assertSameFind("(?>..)xy", "abxy", f);
+        JurOracle.assertSameFind("(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("a?(?>a|b)x", "abx", f);
+        JurOracle.assertSameFind(".?a++bcd", "aabcd", f);
+        JurOracle.assertSameFind(".?a*+bcd", "abcd", f);
+        JurOracle.assertSameFind("a?b*+c", "abbc", f);
         JurOracle.assertSameFind("(?>a+)a", "aa", f);
-        JurOracle.assertSameFind("(?>a+)b", "aab", f);
         JurOracle.assertSameFind("a?+a", "a", f);
         JurOracle.assertSameFind("a*+a", "aa", f);
-        JurOracle.assertSameFind("(?>a*)a", "a", f);
-        JurOracle.assertSameFind("(?>|a)a", "a", f);
+    }
+
+    /**
+     * The atomic and possessive shapes the flat DFA cannot answer, refused
+     * (the non-{@code \X} face of the kernel-merge wall; measured on the
+     * 2026-12-24 trail, all pre-existing):
+     *
+     * <ul>
+     * <li>an empty-capable body followed by a position-local assertion —
+     * {@code a?+\b} on {@code "ab"} reported {@code [0,0) [2,2)} where
+     * java reports {@code [2,2)}: the skip exit's accept is recorded at
+     * the position where the body is still trying;</li>
+     * <li>an empty-capable all-zero-width atomic body —
+     * {@code (?>(\b){0,2})x} on {@code "ax"} found nothing where java
+     * matches {@code [1,2)};</li>
+     * <li>an atomic alternative that dies at an assertion after stepping,
+     * or that can outstep a later alternative's completed exit —
+     * {@code (?>a\b|\w)x} on {@code "ax"} and {@code (?>..\w|\w)x} on
+     * {@code "abx"} found nothing where java matches.</li>
+     * </ul>
+     *
+     * The second block pins what stays exact and compiling: the end
+     * anchors and {@code \b{g}} after an empty-capable body, zero-width
+     * bodies that must match, alternatives whose first units are disjoint
+     * or whose widths differ by one, and the possessive loops.
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void atomicAndPossessiveShapesTheFlatDfaCannotAnswerAreRefused(RegexEngineFactory f) {
+        for (String p : new String[]{"a?+\\b", "a*+\\b", "a{0,2}+\\b", "a?+\\B", "a?+\\A", "(?m)a?+^", "(?>a|)\\b",
+            "(?>a*)\\b", "(?>a?)\\B", "a?+(?:\\b|x)", "(?>(\\b){0,2})x", "(?>(\\b)*)x", "(?>(\\b)?)x", "(?>(?:\\b)*)x",
+            "(?>(\\b){1,2})x", "(?>\\b|x)x", "(?>\\b|)x", "(?>..\\w|\\w)x", "(?>a\\b|\\w)x", "(?>a$|.)x",
+            "(?>a..|\\w)x", "(?>ab.\\w|ab)x"}) {
+            cutRefuse(p, f);
+        }
+        JurOracle.assertSameFind("a?+$", "ab", f);
+        JurOracle.assertSameFind("a?+\\z", "a", f);
+        JurOracle.assertSameFind("a?+\\Z", "a\r\n", f);
+        JurOracle.assertSameFind("(?>a|)\\Z", "a\r\n", f);
+        JurOracle.assertSameFind("a?+x?", "ab", f);
+        JurOracle.assertSameFind("(?>\\b)x", "ax", f);
+        JurOracle.assertSameFind("(?>\\b+)x", "ax", f);
+        JurOracle.assertSameFind("(?>^)x", "x", f);
+        JurOracle.assertSameFind("(?>\\b\\B)x", "ax", f);
+        JurOracle.assertSameFind("(?>|\\b)x", "ax", f);
+        JurOracle.assertSameFind("(?>ab|a)c", "ac", f);
+        JurOracle.assertSameFind("(?>ab|a)c", "abc", f);
+        JurOracle.assertSameFind("(?>a|ab)c", "abc", f);
+        JurOracle.assertSameFind("(?>ab|a.)x", "abc", f);
+        JurOracle.assertSameFind("(?>a(?>b|bc)c|d)x", "abcd", f);
         JurOracle.assertSameFind("(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a?(?>a|..)c", "abc", f);
+        JurOracle.assertSameFind("a(?>b|bc)d", "abcd", f);
     }
 
     @ParameterizedTest
