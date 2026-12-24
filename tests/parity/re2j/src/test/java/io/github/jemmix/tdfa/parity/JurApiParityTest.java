@@ -1794,6 +1794,50 @@ class JurApiParityTest {
         assertThat(ot.group(1)).isEqualTo(jt.group(1)).isEqualTo("aa");
     }
 
+    /**
+     * Two invocations of one atomic group sharing a position (found on the
+     * 2026-12-24 overnight jur soak's trail, family C). A greedy optional
+     * prefix puts two threads at the group's entry at once — the greedy
+     * thread enters {@code (?>a|..)} at 1 after taking the {@code a}, the
+     * skip thread entered at 0 — and the skip thread's completed exit sat
+     * beside the greedy thread's fresh entry. The fork's commit rules,
+     * reading only the fork's bits, took the fresh entry for the same
+     * invocation's surviving alternative and killed the other invocation's
+     * exit: {@code a?(?>a|..)b} on {@code "abb"} found nothing on both
+     * tiers where java matches {@code [0,2)}. A body member that has
+     * consumed nothing of its own can never be the same invocation as an
+     * exit beside it (the body is not empty-capable), so it fires neither
+     * rule now. The controls pin what the rule must keep: the re-visited
+     * entry state of an inner loop still fires ({@code (?>a+)a}), the
+     * empty-capable bodies keep the pre-rule behavior, and a group without
+     * the competing entry is unchanged.
+     */
+    @ParameterizedTest
+    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
+    void anAtomicGroupsFreshEntryKeepsAnotherInvocationsExit(RegexEngineFactory f) {
+        JurOracle.assertSameFind("a?(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("a?(?>a|..)b", "aab", f);
+        JurOracle.assertSameFind("a??(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("xa?(?>a|..)b", "xabb", f);
+        JurOracle.assertSameFind("[ab]?(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("(?:a|)?(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("a{0,1}(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("a?(?>a|..)b", "abxb", f);
+        JurOracle.assertSameFind("a?(?>a|...)d", "abxcd", f);
+        JurOracle.assertSameFind("a?(?>a|..)(b)", "abb", f);
+        JurOracle.assertSameFind("(a)?(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("a?(?>a|..)\\b", "abb", f);
+        // The controls
+        JurOracle.assertSameFind("(?>a+)a", "aa", f);
+        JurOracle.assertSameFind("(?>a+)b", "aab", f);
+        JurOracle.assertSameFind("a?+a", "a", f);
+        JurOracle.assertSameFind("a*+a", "aa", f);
+        JurOracle.assertSameFind("(?>a*)a", "a", f);
+        JurOracle.assertSameFind("(?>|a)a", "a", f);
+        JurOracle.assertSameFind("(?>a|..)b", "abb", f);
+        JurOracle.assertSameFind("a?(?>a|..)c", "abc", f);
+    }
+
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void re2jFacadeRejectsAtomicGroups(RegexEngineFactory factory) {
