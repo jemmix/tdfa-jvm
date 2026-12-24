@@ -218,6 +218,20 @@ public interface RegexEngine {
     }
 
     /**
+     * Whether this artifact consults the {@code $} end-anchor family —
+     * plain {@code $}, {@code \Z}, {@code (?m)$} and their scoped
+     * {@code (?-d)} twins. java's {@code Dollar} refuses the position
+     * between {@code \r} and {@code \n} by reading the character BEFORE
+     * the position against the full text, under every bounds combo; a
+     * region view that starts at that {@code \n} cannot see the
+     * {@code \r}, so the matcher routes such regions through the region
+     * seam (full input, the same read java makes).
+     */
+    default boolean usesDollarEnds() {
+        return false;
+    }
+
+    /**
      * Iterate all non-overlapping matches, advancing past each; zero-width
      * matches advance by one position. The returned iterable is lazy and
      * single-use per {@code iterator()} call; each element is an independent

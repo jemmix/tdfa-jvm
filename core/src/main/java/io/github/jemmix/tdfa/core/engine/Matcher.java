@@ -700,13 +700,32 @@ public class Matcher implements java.util.regex.MatchResult {
      * edge units: a surrogate pair CUT by the region end (the view's
      * trailing high is genuinely lone — matchable as one unit — where
      * java's nodes read the full codepoint and need both units inside),
-     * or a pair SPLIT by the region start (the view's leading low loses
+     * a pair SPLIT by the region start (the view's leading low loses
      * its high, and java's codepoint reads across the edge — the word
-     * pair's {@code codePointBefore} — diverge). Both regions take the
-     * seam's bounded walk, which decodes against the full input.
+     * pair's {@code codePointBefore} — diverge), or — in a {@code $}-
+     * carrying artifact — a {@code \r\n} SPLIT by the region start
+     * ({@link #dollarStraddle}). All take the seam's bounded walk,
+     * which reads against the full input.
      */
     private boolean viewUnsound(int from, int to) {
-        return cutPairAt(input, to - 1, to) || splitPairStart(input, from);
+        return cutPairAt(input, to - 1, to) || splitPairStart(input, from) || dollarStraddle(from);
+    }
+
+    /**
+     * Whether the region starts at the {@code \n} of a {@code \r\n} in a
+     * {@code $}-carrying artifact: java's {@code Dollar} reads the unit
+     * before the position against the FULL text (never between
+     * {@code \r} and {@code \n}) whatever the bounds — {@code \Z},
+     * {@code (?m)$} and the scoped {@code (?-d)} twin included — and the
+     * view cannot see a {@code \r} that lies before its start (the
+     * 2026-12-24 overnight jur soak: {@code $} over {@code region(15, 16)}
+     * on {@code "…\r\n\r"} matched at 15 where java holds for 16).
+     * {@code ^} and {@code \b} gate that read on the region start
+     * (java's {@code Caret}/{@code Bound}), so they stay view-exact.
+     */
+    private boolean dollarStraddle(int from) {
+        return engine.usesDollarEnds() && from > 0 && from < input.length() && input.charAt(from) == '\n'
+            && input.charAt(from - 1) == '\r';
     }
 
     /**
