@@ -450,6 +450,9 @@ public final class Tnfa {
         // what it reads. First thing the tail does, so a refused pattern
         // never pays resolution or build.
         QuantifiedClusterGuard.check(parsed.ast());
+        // The fork composition guard (the atomic-group and possessive
+        // shapes of the same wall), on the same pre-resolution tree.
+        ForkCompositionGuard.check(parsed.ast());
         // Meaning resolution — the one place the parse output's symbolic
         // parts (the dot, the foldable literal, the shorthand atoms) and
         // protocol marks (family 6, the zero-width-exit split) meet the
