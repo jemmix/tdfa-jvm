@@ -57,10 +57,6 @@ class WalkLadderSpinTest {
     private static final long[] CASE_SEEDS = {7149332676185069355L, 8643965881125084892L, 4848892083176547229L,
         541553829559589526L, 2799524498384578279L, 5866438399429661988L,};
 
-    private static Stream<RegexEngineFactory> tiers() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
-
     /**
      * Oracle differential on every shape, tier, and stretch: the three
      * find-family probes must equal {@code java.util.regex} exactly
@@ -69,7 +65,7 @@ class WalkLadderSpinTest {
      * the same walk machinery.
      */
     @ParameterizedTest
-    @MethodSource("tiers")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void finding4ShapesMatchTheOracle(RegexEngineFactory tier) {
         for (int i = 0; i < PATTERNS.length; i++) {
             String pattern = PATTERNS[i];
@@ -77,22 +73,13 @@ class WalkLadderSpinTest {
             String input = INPUTS[i];
             for (int n : new int[]{1, 3, 5}) {
                 String in = input.repeat(n);
-                String oracle = probeJur(pattern, flags, in);
-                String actual = probe(Pattern.compile(pattern, flags, tier), in);
-                assertThat(actual)
-                    .as("finding-4 seed %d /%s/ flags %d x%d tier %s", CASE_SEEDS[i], pattern, flags, n, name(tier))
-                    .isEqualTo(oracle);
-
-                List<String> spans = new ArrayList<>(), oracleSpans = new ArrayList<>();
-                for (Matcher m = Pattern.compile(pattern, flags, tier).matcher(in); m.find();) {
-                    spans.add(m.start() + ".." + m.end());
-                }
-                java.util.regex.Matcher jm = java.util.regex.Pattern.compile(pattern, jurFlags(flags)).matcher(in);
-                while (jm.find()) {
-                    oracleSpans.add(jm.start() + ".." + jm.end());
-                }
-                assertThat(spans).as("exhaustive seed %d /%s/ x%d tier %s", CASE_SEEDS[i], pattern, n, name(tier))
-                    .isEqualTo(oracleSpans);
+                Pattern p = Pattern.compile(pattern, flags, tier);
+                java.util.regex.Pattern oracle = java.util.regex.Pattern.compile(pattern, OracleKit.jurFlags(flags));
+                assertThat(OracleKit.flr(p, in)).as("finding-4 seed %d /%s/ flags %d x%d tier %s", CASE_SEEDS[i],
+                    pattern, flags, n, OracleKit.tier(tier)).isEqualTo(OracleKit.flr(oracle, in));
+                assertThat(OracleKit.finds(p, in))
+                    .as("exhaustive seed %d /%s/ x%d tier %s", CASE_SEEDS[i], pattern, n, OracleKit.tier(tier))
+                    .isEqualTo(OracleKit.finds(oracle, in));
             }
         }
     }
@@ -107,7 +94,7 @@ class WalkLadderSpinTest {
     void sixShapesStayWithinTheWatchdogPerShape() {
         for (int i = 0; i < PATTERNS.length; i++) {
             long t0 = System.nanoTime();
-            for (RegexEngineFactory tier : new RegexEngineFactory[]{null, TdfaRunner::new}) {
+            for (RegexEngineFactory tier : OracleKit.TIERS) {
                 Pattern p = Pattern.compile(PATTERNS[i], FLAGS[i], tier);
                 for (int n : new int[]{1, 3, 5}) {
                     String in = INPUTS[i].repeat(n);
@@ -141,58 +128,17 @@ class WalkLadderSpinTest {
         for (int i = 0; i < PATTERNS.length; i++) {
             String input = INPUTS[i];
             String stretched = input.repeat(4300 / input.length() + 1);
-            for (RegexEngineFactory tier : new RegexEngineFactory[]{null, TdfaRunner::new}) {
+            for (RegexEngineFactory tier : OracleKit.TIERS) {
                 Pattern p = Pattern.compile(PATTERNS[i], FLAGS[i], tier);
                 boolean natural = p.matcher(stretched).find();
                 long t0 = System.nanoTime();
-                boolean forced = false;
-                try {
-                    TdfaRunner.setForcedStrategy(TdfaRunner.Strategy.WALK_RESTART);
-                    forced = p.matcher(stretched).find();
-                } finally {
-                    TdfaRunner.setForcedStrategy(null);
-                }
+                boolean forced = OracleKit.forced(TdfaRunner.Strategy.WALK_RESTART, () -> p.matcher(stretched).find());
                 long ms = (System.nanoTime() - t0) / 1_000_000;
-                assertThat(forced)
-                    .as("forced floor == natural ladder, seed %d /%s/ tier %s", CASE_SEEDS[i], PATTERNS[i], name(tier))
-                    .isEqualTo(natural);
+                assertThat(forced).as("forced floor == natural ladder, seed %d /%s/ tier %s", CASE_SEEDS[i],
+                    PATTERNS[i], OracleKit.tier(tier)).isEqualTo(natural);
                 assertThat(ms).as("seed %d /%s/ forced floor, %d-char stretch, tier %s", CASE_SEEDS[i], PATTERNS[i],
-                    stretched.length(), name(tier)).isLessThan(10_000);
+                    stretched.length(), OracleKit.tier(tier)).isLessThan(10_000);
             }
         }
-    }
-
-    /** Facade flag bits → the same reading's java.util.regex bits. */
-    private static int jurFlags(int flags) {
-        int jf = (flags & Pattern.CASE_INSENSITIVE) != 0 ? java.util.regex.Pattern.CASE_INSENSITIVE : 0;
-        jf |= (flags & Pattern.DOTALL) != 0 ? java.util.regex.Pattern.DOTALL : 0;
-        jf |= (flags & Pattern.MULTILINE) != 0 ? java.util.regex.Pattern.MULTILINE : 0;
-        jf |= (flags & Pattern.UNICODE_CHARACTER_CLASS) != 0 ? java.util.regex.Pattern.UNICODE_CHARACTER_CLASS : 0;
-        return jf;
-    }
-
-    private static String name(RegexEngineFactory f) {
-        return f == null ? "asm" : "vm";
-    }
-
-    private static String probe(Pattern p, String input) {
-        Matcher m = p.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        Matcher l = p.matcher(input);
-        String lo = l.lookingAt() ? l.start() + ".." + l.end() : "false";
-        Matcher r = p.matcher(input);
-        String re = r.find(input.length() / 2) ? r.start() + ".." + r.end() : "false";
-        return "F=" + f + " L=" + lo + " R=" + re;
-    }
-
-    private static String probeJur(String pattern, int flags, String input) {
-        java.util.regex.Pattern jp = java.util.regex.Pattern.compile(pattern, jurFlags(flags));
-        java.util.regex.Matcher m = jp.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        java.util.regex.Matcher l = jp.matcher(input);
-        String lo = l.lookingAt() ? l.start() + ".." + l.end() : "false";
-        java.util.regex.Matcher r = jp.matcher(input);
-        String re = r.find(input.length() / 2) ? r.start() + ".." + r.end() : "false";
-        return "F=" + f + " L=" + lo + " R=" + re;
     }
 }

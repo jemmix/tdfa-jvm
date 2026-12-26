@@ -4,6 +4,7 @@ import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
 import io.github.jemmix.tdfa.core.budget.Budgets;
 import io.github.jemmix.tdfa.core.budget.WorkMeter;
 import io.github.jemmix.tdfa.core.compile.CompileOptions;
+import io.github.jemmix.tdfa.core.compile.PatternMatcher;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
@@ -11,6 +12,7 @@ import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.dialect.ClassTable;
 import io.github.jemmix.tdfa.core.dialect.EscapeAlphabet;
 import io.github.jemmix.tdfa.core.dialect.FlagBindings;
+import io.github.jemmix.tdfa.core.engine.MatchResult;
 import io.github.jemmix.tdfa.core.engine.RegexEngine;
 import io.github.jemmix.tdfa.core.engine.WholeEngine;
 import io.github.jemmix.tdfa.core.parser.PatternSyntaxException;
@@ -21,6 +23,7 @@ import io.github.jemmix.tdfa.core.unicode.UnicodeProviders;
 import org.junit.jupiter.api.Test;
 
 import java.nio.CharBuffer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,135 +74,132 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  */
 class PivotLanesTest {
 
-    private static final Semantics RE2 = Semantics.of().unixLines().unicodeCase().codepointBoundaries().emptyLastLine()
-        .endOfTextOnly().emptyIterationSpans().shorthandFold().spaceTable(ClassTable.SPACE_RE2)
-        .escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
-    private static final Semantics JUR = Semantics.of();
+    private static final Semantics RE2 = OracleKit.RE2;
+
+    private static final Semantics JUR = OracleKit.JUR;
 
     private static final String[] TERM_INPUTS = {"", "\n", "a\n", "a\r", "a\r\n", "a\u0085", "a\u2028", "a\u2029",
         "a\n\n", "a\r\r", "a\r\n\r\n", "a\r\nb", "a\rb", "a\nb", "ab\ncd\r\n"};
 
-    private static final CharSequence[] TERM_WRAP(String[] ins) {
-        return ins;
-    }
-
     // ===== compile + protocol helpers =====
 
-    private static Tdfa compileTdfa(String pattern, Semantics semantics) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa =
-            Tnfa.compile(pattern, false, false, false, semantics, UnicodeProviders.get(), CompileObserver.NONE, ledger);
-        return Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
+    /** The find/whole surface the protocol reads — the engine tier, the facade, the oracle. */
+    private interface Findings {
+        boolean find(int from);
+
+        int start();
+
+        int end();
+
+        boolean whole();
+    }
+
+    private static Findings of(RegexEngine eng, CharSequence in) {
+        return new Findings() {
+            MatchResult m;
+
+            @Override
+            public boolean find(int from) {
+                m = eng.match(in, from, null);
+                return m != null;
+            }
+
+            @Override
+            public int start() {
+                return m.start(0);
+            }
+
+            @Override
+            public int end() {
+                return m.end(0);
+            }
+
+            @Override
+            public boolean whole() {
+                if (eng instanceof WholeEngine) {
+                    return ((WholeEngine) eng).matchWhole(in, null) != null;
+                }
+                return eng.matches(in);
+            }
+        };
+    }
+
+    private static Findings of(TDFAPattern p, CharSequence in) {
+        return new Findings() {
+            PatternMatcher m;
+
+            @Override
+            public boolean find(int from) {
+                m = p.matcher(in);
+                return m.find(from);
+            }
+
+            @Override
+            public int start() {
+                return m.start();
+            }
+
+            @Override
+            public int end() {
+                return m.end();
+            }
+
+            @Override
+            public boolean whole() {
+                return p.matcher(in).matches();
+            }
+        };
+    }
+
+    private static Findings of(Pattern p, CharSequence in) {
+        return new Findings() {
+            Matcher m;
+
+            @Override
+            public boolean find(int from) {
+                m = p.matcher(in);
+                return m.find(from);
+            }
+
+            @Override
+            public int start() {
+                return m.start();
+            }
+
+            @Override
+            public int end() {
+                return m.end();
+            }
+
+            @Override
+            public boolean whole() {
+                return p.matcher(in).matches();
+            }
+        };
     }
 
     /**
      * F+I+M+R protocol string: from-managed find-iterate spans (the
-     * manual-advance loop, identical on both engines), whole matches(),
-     * and the mid-input restart probe.
+     * manual-advance loop, identical on every surface), whole matches(),
+     * and the mid-input restart probe. The M probe is the whole-exact
+     * surface (the facade's matches()); the engine-level boolean matches()
+     * is documented-approximate over pike-cut artifacts.
      */
-    private static String probe(RegexEngine eng, CharSequence in) {
+    private static String protocol(Findings f, CharSequence in) {
         StringBuilder sb = new StringBuilder(48);
         int from = 0;
         boolean found = false;
         int n = 0;
-        while (from <= in.length()) {
-            var m = eng.match(in, from, null);
-            if (m == null) {
-                break;
-            }
+        while (from <= in.length() && f.find(from)) {
             if (!found) {
                 sb.append("F=true ");
                 found = true;
             }
             if (n < 8) {
-                sb.append('[').append(m.start(0)).append("..").append(m.end(0)).append(')');
+                sb.append('[').append(f.start()).append("..").append(f.end()).append(')');
             }
             n++;
-            from = m.end(0) == m.start(0) ? m.end(0) + 1 : m.end(0);
-        }
-        if (!found) {
-            sb.append("F=false");
-        }
-        if (n > 8) {
-            sb.append("(…x").append(n).append(')');
-        }
-        // M probe: the whole-exact surface (the facade's matches()); the
-        // engine-level boolean matches() is documented-approximate over
-        // pike-cut artifacts.
-        boolean m;
-        if (eng instanceof WholeEngine we) {
-            m = we.matchWhole(in, null) != null;
-        } else {
-            m = eng.matches(in);
-        }
-        sb.append(m ? " M=true" : " M=false");
-        var r = eng.match(in, in.length() / 2, null);
-        sb.append(" R=").append(r == null ? "-" : "[" + r.start(0) + ".." + r.end(0) + ")");
-        return sb.toString();
-    }
-
-    /** The same protocol driven over {@code java.util.regex}. */
-    private static String javaProbe(Pattern p, CharSequence in) {
-        StringBuilder sb = new StringBuilder(48);
-        int from = 0;
-        boolean found = false;
-        int n = 0;
-        while (from <= in.length()) {
-            var m = p.matcher(in);
-            if (!m.find(from)) {
-                break;
-            }
-            if (!found) {
-                sb.append("F=true ");
-                found = true;
-            }
-            if (n < 8) {
-                sb.append('[').append(m.start()).append("..").append(m.end()).append(')');
-            }
-            n++;
-            from = m.end() == m.start() ? m.end() + 1 : m.end();
-        }
-        if (!found) {
-            sb.append("F=false");
-        }
-        if (n > 8) {
-            sb.append("(…x").append(n).append(')');
-        }
-        sb.append(p.matcher(in).matches() ? " M=true" : " M=false");
-        var m2 = p.matcher(in);
-        sb.append(" R=").append(m2.find(in.length() / 2) ? "[" + m2.start() + ".." + m2.end() + ")" : "-");
-        return sb.toString();
-    }
-
-    /** The facade's own engines (a flags lane) on the same protocol. */
-    private static String facadeProbe(String pattern, int flags, CharSequence in) {
-        return patternProbe((TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(pattern, flags), in);
-    }
-
-    /** The re2j surface's own engines (the lane baked in) on the same protocol. */
-    private static String re2jProbe(String pattern, CharSequence in) {
-        return patternProbe((TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(pattern), in);
-    }
-
-    private static String patternProbe(TDFAPattern p, CharSequence in) {
-        StringBuilder sb = new StringBuilder(48);
-        int from = 0;
-        boolean found = false;
-        int n = 0;
-        while (from <= in.length()) {
-            var m = p.matcher(in);
-            if (!m.find(from)) {
-                break;
-            }
-            if (!found) {
-                sb.append("F=true ");
-                found = true;
-            }
-            if (n < 8) {
-                sb.append('[').append(m.start()).append("..").append(m.end()).append(')');
-            }
-            n++;
-            from = m.end() == m.start() ? m.end() + 1 : m.end();
+            from = f.end() == f.start() ? f.end() + 1 : f.end();
         }
         if (!found) {
             sb.append("F=false");
@@ -207,45 +207,57 @@ class PivotLanesTest {
         if (n > 8) {
             sb.append("(\u2026x").append(n).append(')');
         }
-        sb.append(p.matcher(in).matches() ? " M=true" : " M=false");
-        var m2 = p.matcher(in);
-        sb.append(" R=").append(m2.find(in.length() / 2) ? "[" + m2.start() + ".." + m2.end() + ")" : "-");
+        sb.append(f.whole() ? " M=true" : " M=false");
+        sb.append(" R=").append(f.find(in.length() / 2) ? "[" + f.start() + ".." + f.end() + ")" : "-");
         return sb.toString();
+    }
+
+    private static String probe(RegexEngine eng, CharSequence in) {
+        return protocol(of(eng, in), in);
+    }
+
+    /** The same protocol over the live {@code java.util.regex}. */
+    private static String javaProbe(Pattern oracle, CharSequence in) {
+        return protocol(of(oracle, in), in);
+    }
+
+    /** The re2j surface's own engines (the lane baked in) on the same protocol. */
+    private static String re2jProbe(String pattern, CharSequence in) {
+        return protocol(of((TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(pattern), in), in);
+    }
+
+    /**
+     * The per-input cross check: ASM == VM, the StringBuilder and CharBuffer
+     * paths, and every forced search rung — all equal to the natural VM
+     * protocol, which is returned for the caller's own expectation.
+     */
+    private static String audit(String what, String pattern, RegexEngine vm, RegexEngine asm, String in) {
+        String vmStr = probe(vm, in);
+        String on = what + ": %s on " + pattern + " / " + esc(in);
+        assertThat(probe(asm, in)).as(on, "ASM == VM").isEqualTo(vmStr);
+        assertThat(probe(vm, new StringBuilder(in))).as(on, "StringBuilder path").isEqualTo(vmStr);
+        assertThat(probe(vm, CharBuffer.wrap(in))).as(on, "CharBuffer path").isEqualTo(vmStr);
+        OracleKit.assertRungs(what + ": forced %s on " + pattern + " / " + esc(in), vmStr,
+            rung -> OracleKit.forced(rung, () -> probe(vm, in)));
+        return vmStr;
     }
 
     /** Cross tier × wrapper × rung agreement, then the expected protocol. */
     private static void assertLane(String what, String pattern, Semantics semantics, String[] inputs,
         String[] expected) {
         assertThat(inputs.length).as("%s: battery sizes", what).isEqualTo(expected.length);
-        Tdfa tdfa = compileTdfa(pattern, semantics);
-        RegexEngine vm = new TdfaRunner(tdfa);
-        RegexEngine asm = TdfaAsmBackend.generate(tdfa);
+        Tdfa tdfa = OracleKit.compile(pattern, semantics);
+        RegexEngine vm = OracleKit.vm(tdfa);
+        RegexEngine asm = OracleKit.asm(tdfa);
         for (int i = 0; i < inputs.length; i++) {
-            String in = inputs[i];
-            String vmStr = probe(vm, in);
-            assertThat(probe(asm, in)).as("%s: ASM == VM on %s / %s", what, pattern, esc(in)).isEqualTo(vmStr);
-            assertThat(vmStr).as("%s: %s on %s", what, pattern, esc(in)).isEqualTo(expected[i]);
-            CharSequence sbW = new StringBuilder(in);
-            CharSequence cbW = CharBuffer.wrap(in);
-            assertThat(probe(vm, sbW)).as("%s: StringBuilder path on %s / %s", what, pattern, esc(in)).isEqualTo(vmStr);
-            assertThat(probe(vm, cbW)).as("%s: CharBuffer path on %s / %s", what, pattern, esc(in)).isEqualTo(vmStr);
-            for (TdfaRunner.Strategy f : new TdfaRunner.Strategy[]{TdfaRunner.Strategy.ORIGIN_SIM,
-                TdfaRunner.Strategy.RAW_SCAN, TdfaRunner.Strategy.WALK_RESTART}) {
-                String forced;
-                try {
-                    TdfaRunner.setForcedStrategy(f);
-                    forced = probe(vm, in);
-                } finally {
-                    TdfaRunner.setForcedStrategy(null);
-                }
-                assertThat(forced).as("%s: forced %s on %s / %s", what, f, pattern, esc(in)).isEqualTo(vmStr);
-            }
+            assertThat(audit(what, pattern, vm, asm, inputs[i])).as("%s: %s on %s", what, pattern, esc(inputs[i]))
+                .isEqualTo(expected[i]);
         }
     }
 
     /** Lane parity: same battery against the live java.util.regex oracle. */
     private static void assertJurParity(String what, String pattern, int jurFlags, String[] inputs) {
-        assertOracleParity(what, pattern, jurFlags, JUR, inputs);
+        assertDualOracleParity(what, pattern, pattern, jurFlags, JUR, inputs);
     }
 
     private static void assertOracleParity(String what, String pattern, int jurFlags, Semantics lane, String[] inputs) {
@@ -260,38 +272,37 @@ class PivotLanesTest {
      */
     private static void assertDualOracleParity(String what, String lanePattern, String oraclePattern, int jurFlags,
         Semantics lane, String[] inputs) {
-        Tdfa tdfa = compileTdfa(lanePattern, lane);
-        RegexEngine vm = new TdfaRunner(tdfa);
-        RegexEngine asm = TdfaAsmBackend.generate(tdfa);
+        Tdfa tdfa = OracleKit.compile(lanePattern, lane);
+        RegexEngine vm = OracleKit.vm(tdfa);
+        RegexEngine asm = OracleKit.asm(tdfa);
         Pattern oracle = Pattern.compile(oraclePattern, jurFlags);
         for (String in : inputs) {
-            String vmStr = probe(vm, in);
-            assertThat(probe(asm, in)).as("%s: ASM == VM on %s / %s", what, lanePattern, esc(in)).isEqualTo(vmStr);
-            CharSequence sbW = new StringBuilder(in);
-            CharSequence cbW = CharBuffer.wrap(in);
-            assertThat(probe(vm, sbW)).as("%s: StringBuilder path on %s / %s", what, lanePattern, esc(in))
-                .isEqualTo(vmStr);
-            assertThat(probe(vm, cbW)).as("%s: CharBuffer path on %s / %s", what, lanePattern, esc(in))
-                .isEqualTo(vmStr);
-            for (TdfaRunner.Strategy f : new TdfaRunner.Strategy[]{TdfaRunner.Strategy.ORIGIN_SIM,
-                TdfaRunner.Strategy.RAW_SCAN, TdfaRunner.Strategy.WALK_RESTART}) {
-                String forced;
-                try {
-                    TdfaRunner.setForcedStrategy(f);
-                    forced = probe(vm, in);
-                } finally {
-                    TdfaRunner.setForcedStrategy(null);
-                }
-                assertThat(forced).as("%s: forced %s on %s / %s", what, f, lanePattern, esc(in)).isEqualTo(vmStr);
-            }
-            assertThat(vmStr).as("%s: lane %s vs java.util.regex on %s / %s", what, lane, lanePattern, esc(in))
+            assertThat(audit(what, lanePattern, vm, asm, in))
+                .as("%s: lane %s vs java.util.regex on %s / %s", what, lane, lanePattern, esc(in))
                 .isEqualTo(javaProbe(oracle, in));
         }
     }
 
     private static String esc(String s) {
-        return s.replace("\r", "\\r").replace("\n", "\\n").replace("\u0085", "\\N").replace("\u2028", "\\L")
-            .replace("\u2029", "\\P");
+        return OracleKit.esc(s);
+    }
+
+    private static boolean facadeFinds(String regex, int flags, CharSequence input) {
+        return io.github.jemmix.tdfa.Pattern.compile(regex, flags).matcher(input).find();
+    }
+
+    private static boolean facadeFinds(String regex, CompileOptions options, CharSequence input) {
+        return io.github.jemmix.tdfa.Pattern.compile(regex, options).matcher(input).find();
+    }
+
+    private static boolean re2jFinds(String regex, CharSequence input) {
+        return io.github.jemmix.tdfa.re2j.Pattern.compile(regex).matcher(input).find();
+    }
+
+    private static void assertJurShapes(String[] shapes, String[] inputs) {
+        for (String shape : shapes) {
+            assertJurParity("JUR " + shape, shape, shape.startsWith("(?m)") ? Pattern.MULTILINE : 0, inputs);
+        }
     }
 
     // ===== anchors: JUR lane == java.util.regex, live oracle =====
@@ -321,10 +332,7 @@ class PivotLanesTest {
         String[] shapes = {"a$", "a\\z", "(?m)a$", "a$b", "^a", "(?m)^a", "(?m)a$", "x*$", ".\\$$", "\\A.", "(?m).+^"};
         String[] inputs =
             {"", "\n", "a\n", "a\r", "a\r\n", "a\u0085", "a\n\n", "a\r\nb", "ab\n", "ab\ncd\r\n", "b\na", "a$b"};
-        for (String shape : shapes) {
-            int fl = shape.startsWith("(?m)") ? Pattern.MULTILINE : 0;
-            assertJurParity("JUR " + shape, shape, fl, inputs);
-        }
+        assertJurShapes(shapes, inputs);
     }
 
     @Test
@@ -333,10 +341,7 @@ class PivotLanesTest {
         // φ tables (mask-split accepting states).
         String[] shapes = {"a$|ab", "(?:$|a)*", "(?m)^|$", "(a$)?b", "a(?:$|\\n)"};
         String[] inputs = {"", "a\n", "ab", "ab\n", "a\r\n", "b", "\n"};
-        for (String shape : shapes) {
-            int fl = shape.startsWith("(?m)") ? Pattern.MULTILINE : 0;
-            assertJurParity("JUR " + shape, shape, fl, inputs);
-        }
+        assertJurShapes(shapes, inputs);
     }
 
     // ===== UNIX_LINES axis: JUR lane + the bit == java + UNIX_LINES =====
@@ -452,14 +457,13 @@ class PivotLanesTest {
         assertDualOracleParity("JUR (?U)(?i)i", "(?U)(?i)i", "i", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE, JUR,
             uccInputs);
         // the facade's own default compile folds the same way
-        io.github.jemmix.tdfa.Pattern jurUcc = io.github.jemmix.tdfa.Pattern.compile("i",
-            io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE | io.github.jemmix.tdfa.Pattern.UNICODE_CHARACTER_CLASS);
-        assertThat(jurUcc.matcher("\u0130").find()).as("facade CI|UCC folds İ into the i-orbit").isTrue();
-        assertThat(jurUcc.matcher("\u0131").find()).as("facade CI|UCC folds ı into the i-orbit").isTrue();
+        int ciUcc =
+            io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE | io.github.jemmix.tdfa.Pattern.UNICODE_CHARACTER_CLASS;
+        assertThat(facadeFinds("i", ciUcc, "\u0130")).as("facade CI|UCC folds İ into the i-orbit").isTrue();
+        assertThat(facadeFinds("i", ciUcc, "\u0131")).as("facade CI|UCC folds ı into the i-orbit").isTrue();
         // ... and the re2j surface keeps the pair inert under its full fold
-        io.github.jemmix.tdfa.re2j.Pattern re2Ci = io.github.jemmix.tdfa.re2j.Pattern.compile("(?i)i");
-        assertThat(re2Ci.matcher("\u0130").find()).as("re2j surface plain (?i) keeps İ inert").isFalse();
-        assertThat(re2Ci.matcher("\u0131").find()).as("re2j surface plain (?i) keeps ı inert").isFalse();
+        assertThat(re2jFinds("(?i)i", "\u0130")).as("re2j surface plain (?i) keeps İ inert").isFalse();
+        assertThat(re2jFinds("(?i)i", "\u0131")).as("re2j surface plain (?i) keeps ı inert").isFalse();
     }
 
     @Test
@@ -507,22 +511,17 @@ class PivotLanesTest {
         // ... and the facade's own compile-flag spelling of the same combo
         int ciUcc =
             io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE | io.github.jemmix.tdfa.Pattern.UNICODE_CHARACTER_CLASS;
-        io.github.jemmix.tdfa.Pattern lowRange = io.github.jemmix.tdfa.Pattern.compile("[h-k]", ciUcc);
-        assertThat(lowRange.matcher("\u0130").find()).as("facade CI|UCC [h-k] matches İ (toLower image)").isTrue();
-        io.github.jemmix.tdfa.Pattern upRange = io.github.jemmix.tdfa.Pattern.compile("[H-K]", ciUcc);
-        assertThat(upRange.matcher("\u0130").find()).as("facade CI|UCC [H-K] rejects İ (no image / no member IMG)")
+        assertThat(facadeFinds("[h-k]", ciUcc, "\u0130")).as("facade CI|UCC [h-k] matches İ (toLower image)").isTrue();
+        assertThat(facadeFinds("[H-K]", ciUcc, "\u0130")).as("facade CI|UCC [H-K] rejects İ (no image / no member IMG)")
             .isFalse();
-        io.github.jemmix.tdfa.Pattern degenerate = io.github.jemmix.tdfa.Pattern.compile("[I-I]", ciUcc);
-        assertThat(degenerate.matcher("\u0130").find()).as("facade CI|UCC [I-I] rejects İ (degenerate = range)")
+        assertThat(facadeFinds("[I-I]", ciUcc, "\u0130")).as("facade CI|UCC [I-I] rejects İ (degenerate = range)")
             .isFalse();
         // the re2j surface keeps the orbit closure for ranges (its oracle's
         // reading; İ fold-inert in the re2j universe — the surface split
         // this battery pins the other side of)
-        io.github.jemmix.tdfa.re2j.Pattern re2Range = io.github.jemmix.tdfa.re2j.Pattern.compile("(?i)[H-K]");
-        assertThat(re2Range.matcher("\u0130").find()).as("re2j surface (?i)[H-K] keeps İ inert").isFalse();
-        assertThat(re2Range.matcher("\u0131").find()).as("re2j surface (?i)[H-K]: ı inert too").isFalse();
-        io.github.jemmix.tdfa.re2j.Pattern re2RangeLow = io.github.jemmix.tdfa.re2j.Pattern.compile("(?i)[h-k]");
-        assertThat(re2RangeLow.matcher("\u0130").find()).as("re2j surface (?i)[h-k] keeps İ inert").isFalse();
+        assertThat(re2jFinds("(?i)[H-K]", "\u0130")).as("re2j surface (?i)[H-K] keeps İ inert").isFalse();
+        assertThat(re2jFinds("(?i)[H-K]", "\u0131")).as("re2j surface (?i)[H-K]: ı inert too").isFalse();
+        assertThat(re2jFinds("(?i)[h-k]", "\u0130")).as("re2j surface (?i)[h-k] keeps İ inert").isFalse();
     }
 
     // ===== (?U): the java.util.regex reading — scoped Unicode-case =====
@@ -560,12 +559,14 @@ class PivotLanesTest {
         // every v1-rejected spelling now compiles under the JUR reading
         for (String pat : new String[]{"(?U:a)", "(?U:a+)", "((?U)a)", "(a(?U)b)", "(?i:(?U)a)", "(?i-U)a", "(?-U)a",
             "((?U:a))"}) {
-            assertThatCode(() -> compileTdfa(pat, JUR)).as("JUR lane accepts /%s/", pat).doesNotThrowAnyException();
+            assertThatCode(() -> OracleKit.compile(pat, JUR)).as("JUR lane accepts /%s/", pat)
+                .doesNotThrowAnyException();
         }
         // ... and the RE2 reading (the re2j surface lane) keeps every
         // spelling as scoped ungreedy
         for (String pat : new String[]{"(?U:a)", "((?U)a)", "(?i-U)a", "(?U)a+"}) {
-            assertThatCode(() -> compileTdfa(pat, RE2)).as("RE2 lane accepts /%s/", pat).doesNotThrowAnyException();
+            assertThatCode(() -> OracleKit.compile(pat, RE2)).as("RE2 lane accepts /%s/", pat)
+                .doesNotThrowAnyException();
         }
     }
 
@@ -638,9 +639,9 @@ class PivotLanesTest {
             "ab\ncd\r\n", "\uD83D\uDE00", "a\uD83D\uDE00b", "\uD835\uDD4Fa", "k", "K", "\u212A", "s", "\u017F",
             "a\u212A", "s\u017F", "Stra\u00dfe", "STRASSE", "aaa", "aab", "ab"};
         for (String pat : pats) {
-            Tdfa tdfa = compileTdfa(pat, RE2);
-            RegexEngine vm = new TdfaRunner(tdfa);
-            RegexEngine asm = TdfaAsmBackend.generate(tdfa);
+            Tdfa tdfa = OracleKit.compile(pat, RE2);
+            RegexEngine vm = OracleKit.vm(tdfa);
+            RegexEngine asm = OracleKit.asm(tdfa);
             for (String in : inputs) {
                 String want = re2jProbe(pat, in);
                 assertThat(probe(vm, in)).as("RE2 core == facade: %s / %s", pat, esc(in)).isEqualTo(want);
@@ -679,40 +680,30 @@ class PivotLanesTest {
     void compileOptionsSemanticsSelectsTheLane() {
         // CompileOptions.semantics(Semantics) — the core-tier spelling,
         // honored by the facade options route. The fold axis:
-        io.github.jemmix.tdfa.Pattern jur =
-            io.github.jemmix.tdfa.Pattern.compile("(?i)k", CompileOptions.of().semantics(Semantics.of()));
-        assertThat(jur.matcher("\u212A").find()).as("JUR-lane facade folds ASCII only").isFalse();
-        assertThat(jur.matcher("K").find()).as("JUR-lane facade folds the ASCII pair").isTrue();
-        io.github.jemmix.tdfa.Pattern ucc =
-            io.github.jemmix.tdfa.Pattern.compile("(?i)k", CompileOptions.of().semantics(Semantics.of().unicodeCase()));
-        assertThat(ucc.matcher("\u212A").find()).as("single-axis fold lane folds full").isTrue();
-        io.github.jemmix.tdfa.Pattern deft = io.github.jemmix.tdfa.Pattern.compile("(?i)k", CompileOptions.of());
-        assertThat(deft.matcher("\u212A").find()).as("default options are the JUR lane (ASCII fold)").isFalse();
-        io.github.jemmix.tdfa.Pattern re2 = io.github.jemmix.tdfa.Pattern.compile("(?i)k",
-            CompileOptions.of()
-                .semantics(Semantics.of().unixLines().unicodeCase().codepointBoundaries().emptyLastLine()
-                    .endOfTextOnly().emptyIterationSpans().shorthandFold().spaceTable(ClassTable.SPACE_RE2)
-                    .escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2)));
-        assertThat(re2.matcher("\u212A").find()).as("all-axes options fold full").isTrue();
+        CompileOptions jur = CompileOptions.of().semantics(Semantics.of());
+        assertThat(facadeFinds("(?i)k", jur, "\u212A")).as("JUR-lane facade folds ASCII only").isFalse();
+        assertThat(facadeFinds("(?i)k", jur, "K")).as("JUR-lane facade folds the ASCII pair").isTrue();
+        CompileOptions ucc = CompileOptions.of().semantics(Semantics.of().unicodeCase());
+        assertThat(facadeFinds("(?i)k", ucc, "\u212A")).as("single-axis fold lane folds full").isTrue();
+        assertThat(facadeFinds("(?i)k", CompileOptions.of(), "\u212A"))
+            .as("default options are the JUR lane (ASCII fold)").isFalse();
+        assertThat(facadeFinds("(?i)k", CompileOptions.of().semantics(RE2), "\u212A")).as("all-axes options fold full")
+            .isTrue();
         // UNIX_LINES through the same route activates the item-2
         // terminator-set pivot — the bit's flags spelling composes the
         // same way.
-        io.github.jemmix.tdfa.Pattern nl =
-            io.github.jemmix.tdfa.Pattern.compile(".", CompileOptions.of().semantics(Semantics.of().unixLines()));
-        assertThat(nl.matcher("\r").find()).as("unixLines lane: dot skips \\n only").isTrue();
-        io.github.jemmix.tdfa.Pattern jurDot =
-            io.github.jemmix.tdfa.Pattern.compile(".", CompileOptions.of().semantics(Semantics.of()));
-        assertThat(jurDot.matcher("\r").find()).as("JUR lane: dot skips the full terminator set").isFalse();
+        CompileOptions unixLines = CompileOptions.of().semantics(Semantics.of().unixLines());
+        assertThat(facadeFinds(".", unixLines, "\r")).as("unixLines lane: dot skips \\n only").isTrue();
+        assertThat(facadeFinds(".", jur, "\r")).as("JUR lane: dot skips the full terminator set").isFalse();
         // the (?U) reading through the same route: the scoped fold
         // upgrade — every spelling (v2), java-verified
-        io.github.jemmix.tdfa.Pattern scoped =
-            io.github.jemmix.tdfa.Pattern.compile("(?i)(?U:k)k", CompileOptions.of().semantics(Semantics.of()));
-        assertThat(scoped.matcher("\u212Ak").find()).as("facade options route: scoped (?U:...) widens inside").isTrue();
-        assertThat(scoped.matcher("\u212A\u212A").find())
+        assertThat(facadeFinds("(?i)(?U:k)k", jur, "\u212Ak")).as("facade options route: scoped (?U:...) widens inside")
+            .isTrue();
+        assertThat(facadeFinds("(?i)(?U:k)k", jur, "\u212A\u212A"))
             .as("facade options route: the atom after the scoped group folds ASCII").isFalse();
-        io.github.jemmix.tdfa.Pattern up =
-            io.github.jemmix.tdfa.Pattern.compile("(?U)(?i)k", CompileOptions.of().semantics(Semantics.of()));
-        assertThat(up.matcher("\u212A").find()).as("facade options route: (?U) upgrades the fold universe").isTrue();
-        assertThat(up.matcher("\u017F").find()).as("facade options route: (?U) upgrade is literal-scoped").isFalse();
+        assertThat(facadeFinds("(?U)(?i)k", jur, "\u212A")).as("facade options route: (?U) upgrades the fold universe")
+            .isTrue();
+        assertThat(facadeFinds("(?U)(?i)k", jur, "\u017F")).as("facade options route: (?U) upgrade is literal-scoped")
+            .isFalse();
     }
 }
