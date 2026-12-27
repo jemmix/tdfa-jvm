@@ -278,41 +278,44 @@ class WholeMatchTest {
         // (?:.)((?:\B)?) on "\ud800\udfff": \B alive at EOF → group 1 = [2,2).
         {
             String in = "\ud800\udfff";
-            PatternMatcher asm = Pattern.compile("(?:.)((?:\\B)?)").matcher(in);
-            assertThat(asm.matches()).isTrue();
-            assertThat(asm.start(1)).isEqualTo(2);
-            assertThat(asm.end(1)).isEqualTo(2);
-            PatternMatcher vm = Pattern.compile("(?:.)((?:\\B)?)", 0, TdfaRunner::new).matcher(in);
-            assertThat(vm.matches()).isTrue();
-            assertThat(vm.start(1)).isEqualTo(2);
-            assertThat(vm.end(1)).isEqualTo(2);
+            wholeGroupBothTiers("(?:.)((?:\\B)?)", in, 0, 2, 2);
         }
         // (\b)? on "": \b dead at EOF of empty input → whole matches via the
         // empty branch, group 1 non-participating (NOT the [0,0) the default
         // φ produced). Same answer at flags=0 and LONGEST_MATCH.
         for (int flags : new int[]{0, Pattern.LONGEST_MATCH}) {
-            PatternMatcher asm = Pattern.compile("(\\b)?", flags).matcher("");
-            assertThat(asm.matches()).as("flags=%d", flags).isTrue();
-            assertThat(asm.start(1)).as("flags=%d", flags).isEqualTo(-1);
-            PatternMatcher vm = Pattern.compile("(\\b)?", flags, TdfaRunner::new).matcher("");
-            assertThat(vm.matches()).isTrue();
-            assertThat(vm.start(1)).isEqualTo(-1);
+            wholeGroupBothTiers("(\\b)?", "", flags, -1, null);
         }
         // .(?<n0>(\z)*) on "_": \z alive at EOF → both groups = [1,1).
         {
+            wholeGroupBothTiers(".(?<n0>(\\z)*)", "_", 0, 1, 1);
             PatternMatcher asm = Pattern.compile(".(?<n0>(\\z)*)").matcher("_");
             assertThat(asm.matches()).isTrue();
-            assertThat(asm.start(1)).isEqualTo(1);
-            assertThat(asm.end(1)).isEqualTo(1);
             assertThat(asm.start("n0")).isEqualTo(1);
             assertThat(asm.end("n0")).isEqualTo(1);
-            PatternMatcher vm = Pattern.compile(".(?<n0>(\\z)*)", 0, TdfaRunner::new).matcher("_");
-            assertThat(vm.matches()).isTrue();
-            assertThat(vm.start(1)).isEqualTo(1);
-            assertThat(vm.end(1)).isEqualTo(1);
         }
         // CharSequence inputs route the generic (runner) whole walk — exact too.
         assertThat(Pattern.compile("(\\b)?").matcher(new StringBuilder("")).matches()).isTrue();
+    }
+
+    /**
+     * Both tiers whole-match {@code input} under {@code flags} and report
+     * group 1 at {@code [start, end)}; the ASM tier's verdict carries the
+     * {@code flags=%d} description, the VM tier's its span check only.
+     */
+    private static void wholeGroupBothTiers(String pattern, CharSequence input, int flags, Integer start, Integer end) {
+        PatternMatcher asm = Pattern.compile(pattern, flags).matcher(input);
+        assertThat(asm.matches()).as("flags=%d", flags).isEqualTo(start != null);
+        assertThat(asm.start(1)).as("flags=%d", flags).isEqualTo(start);
+        if (end != null) {
+            assertThat(asm.end(1)).isEqualTo(end);
+        }
+        PatternMatcher vm = Pattern.compile(pattern, flags, TdfaRunner::new).matcher(input);
+        assertThat(vm.matches()).isEqualTo(start != null);
+        assertThat(vm.start(1)).isEqualTo(start);
+        if (end != null) {
+            assertThat(vm.end(1)).isEqualTo(end);
+        }
     }
 
     /**

@@ -31,10 +31,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class AbsBeginLadderBoundTest {
 
-    private static Stream<Object[]> tiers() {
-        return Stream.of(new Object[]{(RegexEngineFactory) null}, new Object[]{(RegexEngineFactory) TdfaRunner::new});
-    }
-
     /** {pattern, flags, expectBound} — classification against the derived predicate. */
     private static Object[][] classified() {
         return new Object[][]{
@@ -66,7 +62,7 @@ class AbsBeginLadderBoundTest {
 
     /** Behavior must be oracle-identical whether or not the ladder collapsed. */
     @ParameterizedTest
-    @MethodSource("tiers")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void boundShapesMatchTheOracle(RegexEngineFactory tier) {
         String[][] behavior = {{".*(?:\\A\\W )h", "ab cd h"}, {".*(?:\\A\\W )h", "! h"}, {".*(?:\\A\\W )h", "ab! h"},
             {".*(?:\\A\\W )h", ""}, {".+\\A\\w", "ab"}, {".+\\A\\w", "a"}, {".+^\\W", "ab-"}, {".+^\\W", "a-"},
@@ -75,22 +71,15 @@ class AbsBeginLadderBoundTest {
             {"(?m)^b", "a\nb"}, {"(?m)^b", "b"}, {".*\\A.W h", "ab cd h"}, {".*\\A.W h", "W h"},};
         for (String[] c : behavior) {
             String pattern = c[0], input = c[1];
-            String oracle = probeJur(pattern, input);
-            String actual = probe(Pattern.compile(pattern, 0, tier), input);
-            assertThat(actual).as("/%s/ on [%s] tier %s", pattern, input, tier).isEqualTo(oracle);
+            java.util.regex.Pattern oracle = java.util.regex.Pattern.compile(pattern);
+            assertThat(OracleKit.fml(Pattern.compile(pattern, 0, tier), input))
+                .as("/%s/ on [%s] tier %s", pattern, input, tier).isEqualTo(OracleKit.fml(oracle, input));
             // find-to-exhaustion too: the continuation after a match at 0
             // runs from the match end — the bound must not skip a viable
             // LATER match for unbound shapes, and must not invent one for
             // bound shapes.
-            List<String> spans = new ArrayList<>(), oracleSpans = new ArrayList<>();
-            for (Matcher m = Pattern.compile(pattern, 0, tier).matcher(input); m.find();) {
-                spans.add(m.start() + ".." + m.end());
-            }
-            java.util.regex.Matcher jm = java.util.regex.Pattern.compile(pattern).matcher(input);
-            while (jm.find()) {
-                oracleSpans.add(jm.start() + ".." + jm.end());
-            }
-            assertThat(spans).as("exhaustive /%s/ on [%s] tier %s", pattern, input, tier).isEqualTo(oracleSpans);
+            assertThat(OracleKit.finds(Pattern.compile(pattern, 0, tier), input))
+                .as("exhaustive /%s/ on [%s] tier %s", pattern, input, tier).isEqualTo(OracleKit.finds(oracle, input));
         }
     }
 
@@ -102,7 +91,7 @@ class AbsBeginLadderBoundTest {
     @Test
     void anchorLadderIsLinearNotQuadratic() {
         String input = "ab".repeat(2200); // 4400 chars, no 'h'
-        for (RegexEngineFactory tier : new RegexEngineFactory[]{null, TdfaRunner::new}) {
+        for (RegexEngineFactory tier : OracleKit.TIERS) {
             Pattern p = Pattern.compile(".*(?:\\A\\W )h", 0, tier);
             long t0 = System.nanoTime();
             assertThat(p.matcher(input).find()).as("no 'h', no match").isFalse();
@@ -112,18 +101,5 @@ class AbsBeginLadderBoundTest {
             // 250 ms is two orders of margin against JIT/machine noise.
             assertThat(ms).as("4400-char collapsed ladder wall, tier %s", tier).isLessThan(250);
         }
-    }
-
-    private static String probe(Pattern p, String input) {
-        Matcher m = p.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        return "F=" + f + " M=" + p.matcher(input).matches() + " L=" + p.matcher(input).lookingAt();
-    }
-
-    private static String probeJur(String pattern, String input) {
-        java.util.regex.Pattern jp = java.util.regex.Pattern.compile(pattern);
-        java.util.regex.Matcher m = jp.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        return "F=" + f + " M=" + jp.matcher(input).matches() + " L=" + jp.matcher(input).lookingAt();
     }
 }

@@ -8,8 +8,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static io.github.jemmix.tdfa.Pattern.compile;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -33,10 +35,6 @@ class PositionFlagMaskTest {
 
     private static final String SUP = new String(Character.toChars(0x1D504)); // 𝔉 Fraktur A, a (?u) word char
     private static final String KELVIN = new String(Character.toChars(0x212A)); // KELVIN SIGN, folds to k
-
-    private static Stream<RegexEngineFactory> factories() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
 
     /** One case: the tdfa pattern (a leading {@code (?u)} maps to the
      *  oracle's UNICODE_CHARACTER_CLASS) and the input. */
@@ -90,40 +88,27 @@ class PositionFlagMaskTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void entryProbesMatchTheOracle(RegexEngineFactory f) {
         for (String[] c : cases()) {
             String pattern = c[0], input = c[1];
-            String oracle = probeJur(oraclePattern(pattern), oracleFlags(pattern), input);
-            String actual = probe(Pattern.compile(pattern, 0, f), input);
-            assertThat(actual).as("/%s/ on %s (tier %s)", pattern, escaped(input), tier(f)).isEqualTo(oracle);
+            assertThat(OracleKit.fml(compile(pattern, 0, f), input))
+                .as("/%s/ on %s (tier %s)", pattern, esc(input), OracleKit.tier(f))
+                .isEqualTo(OracleKit.fml(Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)), input));
         }
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void exhaustiveFindAgreesAcrossTiersAndOracle(RegexEngineFactory f) {
         for (String[] c : cases()) {
             String pattern = c[0], input = c[1];
-            java.util.regex.Matcher jm =
-                java.util.regex.Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)).matcher(input);
-            List<String> oracleSpans = new ArrayList<>();
-            while (jm.find()) {
-                oracleSpans.add(jm.start() + ".." + jm.end());
-            }
-            Pattern q = Pattern.compile(pattern, 0, f);
-            Pattern other = Pattern.compile(pattern, 0, f == null ? TdfaRunner::new : null);
-            List<String> spans = new ArrayList<>(), otherSpans = new ArrayList<>();
-            for (Matcher m = q.matcher(input); m.find();) {
-                spans.add(m.start() + ".." + m.end());
-            }
-            for (Matcher m = other.matcher(input); m.find();) {
-                otherSpans.add(m.start() + ".." + m.end());
-            }
-            assertThat(spans).as("exhaustive find /%s/ on %s tier %s vs other tier", pattern, escaped(input), tier(f))
-                .isEqualTo(otherSpans);
-            assertThat(spans).as("exhaustive find /%s/ on %s tier %s vs oracle", pattern, escaped(input), tier(f))
-                .isEqualTo(oracleSpans);
+            List<String> spans = OracleKit.finds(compile(pattern, 0, f), input);
+            String on = "exhaustive find /%s/ on %s tier %s";
+            assertThat(spans).as(on + " vs other tier", pattern, esc(input), OracleKit.tier(f))
+                .isEqualTo(OracleKit.finds(compile(pattern, 0, OracleKit.TIERS[f == null ? 1 : 0]), input));
+            assertThat(spans).as(on + " vs oracle", pattern, esc(input), OracleKit.tier(f))
+                .isEqualTo(OracleKit.finds(Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)), input));
         }
     }
 
@@ -132,28 +117,10 @@ class PositionFlagMaskTest {
     }
 
     private static int oracleFlags(String pattern) {
-        return pattern.startsWith("(?u)") ? java.util.regex.Pattern.UNICODE_CHARACTER_CLASS : 0;
+        return pattern.startsWith("(?u)") ? Pattern.UNICODE_CHARACTER_CLASS : 0;
     }
 
-    /** The fuzzer's probe protocol in miniature: F (span) + M + L. */
-    private static String probe(Pattern p, String input) {
-        Matcher m = p.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        return "F=" + f + " M=" + p.matcher(input).matches() + " L=" + p.matcher(input).lookingAt();
-    }
-
-    private static String probeJur(String pattern, int flags, String input) {
-        java.util.regex.Pattern jp = java.util.regex.Pattern.compile(pattern, flags);
-        java.util.regex.Matcher m = jp.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        return "F=" + f + " M=" + jp.matcher(input).matches() + " L=" + jp.matcher(input).lookingAt();
-    }
-
-    private static String tier(RegexEngineFactory f) {
-        return f == null ? "asm" : "vm";
-    }
-
-    private static String escaped(String s) {
+    private static String esc(String s) {
         return s.replace("\r", "\\r").replace("\n", "\\n");
     }
 }

@@ -1,5 +1,6 @@
 package io.github.jemmix.tdfa;
 
+import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.engine.Matcher;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -208,37 +209,29 @@ class ComprehensiveTest {
     @ParameterizedTest(name = "{4}")
     @MethodSource("cases")
     void testVm(Case c) {
-        Pattern r = Pattern.compile(c.pattern(), 0, TdfaRunner::new);
-        Matcher mm = r.matcher(c.input());
-        boolean result = c.useFind() ? mm.find() : mm.matches();
-        assertThat(result).as("VM: %s (pattern=%s, input=%s)", c.label(), c.pattern(), c.input()).isEqualTo(c.match());
-
-        if (c.match() && c.groups() != null && r.groupCount() > 0) {
-            Matcher m = match(r, c.input());
-            assertThat(m).as("VM match result").isNotNull();
-            int[] expected = c.groups();
-            for (int g = 0; g <= r.groupCount(); g++) {
-                assertThat(m.start(g)).as("VM group %d start: %s", g, c.label()).isEqualTo(expected[g * 2]);
-                assertThat(m.end(g)).as("VM group %d end: %s", g, c.label()).isEqualTo(expected[g * 2 + 1]);
-            }
-        }
+        run(c, TdfaRunner::new, "VM");
     }
 
     @ParameterizedTest(name = "{4}")
     @MethodSource("cases")
     void testAsm(Case c) {
-        Pattern r = Pattern.compile(c.pattern());
+        run(c, null, "ASM");
+    }
+
+    private static void run(Case c, RegexEngineFactory tier, String tierName) {
+        Pattern r = Pattern.compile(c.pattern(), 0, tier);
         Matcher mm = r.matcher(c.input());
         boolean result = c.useFind() ? mm.find() : mm.matches();
-        assertThat(result).as("ASM: %s (pattern=%s, input=%s)", c.label(), c.pattern(), c.input()).isEqualTo(c.match());
+        assertThat(result).as("%s: %s (pattern=%s, input=%s)", tierName, c.label(), c.pattern(), c.input())
+            .isEqualTo(c.match());
 
         if (c.match() && c.groups() != null && r.groupCount() > 0) {
             Matcher m = match(r, c.input());
-            assertThat(m).as("ASM match result").isNotNull();
+            assertThat(m).as("%s match result", tierName).isNotNull();
             int[] expected = c.groups();
             for (int g = 0; g <= r.groupCount(); g++) {
-                assertThat(m.start(g)).as("ASM group %d start: %s", g, c.label()).isEqualTo(expected[g * 2]);
-                assertThat(m.end(g)).as("ASM group %d end: %s", g, c.label()).isEqualTo(expected[g * 2 + 1]);
+                assertThat(m.start(g)).as("%s group %d start: %s", tierName, g, c.label()).isEqualTo(expected[g * 2]);
+                assertThat(m.end(g)).as("%s group %d end: %s", tierName, g, c.label()).isEqualTo(expected[g * 2 + 1]);
             }
         }
     }

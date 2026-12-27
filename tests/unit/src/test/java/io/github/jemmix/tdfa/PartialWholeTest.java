@@ -141,8 +141,8 @@ class PartialWholeTest {
                 System.setProperty("tdfa.engine", "VM");
             }
             for (String p : CATALOG) {
-                List<String> findFacade = findResults(p, null);
-                List<String> findPlain = coreFindResults(p);
+                List<String> findFacade = findResults(p);
+                List<String> findPlain = OracleKit.coreFindRows(p, INPUTS);
                 assertThat(findFacade).as("find unchanged (vm=%s): %s", vm, p).isEqualTo(findPlain);
             }
         }
@@ -155,11 +155,11 @@ class PartialWholeTest {
     @Test
     void minimizerRespectsSideTable() {
         for (String p : CATALOG) {
-            List<String> wholeOn = wholeResults(p, null);
+            List<String> wholeOn = wholeResults(p);
             System.setProperty("tdfa.nominimize", "true");
             List<String> wholeNoMin;
             try {
-                wholeNoMin = wholeResults(p, null);
+                wholeNoMin = wholeResults(p);
             } finally {
                 System.clearProperty("tdfa.nominimize");
             }
@@ -257,7 +257,7 @@ class PartialWholeTest {
         return out;
     }
 
-    private static List<String> findResults(String p, Void unused) {
+    private static List<String> findResults(String p) {
         List<String> out = new ArrayList<>();
         for (String s : INPUTS) {
             PatternMatcher m = Pattern.compile(p).matcher(s);
@@ -274,25 +274,7 @@ class PartialWholeTest {
         return out;
     }
 
-    /** The same rows through the core tier (plain compile — no side recorded). */
-    private static List<String> coreFindResults(String p) {
-        List<String> out = new ArrayList<>();
-        CompiledRegex r = CompiledRegex.compile(p);
-        for (String s : INPUTS) {
-            StringBuilder row = new StringBuilder();
-            for (MatchResult m : r.findAll(s)) {
-                row.append('[').append(m.start(0)).append(',').append(m.end(0)).append(')');
-                for (int g = 1; g <= m.groupCount(); g++) {
-                    row.append(';').append(m.start(g) < 0 ? "-" : m.start(g) + "," + m.end(g));
-                }
-                row.append(' ');
-            }
-            out.add(row.toString());
-        }
-        return out;
-    }
-
-    private static List<String> wholeResults(String p, Void unused) {
+    private static List<String> wholeResults(String p) {
         List<String> out = new ArrayList<>();
         WholeEngine w = ((TDFAPattern) Pattern.compile(p)).wholeEngine();
         for (String s : INPUTS) {

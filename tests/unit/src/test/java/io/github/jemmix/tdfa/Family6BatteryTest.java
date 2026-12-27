@@ -29,6 +29,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.stream.Stream;
 
@@ -70,11 +71,9 @@ class Family6BatteryTest {
     record Row(String id, boolean subA, String pattern, String input, String jur, String re2) {
     }
 
-    private static final Semantics RE2 =
-        Semantics.of().unixLines().unicodeCase().codepointBoundaries().emptyLastLine().endOfTextOnly()
-            .emptyIterationSpans().shorthandFold().spaceTable(ClassTable.SPACE_RE2).flagBindings(FlagBindings.RE2);
+    private static final Semantics RE2 = OracleKit.RE2;
 
-    private static final Semantics JUR = Semantics.of();
+    private static final Semantics JUR = OracleKit.JUR;
 
     static Stream<Row> rows() {
         return battery().stream();
@@ -90,23 +89,10 @@ class Family6BatteryTest {
 
     private static List<Row> battery() {
         List<Row> out = new ArrayList<>();
-        try (InputStream is = Family6BatteryTest.class.getResourceAsStream("/family6-battery.tsv");
-            BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                if (line.isEmpty() || line.charAt(0) == '#' || line.startsWith("id\t")) {
-                    continue;
-                }
-                String[] f = line.split("\t", -1);
-                assertThat(f.length).as("battery row fields: %s", line).isEqualTo(6);
-                assertThat(f[1]).as("sub tag of %s", f[0]).isIn("A", "B");
-                out.add(
-                    new Row(f[0], f[1].equals("A"), f[2], f[3].replace("\\s", " ").replace("\\n", "\n"), f[4], f[5]));
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("family6-battery.tsv unreadable", e);
+        for (String[] f : OracleKit.rows("/family6-battery.tsv", 6)) {
+            assertThat(f[1]).as("sub tag of %s", f[0]).isIn("A", "B");
+            out.add(new Row(f[0], f[1].equals("A"), f[2], OracleKit.unescape(f[3]), f[4], f[5]));
         }
-        assertThat(out).as("battery rows").isNotEmpty();
         return out;
     }
 
@@ -115,8 +101,8 @@ class Family6BatteryTest {
     @ParameterizedTest
     @MethodSource("rows")
     void recordedJurColumnMatchesTheLiveJdk(Row r) {
-        assertThat(javaProto(r.pattern, r.input)).as("%s: live JDK vs recorded JUR column /%s/", r.id, r.pattern)
-            .isEqualTo(r.jur);
+        assertThat(OracleKit.battery(java.util.regex.Pattern.compile(r.pattern), r.input))
+            .as("%s: live JDK vs recorded JUR column /%s/", r.id, r.pattern).isEqualTo(r.jur);
     }
 
     // ===== 2. both facade lanes are pinned on both tiers =====
@@ -124,32 +110,19 @@ class Family6BatteryTest {
     @ParameterizedTest
     @MethodSource("rows")
     void facadeDefaultPinsTheJurProtocol(Row r) {
-        // post-flip: the plain facade compile IS the JUR lane; ASM
-        // (default) and VM engine selections, plus the CharSequence
-        // wrappers
-        TDFAPattern asm = (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(r.pattern);
-        TDFAPattern vm = (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(r.pattern, 0, TdfaRunner::new);
-        assertThat(facadeProto(asm, r.input)).as("%s: default ASM tier vs recorded JUR column /%s/", r.id, r.pattern)
-            .isEqualTo(r.jur);
-        assertThat(facadeProto(vm, r.input)).as("%s: default VM tier vs recorded JUR column /%s/", r.id, r.pattern)
-            .isEqualTo(r.jur);
-        assertThat(facadeProto(vm, new StringBuilder(r.input))).as("%s: default VM StringBuilder /%s/", r.id, r.pattern)
-            .isEqualTo(r.jur);
+        // post-flip: the plain facade compile IS the JUR lane
+        OracleKit.assertFacadeBattery(r.id, "default", "JUR", r.pattern,
+            p -> (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(p),
+            p -> (TDFAPattern) io.github.jemmix.tdfa.Pattern.compile(p, 0, TdfaRunner::new), r.input, r.jur);
     }
 
     @ParameterizedTest
     @MethodSource("rows")
     void re2SurfacePinsTheRecordedProtocol(Row r) {
-        // the re2j surface is the pre-flip default's home; ASM (default)
-        // and VM engine selections, plus the CharSequence wrappers
-        TDFAPattern asm = (TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(r.pattern);
-        TDFAPattern vm = (TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(r.pattern, 0, TdfaRunner::new);
-        assertThat(facadeProto(asm, r.input)).as("%s: RE2 ASM tier vs recorded RE2 column /%s/", r.id, r.pattern)
-            .isEqualTo(r.re2);
-        assertThat(facadeProto(vm, r.input)).as("%s: RE2 VM tier vs recorded RE2 column /%s/", r.id, r.pattern)
-            .isEqualTo(r.re2);
-        assertThat(facadeProto(vm, new StringBuilder(r.input))).as("%s: RE2 VM StringBuilder /%s/", r.id, r.pattern)
-            .isEqualTo(r.re2);
+        // the re2j surface is the pre-flip default's home
+        OracleKit.assertFacadeBattery(r.id, "RE2", "RE2", r.pattern,
+            p -> (TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(p),
+            p -> (TDFAPattern) io.github.jemmix.tdfa.re2j.Pattern.compile(p, 0, TdfaRunner::new), r.input, r.re2);
     }
 
     // ===== 3. the JUR-lane assertions — A live (4b), B live (4c) =====
@@ -160,7 +133,7 @@ class Family6BatteryTest {
         if (!SUB_FAMILY_A_LIVE) {
             return; // WBS 4b: the SET_NIL suppression for dissolved groups
         }
-        assertThat(laneProto(r.pattern, r.input, JUR)).as("%s: JUR lane (A) vs JDK /%s/", r.id, r.pattern)
+        assertThat(OracleKit.laneBattery(r.pattern, r.input, JUR)).as("%s: JUR lane (A) vs JDK /%s/", r.id, r.pattern)
             .isEqualTo(r.jur);
     }
 
@@ -170,7 +143,7 @@ class Family6BatteryTest {
         if (!SUB_FAMILY_B_LIVE) {
             return; // WBS 4c: surface the final zero-width iteration
         }
-        assertThat(laneProto(r.pattern, r.input, JUR)).as("%s: JUR lane (B) vs JDK /%s/", r.id, r.pattern)
+        assertThat(OracleKit.laneBattery(r.pattern, r.input, JUR)).as("%s: JUR lane (B) vs JDK /%s/", r.id, r.pattern)
             .isEqualTo(r.jur);
     }
 
@@ -182,29 +155,7 @@ class Family6BatteryTest {
     @ParameterizedTest
     @MethodSource("rows")
     void jurLaneRungAndWrapperAudit(Row r) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa =
-            Tnfa.compile(r.pattern, false, false, false, JUR, UnicodeProviders.get(), CompileObserver.NONE, ledger);
-        Tdfa tdfa = Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
-        TdfaRunner vm = new TdfaRunner(tdfa);
-        String want = engineProto(vm, r.input);
-        assertThat(engineProto(TdfaAsmBackend.generate(tdfa), r.input)).as("%s: ASM == VM /%s/", r.id, r.pattern)
-            .isEqualTo(want);
-        assertThat(engineProto(vm, new StringBuilder(r.input))).as("%s: StringBuilder /%s/", r.id, r.pattern)
-            .isEqualTo(want);
-        assertThat(engineProto(vm, CharBuffer.wrap(r.input))).as("%s: CharBuffer /%s/", r.id, r.pattern)
-            .isEqualTo(want);
-        for (TdfaRunner.Strategy f : new TdfaRunner.Strategy[]{TdfaRunner.Strategy.ORIGIN_SIM,
-            TdfaRunner.Strategy.RAW_SCAN, TdfaRunner.Strategy.WALK_RESTART}) {
-            String forced;
-            try {
-                TdfaRunner.setForcedStrategy(f);
-                forced = engineProto(vm, r.input);
-            } finally {
-                TdfaRunner.setForcedStrategy(null);
-            }
-            assertThat(forced).as("%s: forced %s on /%s/", r.id, f, r.pattern).isEqualTo(want);
-        }
+        OracleKit.auditBattery(r.id, r.pattern, r.input);
     }
 
     // ===== the 4a interactions, sub-family A part (no JDK oracle exists:
@@ -284,79 +235,5 @@ class Family6BatteryTest {
         assertThat(f.group()).as("JUR longest find: leftmost-longest").isEqualTo("aa");
         assertThat(f.start(1)).isEqualTo(2);
         assertThat(f.end(1)).isEqualTo(2);
-    }
-
-    // ===== protocol helpers (mirror the battery recording format) =====
-
-    private static String javaProto(String pattern, String input) {
-        java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
-        Matcher mm = p.matcher(input);
-        String m = mm.matches() ? spans(mm) : "NONE";
-        Matcher f = p.matcher(input);
-        String fs = f.find(0) ? spans(f) : "NONE";
-        Matcher rr = p.matcher(input);
-        String rs = rr.find(input.length() / 2) ? spans(rr) : "NONE";
-        return "M=" + m + "|F=" + fs + "|R=" + rs;
-    }
-
-    private static String spans(Matcher m) {
-        StringBuilder sb = new StringBuilder().append(m.start()).append(',').append(m.end());
-        for (int g = 1; g <= m.groupCount(); g++) {
-            sb.append(';').append(m.start(g)).append(',').append(m.end(g));
-        }
-        return sb.toString();
-    }
-
-    private static String facadeProto(TDFAPattern p, CharSequence input) {
-        PatternMatcher mm = p.matcher(input);
-        String m = mm.matches() ? spans(mm) : "NONE";
-        PatternMatcher f = p.matcher(input);
-        String fs = f.find(0) ? spans(f) : "NONE";
-        PatternMatcher rr = p.matcher(input);
-        String rs = rr.find(input.length() / 2) ? spans(rr) : "NONE";
-        return "M=" + m + "|F=" + fs + "|R=" + rs;
-    }
-
-    private static String spans(PatternMatcher m) {
-        StringBuilder sb = new StringBuilder().append(m.start()).append(',').append(m.end());
-        for (int g = 1; g <= m.groupCount(); g++) {
-            sb.append(';').append(m.start(g)).append(',').append(m.end(g));
-        }
-        return sb.toString();
-    }
-
-    private static String laneProto(String pattern, String input, Semantics lane) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa =
-            Tnfa.compile(pattern, false, false, false, lane, UnicodeProviders.get(), CompileObserver.NONE, ledger);
-        Tdfa tdfa = Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
-        RegexEngine vm = new TdfaRunner(tdfa);
-        RegexEngine asm = TdfaAsmBackend.generate(tdfa);
-        String vmStr = engineProto(vm, input);
-        assertThat(engineProto(asm, input)).as("ASM == VM (lane %s) /%s/", lane, pattern).isEqualTo(vmStr);
-        return vmStr;
-    }
-
-    private static String engineProto(RegexEngine eng, CharSequence input) {
-        String m;
-        if (eng instanceof WholeEngine we) {
-            MatchResult w = we.matchWhole(input, null);
-            m = w == null ? "NONE" : spans(w);
-        } else {
-            m = eng.matches(input) ? spans(eng.match(input, 0, null)) : "NONE";
-        }
-        MatchResult f = eng.match(input, 0, null);
-        String fs = f == null ? "NONE" : spans(f);
-        MatchResult rr = eng.match(input, input.length() / 2, null);
-        String rs = rr == null ? "NONE" : spans(rr);
-        return "M=" + m + "|F=" + fs + "|R=" + rs;
-    }
-
-    private static String spans(MatchResult m) {
-        StringBuilder sb = new StringBuilder().append(m.start(0)).append(',').append(m.end(0));
-        for (int g = 1; g <= m.groupCount(); g++) {
-            sb.append(';').append(m.start(g)).append(',').append(m.end(g));
-        }
-        return sb.toString();
     }
 }

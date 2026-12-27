@@ -50,10 +50,7 @@ class FlagBindingsTest {
         FlagBindings.builder().bind('i', FlagAction.CASE_INSENSITIVE).bind('m', FlagAction.MULTILINE).build();
 
     private static Tdfa compile(String pattern, FlagBindings bindings) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa = Tnfa.compile(pattern, false, false, false, Semantics.of().flagBindings(bindings),
-            UnicodeProviders.get(), CompileObserver.NONE, ledger);
-        return Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
+        return OracleKit.compile(pattern, Semantics.of().flagBindings(bindings));
     }
 
     /** First-match span (or "none") — the full-match view of the protocol. */

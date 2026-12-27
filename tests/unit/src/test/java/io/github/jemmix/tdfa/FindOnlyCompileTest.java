@@ -171,21 +171,9 @@ class FindOnlyCompileTest {
     @Test
     void agreesWithCoreTierFindOnly() {
         for (String p : CATALOG) {
-            List<String> facade = findRows(p, Pattern.FIND_ONLY);
-            List<String> core = new ArrayList<>();
-            CompiledRegex r = CompiledRegex.compile(p);
-            for (String s : INPUTS) {
-                StringBuilder row = new StringBuilder();
-                for (MatchResult m : r.findAll(s)) {
-                    row.append('[').append(m.start(0)).append(',').append(m.end(0)).append(')');
-                    for (int g = 1; g <= m.groupCount(); g++) {
-                        row.append(';').append(m.start(g) < 0 ? "-" : m.start(g) + "," + m.end(g));
-                    }
-                    row.append(' ');
-                }
-                core.add(row.toString());
-            }
-            assertThat(facade).as("facade find-only == core plain compile: %s", p).isEqualTo(core);
+            List<String> core = OracleKit.coreFindRows(p, INPUTS);
+            assertThat(findRows(p, Pattern.FIND_ONLY)).as("facade find-only == core plain compile: %s", p)
+                .isEqualTo(core);
         }
     }
 
