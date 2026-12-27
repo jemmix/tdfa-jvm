@@ -1,14 +1,11 @@
 package io.github.jemmix.tdfa.parity;
 
-import io.github.jemmix.tdfa.core.compile.PatternMatcher;
+import io.github.jemmix.tdfa.Pattern;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.util.regex.Matcher;
-
 import static io.github.jemmix.tdfa.parity.JurOracle.engineFactories;
-import static io.github.jemmix.tdfa.parity.JurOracle.jdkFlags;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -70,7 +67,7 @@ class ShorthandFoldParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void scopedUnicodeCaseKeepsShorthandPlain(RegexEngineFactory factory) {
-        int ci = io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE;
+        int ci = Pattern.CASE_INSENSITIVE;
         for (String in : ORBIT_INPUTS) {
             assertDualFind("(?i)(?U:\\w)", "(?u:\\w)", ci, in, factory);
             assertDualFind("(?i)(?U:\\W)", "(?u:\\W)", ci, in, factory);
@@ -82,7 +79,7 @@ class ShorthandFoldParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void scopedUnicodeCaseKeepsInClassShorthandPlain(RegexEngineFactory factory) {
-        int ci = io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE;
+        int ci = Pattern.CASE_INSENSITIVE;
         for (String in : ORBIT_INPUTS) {
             assertDualFind("(?i)(?U:[\\w])", "(?u:[\\w])", ci, in, factory);
             assertDualFind("(?i)(?U:[\\W])", "(?u:[\\W])", ci, in, factory);
@@ -97,8 +94,8 @@ class ShorthandFoldParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void uccWidensTheShorthandButNeverFoldsIt(RegexEngineFactory factory) {
-        int ci = io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE;
-        int ucc = io.github.jemmix.tdfa.Pattern.UNICODE_CHARACTER_CLASS;
+        int ci = Pattern.CASE_INSENSITIVE;
+        int ucc = Pattern.UNICODE_CHARACTER_CLASS;
         for (String in : ORBIT_INPUTS) {
             assertDualFind("(?u)(?i)\\w", "\\w", ci | ucc, in, factory);
             assertDualFind("(?u)(?i)\\W", "\\W", ci | ucc, in, factory);
@@ -124,7 +121,7 @@ class ShorthandFoldParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void bareCiShorthandsAgree(RegexEngineFactory factory) {
-        int ci = io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE;
+        int ci = Pattern.CASE_INSENSITIVE;
         for (String in : ORBIT_INPUTS) {
             JurOracle.assertSameFind("\\w", in, ci, factory);
             JurOracle.assertSameFind("\\W", in, ci, factory);
@@ -157,42 +154,9 @@ class ShorthandFoldParityTest {
      *  arrays — {@code JurOracle.assertSameFind} for the crossed spellings. */
     private static void assertDualFind(String lanePattern, String oraclePattern, int flags, String input,
         RegexEngineFactory factory) {
-        int[] expected = jurFind(oraclePattern, input, flags);
-        int[] actual = tdfaFind(lanePattern, input, flags, factory);
+        int[] expected = JurOracle.jurFind(oraclePattern, input, flags);
+        int[] actual = JurOracle.tdfaFind(lanePattern, input, flags, factory);
         assertThat(actual).as("jur lane=\"%s\" oracle=\"%s\" input=\"%s\" flags=0x%x [%s]", lanePattern, oraclePattern,
             input, flags, factory).isEqualTo(expected);
-    }
-
-    private static int[] jurFind(String pattern, String input, int flags) {
-        Matcher m = java.util.regex.Pattern.compile(pattern, jdkFlags(flags)).matcher(input);
-        return m.find() ? spans(m) : null;
-    }
-
-    private static int[] tdfaFind(String pattern, String input, int flags, RegexEngineFactory factory) {
-        PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile(pattern, flags, factory).matcher(input);
-        if (!m.find()) {
-            return null;
-        }
-        int gc = m.groupCount();
-        int[] out = new int[2 + 2 * gc];
-        out[0] = m.start();
-        out[1] = m.end();
-        for (int g = 1; g <= gc; g++) {
-            out[2 * g] = m.start(g);
-            out[2 * g + 1] = m.end(g);
-        }
-        return out;
-    }
-
-    private static int[] spans(Matcher m) {
-        int gc = m.groupCount();
-        int[] out = new int[2 + 2 * gc];
-        out[0] = m.start();
-        out[1] = m.end();
-        for (int g = 1; g <= gc; g++) {
-            out[2 * g] = m.start(g);
-            out[2 * g + 1] = m.end(g);
-        }
-        return out;
     }
 }

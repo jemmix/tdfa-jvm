@@ -2,10 +2,10 @@ package io.github.jemmix.tdfa.parity;
 
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameAllMatches;
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
+import java.util.stream.Stream;
 
 /**
  * Anchor parity: ^ $ \A \z \b \B, multiline behavior.
@@ -16,266 +16,59 @@ import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
  */
 class AnchorParityTest {
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void startAnchor(RegexEngineFactory factory) {
-        assertSameFind("^abc", "abc", factory);
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+     *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+     *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {{"startAnchor", "^abc", "abc", "find"},
+        {"startAnchorNoMatch", "^abc", "xabc", "find"}, {"endAnchor", "abc$", "abc", "find"},
+        {"endAnchorNoMatch", "abc$", "abcd", "find"}, {"bothAnchors", "^abc$", "abc", "find"},
+        {"bothAnchorsNoMatch", "^abc$", "abcd", "find"}, {"startAnchorLiteral", "\\Aabc", "abc", "find"},
+        {"endAnchorLiteral", "abc\\z", "abc", "find"}, {"startAnchorInGroup", "(^abc)", "abc", "find"},
+        {"anchorUnderStar", "(^)?abc", "abc", "find"}, {"wordBoundary", "\\bword\\b", "a word here", "find"},
+        {"wordBoundaryStart", "\\bword", "word here", "find"}, {"wordBoundaryEnd", "word\\b", "the word", "find"},
+        {"wordBoundaryNoMatch", "\\bword\\b", "xwordx", "find"}, {"noWordBoundary", "\\Bword", "xword", "find"},
+        {"noWordBoundaryNoMatch", "\\Bword", " word", "find"}, {"findAllAnchored", "^a", "aaa", "all"},
+        {"multilineStartAnchor", "(?m)^abc", "def\nabc", "find"},
+        {"multilineEndAnchor", "(?m)abc$", "abc\ndef", "find"},
+        {"multilineMultipleLines", "(?m)^.", "ab\ncd\nef", "all"},
+        {"multilineEndAnchorNewline", "(?m)abc$", "abc\ndef", "find", "-"},
+        // ---- Edge cases ----
+        {"dollarBeforeTrailingNewline", "abc$", "abc\n", "find"},
+        {"dollarBeforeTrailingNewlineNone", "abc$", "abc", "find"}, {"multilineCRLF", "(?m)^abc", "def\r\nabc", "find"},
+        {"multilineCRLFEnd", "(?m)abc$", "abc\r\ndef", "find"},
+        {"anchoredAUnaffectedByMultiline", "(?m)\\Aabc", "def\nabc", "find"},
+        {"anchoredZUnaffectedByMultiline", "(?m)abc\\z", "abc\ndef", "find"},
+        {"findAllMultilineLines", "(?m)^\\w+", "ab\ncd\nef", "all"},
+        // ---- \A/\z positive matches under (?m) ----
+        {"multilineAnchoredAMatches", "(?m)\\Aabc", "abc", "find"},
+        {"multilineAnchoredZMatches", "(?m)abc\\z", "abc", "find"},
+        {"multilineAnchoredASingleLine", "(?m)\\Aabc", "abc\ndef", "find"},
+        {"multilineAnchoredZSingleLine", "(?m)abc\\z", "def\nabc", "find"},
+        // ---- Anchor-only patterns ----
+        {"emptyStringMatch", "^$", "", "find"}, {"absoluteAnchorsEmpty", "\\A\\z", "", "find"},
+        {"absoluteAnchorsNonEmpty", "\\A\\z", "a", "find"}, {"startEndAnchorOnNewline", "^$", "\n", "find"},
+        /** Jur twin: the whole suite against the live java.util.regex oracle. */
+    };
+
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void startAnchorNoMatch(RegexEngineFactory factory) {
-        assertSameFind("^abc", "xabc", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void endAnchor(RegexEngineFactory factory) {
-        assertSameFind("abc$", "abc", factory);
+    /** Every {@link #CELLS} row pinned on the jur lane, each on both engine factories. */
+    static Stream<Arguments> jurCells() {
+        return ParityCells.grid(CELLS, true);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void endAnchorNoMatch(RegexEngineFactory factory) {
-        assertSameFind("abc$", "abcd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void bothAnchors(RegexEngineFactory factory) {
-        assertSameFind("^abc$", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void bothAnchorsNoMatch(RegexEngineFactory factory) {
-        assertSameFind("^abc$", "abcd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void startAnchorLiteral(RegexEngineFactory factory) {
-        assertSameFind("\\Aabc", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void endAnchorLiteral(RegexEngineFactory factory) {
-        assertSameFind("abc\\z", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void startAnchorInGroup(RegexEngineFactory factory) {
-        assertSameFind("(^abc)", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void anchorUnderStar(RegexEngineFactory factory) {
-        assertSameFind("(^)?abc", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void wordBoundary(RegexEngineFactory factory) {
-        assertSameFind("\\bword\\b", "a word here", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void wordBoundaryStart(RegexEngineFactory factory) {
-        assertSameFind("\\bword", "word here", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void wordBoundaryEnd(RegexEngineFactory factory) {
-        assertSameFind("word\\b", "the word", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void wordBoundaryNoMatch(RegexEngineFactory factory) {
-        assertSameFind("\\bword\\b", "xwordx", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void noWordBoundary(RegexEngineFactory factory) {
-        assertSameFind("\\Bword", "xword", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void noWordBoundaryNoMatch(RegexEngineFactory factory) {
-        assertSameFind("\\Bword", " word", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void findAllAnchored(RegexEngineFactory factory) {
-        assertSameAllMatches("^a", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineStartAnchor(RegexEngineFactory factory) {
-        assertSameFind("(?m)^abc", "def\nabc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineEndAnchor(RegexEngineFactory factory) {
-        assertSameFind("(?m)abc$", "abc\ndef", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineMultipleLines(RegexEngineFactory factory) {
-        assertSameAllMatches("(?m)^.", "ab\ncd\nef", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineEndAnchorNewline(RegexEngineFactory factory) {
-        assertSameFind("(?m)abc$", "abc\ndef", factory);
-    }
-
-    // ---- Edge cases ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dollarBeforeTrailingNewline(RegexEngineFactory factory) {
-        assertSameFind("abc$", "abc\n", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dollarBeforeTrailingNewlineNone(RegexEngineFactory factory) {
-        assertSameFind("abc$", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineCRLF(RegexEngineFactory factory) {
-        assertSameFind("(?m)^abc", "def\r\nabc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineCRLFEnd(RegexEngineFactory factory) {
-        assertSameFind("(?m)abc$", "abc\r\ndef", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void anchoredAUnaffectedByMultiline(RegexEngineFactory factory) {
-        assertSameFind("(?m)\\Aabc", "def\nabc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void anchoredZUnaffectedByMultiline(RegexEngineFactory factory) {
-        assertSameFind("(?m)abc\\z", "abc\ndef", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void findAllMultilineLines(RegexEngineFactory factory) {
-        assertSameAllMatches("(?m)^\\w+", "ab\ncd\nef", factory);
-    }
-
-    // ---- \A/\z positive matches under (?m) ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineAnchoredAMatches(RegexEngineFactory factory) {
-        assertSameFind("(?m)\\Aabc", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineAnchoredZMatches(RegexEngineFactory factory) {
-        assertSameFind("(?m)abc\\z", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineAnchoredASingleLine(RegexEngineFactory factory) {
-        assertSameFind("(?m)\\Aabc", "abc\ndef", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void multilineAnchoredZSingleLine(RegexEngineFactory factory) {
-        assertSameFind("(?m)abc\\z", "def\nabc", factory);
-    }
-
-    // ---- Anchor-only patterns ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void emptyStringMatch(RegexEngineFactory factory) {
-        assertSameFind("^$", "", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void absoluteAnchorsEmpty(RegexEngineFactory factory) {
-        assertSameFind("\\A\\z", "", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void absoluteAnchorsNonEmpty(RegexEngineFactory factory) {
-        assertSameFind("\\A\\z", "a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void startEndAnchorOnNewline(RegexEngineFactory factory) {
-        assertSameFind("^$", "\n", factory);
-    }
-
-    /** Jur twin: the whole suite against the live java.util.regex oracle. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
-    void jurTwinAllCases(RegexEngineFactory factory) {
-        JurOracle.assertSameFind("^abc", "abc", factory);
-        JurOracle.assertSameFind("^abc", "xabc", factory);
-        JurOracle.assertSameFind("abc$", "abc", factory);
-        JurOracle.assertSameFind("abc$", "abcd", factory);
-        JurOracle.assertSameFind("^abc$", "abc", factory);
-        JurOracle.assertSameFind("^abc$", "abcd", factory);
-        JurOracle.assertSameFind("\\Aabc", "abc", factory);
-        JurOracle.assertSameFind("abc\\z", "abc", factory);
-        JurOracle.assertSameFind("(^abc)", "abc", factory);
-        JurOracle.assertSameFind("(^)?abc", "abc", factory);
-        JurOracle.assertSameFind("\\bword\\b", "a word here", factory);
-        JurOracle.assertSameFind("\\bword", "word here", factory);
-        JurOracle.assertSameFind("word\\b", "the word", factory);
-        JurOracle.assertSameFind("\\bword\\b", "xwordx", factory);
-        JurOracle.assertSameFind("\\Bword", "xword", factory);
-        JurOracle.assertSameFind("\\Bword", " word", factory);
-        JurOracle.assertSameAllMatches("^a", "aaa", factory);
-        JurOracle.assertSameFind("(?m)^abc", "def\nabc", factory);
-        JurOracle.assertSameFind("(?m)abc$", "abc\ndef", factory);
-        JurOracle.assertSameAllMatches("(?m)^.", "ab\ncd\nef", factory);
-        JurOracle.assertSameFind("abc$", "abc\n", factory);
-        JurOracle.assertSameFind("abc$", "abc", factory);
-        JurOracle.assertSameFind("(?m)^abc", "def\r\nabc", factory);
-        JurOracle.assertSameFind("(?m)abc$", "abc\r\ndef", factory);
-        JurOracle.assertSameFind("(?m)\\Aabc", "def\nabc", factory);
-        JurOracle.assertSameFind("(?m)abc\\z", "abc\ndef", factory);
-        JurOracle.assertSameAllMatches("(?m)^\\w+", "ab\ncd\nef", factory);
-        JurOracle.assertSameFind("(?m)\\Aabc", "abc", factory);
-        JurOracle.assertSameFind("(?m)abc\\z", "abc", factory);
-        JurOracle.assertSameFind("(?m)\\Aabc", "abc\ndef", factory);
-        JurOracle.assertSameFind("(?m)abc\\z", "def\nabc", factory);
-        JurOracle.assertSameFind("^$", "", factory);
-        JurOracle.assertSameFind("\\A\\z", "", factory);
-        JurOracle.assertSameFind("\\A\\z", "a", factory);
-        JurOracle.assertSameFind("^$", "\n", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("jurCells")
+    void jurLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(true, kind, pattern, input, factory);
     }
 }

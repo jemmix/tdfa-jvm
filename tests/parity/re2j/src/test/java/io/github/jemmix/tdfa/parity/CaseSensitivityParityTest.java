@@ -2,9 +2,11 @@ package io.github.jemmix.tdfa.parity;
 
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameAllMatches;
+import java.util.stream.Stream;
+
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,59 +20,51 @@ import static org.assertj.core.api.Assertions.assertThat;
  * twins.
  */
 class CaseSensitivityParityTest {
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+    *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+    *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {{"inlineCaseInsensitive", "(?i)abc", "ABC", "find"},
+        {"inlineCaseInsensitive2", "(?i)abc", "abc", "find"}, {"inlineCaseInsensitive3", "(?i)abc", "AbC", "find"},
+        {"caseInsensitiveNoMatch", "(?i)abc", "abd", "find"}, {"caseSensitiveDefault", "abc", "ABC", "find"},
+        {"foldClassRange", "(?i)[A-Z]", "g", "find"}, {"foldClassRangeUpper", "(?i)[a-z]", "G", "find"},
+        {"foldClassSingleChar", "(?i)a", "A", "find"}, {"foldLiteralInConcat", "(?i)hello", "HeLLo", "find"},
+        {"foldUnicodePropertyLl#1", "(?i)\\p{Ll}", "A", "find"},
+        {"foldUnicodePropertyLl#2", "(?i)\\p{Ll}", "\u00C9", "find", "-"},
+        {"foldUnicodePropertyLu", "(?i)\\p{Lu}", "a", "find"},
+        {"foldUnicodeScriptGreek", "(?i)\\p{Greek}", "\u0391", "find", "-"},
+        {"toggleCaseInsensitiveOff", "(?i)ab(?-i)c", "ABc", "find"},
+        {"toggleCaseInsensitiveOff2", "(?i)ab(?-i)c", "ABC", "find"},
+        {"scopedCaseInsensitive", "a(?i:bc)d", "aBCd", "find"},
+        {"scopedCaseInsensitiveNoLeak", "a(?i:bc)d", "abcd", "find"},
+        {"scopedCaseInsensitiveLeakPrevention", "(?i:a)b", "Ab", "find"},
+        {"scopedNegationLeakPrevention", "(?i)a(?-i:b)c", "AbC", "find"},
+        // ---- Combined flags ----
+        {"combinedIandS", "(?is).+", "AB\ncd", "find"}, {"combinedIandM", "(?im)^\\w", "Ab\nCd", "all"},
+        {"negatedClassUnderCaseInsensitive", "(?i)[^a-z]", "A", "find"},
+        {"negatedClassUnderCaseInsensitive2", "(?i)[^a-z]", "5", "find"},
+        // ---- Empty input ----
+        {"caseInsensitiveEmptyInput", "(?i)a*", "", "find"},};
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void inlineCaseInsensitive(RegexEngineFactory factory) {
-        assertSameFind("(?i)abc", "ABC", factory);
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void inlineCaseInsensitive2(RegexEngineFactory factory) {
-        assertSameFind("(?i)abc", "abc", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void inlineCaseInsensitive3(RegexEngineFactory factory) {
-        assertSameFind("(?i)abc", "AbC", factory);
+    /** Every {@link #CELLS} row pinned on the jur lane, each on both engine factories. */
+    static Stream<Arguments> jurCells() {
+        return ParityCells.grid(CELLS, true);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void caseInsensitiveNoMatch(RegexEngineFactory factory) {
-        assertSameFind("(?i)abc", "abd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void caseSensitiveDefault(RegexEngineFactory factory) {
-        assertSameFind("abc", "ABC", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void foldClassRange(RegexEngineFactory factory) {
-        assertSameFind("(?i)[A-Z]", "g", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void foldClassRangeUpper(RegexEngineFactory factory) {
-        assertSameFind("(?i)[a-z]", "G", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void foldClassSingleChar(RegexEngineFactory factory) {
-        assertSameFind("(?i)a", "A", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void foldLiteralInConcat(RegexEngineFactory factory) {
-        assertSameFind("(?i)hello", "HeLLo", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("jurCells")
+    void jurLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(true, kind, pattern, input, factory);
     }
 
     /** {@code (?i)\p{Ll}} reaches the uppercase letters, ASCII included, since
@@ -79,21 +73,7 @@ class CaseSensitivityParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void foldUnicodePropertyLl(RegexEngineFactory factory) {
-        assertSameFind("(?i)\\p{Ll}", "A", factory);
-        assertSameFind("(?i)\\p{Ll}", "\u00C9", factory);
         assertThat(Re2jOracle.re2jFind("(?i)\\p{Ll}", "A") != null).as("oracle (?i)\\p{Ll} reaches 'A'").isTrue();
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void foldUnicodePropertyLu(RegexEngineFactory factory) {
-        assertSameFind("(?i)\\p{Lu}", "a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void foldUnicodeScriptGreek(RegexEngineFactory factory) {
-        assertSameFind("(?i)\\p{Greek}", "\u0391", factory);
     }
 
     @ParameterizedTest
@@ -107,105 +87,12 @@ class CaseSensitivityParityTest {
         assertThat(actual).isEqualTo(expected != null);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void toggleCaseInsensitiveOff(RegexEngineFactory factory) {
-        assertSameFind("(?i)ab(?-i)c", "ABc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void toggleCaseInsensitiveOff2(RegexEngineFactory factory) {
-        assertSameFind("(?i)ab(?-i)c", "ABC", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedCaseInsensitive(RegexEngineFactory factory) {
-        assertSameFind("a(?i:bc)d", "aBCd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedCaseInsensitiveNoLeak(RegexEngineFactory factory) {
-        assertSameFind("a(?i:bc)d", "abcd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedCaseInsensitiveLeakPrevention(RegexEngineFactory factory) {
-        assertSameFind("(?i:a)b", "Ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedNegationLeakPrevention(RegexEngineFactory factory) {
-        assertSameFind("(?i)a(?-i:b)c", "AbC", factory);
-    }
-
-    // ---- Combined flags ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void combinedIandS(RegexEngineFactory factory) {
-        assertSameFind("(?is).+", "AB\ncd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void combinedIandM(RegexEngineFactory factory) {
-        assertSameAllMatches("(?im)^\\w", "Ab\nCd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void negatedClassUnderCaseInsensitive(RegexEngineFactory factory) {
-        assertSameFind("(?i)[^a-z]", "A", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void negatedClassUnderCaseInsensitive2(RegexEngineFactory factory) {
-        assertSameFind("(?i)[^a-z]", "5", factory);
-    }
-
-    // ---- Empty input ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void caseInsensitiveEmptyInput(RegexEngineFactory factory) {
-        assertSameFind("(?i)a*", "", factory);
-    }
-
     /** Jur twin: the whole suite against the live java.util.regex oracle. */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void jurTwinAllCases(RegexEngineFactory factory) {
-        JurOracle.assertSameFind("(?i)abc", "ABC", factory);
-        JurOracle.assertSameFind("(?i)abc", "abc", factory);
-        JurOracle.assertSameFind("(?i)abc", "AbC", factory);
-        JurOracle.assertSameFind("(?i)abc", "abd", factory);
-        JurOracle.assertSameFind("abc", "ABC", factory);
-        JurOracle.assertSameFind("(?i)[A-Z]", "g", factory);
-        JurOracle.assertSameFind("(?i)[a-z]", "G", factory);
-        JurOracle.assertSameFind("(?i)a", "A", factory);
-        JurOracle.assertSameFind("(?i)hello", "HeLLo", factory);
-        JurOracle.assertSameFind("(?i)\\p{Ll}", "A", factory);
-        JurOracle.assertSameFind("(?i)\\p{Lu}", "a", factory);
-        // (?i)\p{Greek}: the JDK needs the Is-script spelling — the bare
-        // script name is a RE2-lineage extension (pinned in CharClass)
-        JurOracle.assertSameFind("(?i)ab(?-i)c", "ABc", factory);
-        JurOracle.assertSameFind("(?i)ab(?-i)c", "ABC", factory);
-        JurOracle.assertSameFind("a(?i:bc)d", "aBCd", factory);
-        JurOracle.assertSameFind("a(?i:bc)d", "abcd", factory);
-        JurOracle.assertSameFind("(?i:a)b", "Ab", factory);
-        JurOracle.assertSameFind("(?i)a(?-i:b)c", "AbC", factory);
-        JurOracle.assertSameFind("(?is).+", "AB\ncd", factory);
-        JurOracle.assertSameAllMatches("(?im)^\\w", "Ab\nCd", factory);
-        JurOracle.assertSameFind("(?i)[^a-z]", "A", factory);
-        JurOracle.assertSameFind("(?i)[^a-z]", "5", factory);
-        JurOracle.assertSameFind("(?i)a*", "", factory);
         // the CASE_INSENSITIVE flag bit through the translation
         JurOracle.assertSameFind("abc", "ABC", io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE, factory);
     }
+
 }
