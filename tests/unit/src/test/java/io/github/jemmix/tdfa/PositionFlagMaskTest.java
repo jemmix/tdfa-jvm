@@ -8,8 +8,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static io.github.jemmix.tdfa.Pattern.compile;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -90,10 +92,9 @@ class PositionFlagMaskTest {
     void entryProbesMatchTheOracle(RegexEngineFactory f) {
         for (String[] c : cases()) {
             String pattern = c[0], input = c[1];
-            assertThat(OracleKit.fml(Pattern.compile(pattern, 0, f), input))
+            assertThat(OracleKit.fml(compile(pattern, 0, f), input))
                 .as("/%s/ on %s (tier %s)", pattern, esc(input), OracleKit.tier(f))
-                .isEqualTo(OracleKit.fml(java.util.regex.Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)),
-                    input));
+                .isEqualTo(OracleKit.fml(Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)), input));
         }
     }
 
@@ -102,12 +103,12 @@ class PositionFlagMaskTest {
     void exhaustiveFindAgreesAcrossTiersAndOracle(RegexEngineFactory f) {
         for (String[] c : cases()) {
             String pattern = c[0], input = c[1];
-            List<String> spans = OracleKit.finds(Pattern.compile(pattern, 0, f), input);
+            List<String> spans = OracleKit.finds(compile(pattern, 0, f), input);
             String on = "exhaustive find /%s/ on %s tier %s";
             assertThat(spans).as(on + " vs other tier", pattern, esc(input), OracleKit.tier(f))
-                .isEqualTo(OracleKit.finds(Pattern.compile(pattern, 0, OracleKit.TIERS[f == null ? 1 : 0]), input));
-            assertThat(spans).as(on + " vs oracle", pattern, esc(input), OracleKit.tier(f)).isEqualTo(
-                OracleKit.finds(java.util.regex.Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)), input));
+                .isEqualTo(OracleKit.finds(compile(pattern, 0, OracleKit.TIERS[f == null ? 1 : 0]), input));
+            assertThat(spans).as(on + " vs oracle", pattern, esc(input), OracleKit.tier(f))
+                .isEqualTo(OracleKit.finds(Pattern.compile(oraclePattern(pattern), oracleFlags(pattern)), input));
         }
     }
 
@@ -116,8 +117,9 @@ class PositionFlagMaskTest {
     }
 
     private static int oracleFlags(String pattern) {
-        return pattern.startsWith("(?u)") ? java.util.regex.Pattern.UNICODE_CHARACTER_CLASS : 0;
+        return pattern.startsWith("(?u)") ? Pattern.UNICODE_CHARACTER_CLASS : 0;
     }
+
     private static String esc(String s) {
         return s.replace("\r", "\\r").replace("\n", "\\n");
     }
