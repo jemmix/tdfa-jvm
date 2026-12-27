@@ -124,21 +124,11 @@ public final class Terminators implements Serializable {
      * are units, so the pair needs no case of its own).
      */
     private static int[] complement(int[] units) {
-        int[] out = new int[(units.length + 1) * 2];
-        int n = 0;
-        int lo = 0;
-        for (int u : units) {
-            if (u > lo) {
-                out[n++] = lo;
-                out[n++] = u - 1;
-            }
-            lo = u + 1;
+        int[] pairs = new int[2 * units.length];
+        for (int i = 0; i < units.length; i++) {
+            pairs[2 * i] = pairs[2 * i + 1] = units[i];
         }
-        if (lo <= MAX_CP) {
-            out[n++] = lo;
-            out[n++] = MAX_CP;
-        }
-        return Arrays.copyOf(out, n);
+        return RangeMath.complement(pairs);
     }
 
     /**

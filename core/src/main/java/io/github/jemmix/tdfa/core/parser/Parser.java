@@ -609,9 +609,16 @@ public final class Parser {
         }
         flushLiteralRun();
         GroupFrame root = stack.pop();
-        root.alts.add(finishConcat(root.parts));
+        Ast alt = finishAlt(root);
         rootBeginAnchor = rootBeginState == 1 && !rootBeginAlternated;
-        return root.alts.size() == 1 ? root.alts.get(0) : new Ast.Alt(root.alts);
+        return alt;
+    }
+
+    /** The frame's completed alternation: its last branch joined, a
+     *  single-branch frame collapsing to that branch. */
+    private static Ast finishAlt(GroupFrame f) {
+        f.alts.add(finishConcat(f.parts));
+        return f.alts.size() == 1 ? f.alts.get(0) : new Ast.Alt(f.alts);
     }
 
     /**
@@ -1095,8 +1102,7 @@ public final class Parser {
         GroupFrame f = stack.pop();
         frames.pop();
         flushLiteralRun(); // the body's concat ends here (run detector)
-        f.alts.add(finishConcat(f.parts));
-        Ast body = f.alts.size() == 1 ? f.alts.get(0) : new Ast.Alt(f.alts);
+        Ast body = finishAlt(f);
         // Restore the flag state saved at '(' (flag-only groups never pushed
         // a frame). Restored BEFORE the quantifier is applied: a trailing
         // lazy '?' after ')' must read the ENCLOSING group's ungreedy state.
@@ -1270,7 +1276,7 @@ public final class Parser {
         }
     }
 
-    /** The in-class shorthand letters both alphabets share. */
+    /** The shorthand letters both alphabets share, in and out of a class. */
     private static boolean isShorthandLetter(char c) {
         char base = Character.toLowerCase(c);
         return (base == 'd' || base == 'w' || base == 's') && (Character.isLowerCase(c) || Character.isUpperCase(c));
@@ -1494,40 +1500,22 @@ public final class Parser {
                 throw fail(this, "invalid escape sequence: \\" + e);
             }
             if (e >= '0' && e <= '7') {
-                int val = e - '0';
-                if (pos < src.length() && src.charAt(pos) >= '0' && src.charAt(pos) <= '7') {
-                    val = val * 8 + (src.charAt(pos) - '0');
-                    pos++;
-                    if (val < 32 && pos < src.length() && src.charAt(pos) >= '0' && src.charAt(pos) <= '7') {
-                        val = val * 8 + (src.charAt(pos) - '0');
-                        pos++;
-                    }
-                } else if (e != '0') {
-                    throw fail(this, "invalid escape sequence: \\" + e);
-                } else if (options.escapes() == EscapeAlphabet.JDK) {
+                if (e == '0' && options.escapes() == EscapeAlphabet.JDK && !octalDigitAt(pos)) {
                     // bare [\0]: java's "illegal octal escape" (the octal
                     // spelling needs a digit); re2j keeps its NUL reading.
                     throw fail(this, "illegal octal escape: \\0");
                 }
-                return val;
+                return octalValue(e);
             }
+            int simple = "ntrfav".indexOf(e);
+            if (simple >= 0) {
+                return "\n\t\r\f\u0007\u000B".charAt(simple);
+            }
+            // A range endpoint under the JUR reading too (java's isrange
+            // rule: [\v-z] reads \v as U+000B); a standalone [\v] never
+            // reaches here on that lane — the class loop's table pre-check
+            // takes it.
             switch (e) {
-                case 'n' :
-                    return '\n';
-                case 't' :
-                    return '\t';
-                case 'r' :
-                    return '\r';
-                case 'f' :
-                    return '\f';
-                case 'a' :
-                    return (char) 7;
-                case 'v' :
-                    // Range endpoint under the JUR reading too (java's
-                    // isrange rule: [\v-z] reads \v as U+000B); a
-                    // standalone [\v] never reaches here on that lane —
-                    // the class loop's table pre-check takes it.
-                    return (char) 11;
                 case 'e' :
                     if (options.escapes() == EscapeAlphabet.RE2_MINIMAL) {
                         throw fail(this, "invalid escape sequence: \\e");
@@ -1600,6 +1588,31 @@ public final class Parser {
         return val;
     }
 
+    private boolean octalDigitAt(int i) {
+        return i < src.length() && src.charAt(i) >= '0' && src.charAt(i) <= '7';
+    }
+
+    /** An octal escape's value (1-3 digits, capped at 0xFF); the caller
+     *  consumed the backslash and the leading digit. \1-\7 always need a
+     *  second digit (the backreference family); the bare \0's standing is
+     *  the caller's. */
+    private int octalValue(char first) {
+        int val = first - '0';
+        if (!octalDigitAt(pos)) {
+            if (first != '0') {
+                throw fail(this, "invalid escape sequence: \\" + first);
+            }
+            return 0;
+        }
+        val = val * 8 + (src.charAt(pos) - '0');
+        pos++;
+        if (val < 32 && octalDigitAt(pos)) {
+            val = val * 8 + (src.charAt(pos) - '0');
+            pos++;
+        }
+        return val;
+    }
+
     private Ast parseEscape() {
         char c = cur();
         pos++;
@@ -1620,26 +1633,26 @@ public final class Parser {
             throw fail(this, "backreferences are not supported: \\" + c);
         }
         if (c >= '0' && c <= '7') {
-            int val = c - '0';
-            if (pos < src.length() && src.charAt(pos) >= '0' && src.charAt(pos) <= '7') {
-                val = val * 8 + (src.charAt(pos) - '0');
-                pos++;
-                if (val < 32 && pos < src.length() && src.charAt(pos) >= '0' && src.charAt(pos) <= '7') {
-                    val = val * 8 + (src.charAt(pos) - '0');
-                    pos++;
-                }
-            } else if (c != '0' || options.escapes() == EscapeAlphabet.JDK) {
-                // \1-\7 always (backreference family); \0 requires a
-                // following octal digit under the JUR reading only.
-                throw fail(this, "invalid escape sequence: \\" + c);
+            if (c == '0' && options.escapes() == EscapeAlphabet.JDK && !octalDigitAt(pos)) {
+                // java's octal needs a digit after the leading \0 (see
+                // above); re2j keeps the bare-NUL reading.
+                throw fail(this, "invalid escape sequence: \\0");
             }
             literalKind = 1; // <= 0xFF: never supplementary, never folds
-            return new Ast.Symbol((char) val);
+            return new Ast.Symbol((char) octalValue(c));
         }
         // The java.util.regex-only escapes (ESCAPES_RE2 unset); under the
-        // axis the letters fall to the default reject below — re2j's
-        // alphabet ("invalid escape sequence", verified against re2j).
+        // axis the letters reject here — re2j's alphabet ("invalid escape
+        // sequence", verified against re2j).
         boolean jur = options.escapes() == EscapeAlphabet.JDK;
+        if (!jur && "VHheRcNZGX".indexOf(c) >= 0) {
+            throw fail(this, "invalid escape sequence: \\" + c);
+        }
+        // The shared shorthand letters (\d \w \s, either case).
+        if (isShorthandLetter(c)) {
+            shorthandFlip(c);
+            return shorthandEscape(c);
+        }
         switch (c) {
             case 'n' :
                 literalKind = 1;
@@ -1666,30 +1679,15 @@ public final class Parser {
                 }
                 return vertWsAtom(false);
             case 'V' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\V");
-                }
                 return vertWsAtom(true);
             case 'h' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\h");
-                }
                 return horizWsAtom(false);
             case 'H' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\H");
-                }
                 return horizWsAtom(true);
             case 'e' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\e");
-                }
                 literalKind = 1;
                 return new Ast.Symbol((char) 0x1B); // ESC, java.util.regex's \e
             case 'R' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\R");
-                }
                 // java's LineEnding: CR LF | the VertWS single units, the
                 // CRLF pair at leftmost-first priority.
                 return new Ast.Alt(Collections.unmodifiableList(Arrays.asList(
@@ -1697,34 +1695,19 @@ public final class Parser {
                         Collections.unmodifiableList(Arrays.asList(new Ast.Symbol('\r'), new Ast.Symbol('\n')))),
                     new CharClass(R_VERT_WS_JDK, false))));
             case 'c' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\c");
-                }
                 return controlEscapeAtom();
             case 'N' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\N");
-                }
                 return namedCharAtom();
             case 'Z' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\Z");
-                }
                 // java's Dollar(false): end of input, or before the final
                 // terminator — the plain-$ rule, immune to (?m) like \z.
                 return new Ast.Assertion(Ast.AssertionKind.FINAL_END);
             case 'G' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\G");
-                }
                 // java's LastMatch: the previous match's end (the op's
                 // start when none) — the matcher threads the base through
                 // the scratch carrier; see AssertionKind.PREV_MATCH_END.
                 return new Ast.Assertion(Ast.AssertionKind.PREV_MATCH_END);
             case 'X' :
-                if (!jur) {
-                    throw fail(this, "invalid escape sequence: \\X");
-                }
                 // One extended grapheme cluster (UAX #29): the TR29 rule
                 // alternation over the provider's break tables — pure
                 // syntax, no engine support.
@@ -1736,24 +1719,6 @@ public final class Parser {
                 return parseHexEscape();
             case 'u' :
                 return parseUEscape();
-            case 'd' :
-                shorthandFlip('d');
-                return shorthandEscape('d');
-            case 'D' :
-                shorthandFlip('D');
-                return shorthandEscape('D');
-            case 'w' :
-                shorthandFlip('w');
-                return shorthandEscape('w');
-            case 'W' :
-                shorthandFlip('W');
-                return shorthandEscape('W');
-            case 's' :
-                shorthandFlip('s');
-                return shorthandEscape('s');
-            case 'S' :
-                shorthandFlip('S');
-                return shorthandEscape('S');
             // RE2 (and re2j) reject \C as "any byte" — see re2j Parser.java:913.
             // We don't support it either; reject at parse time so silent misparse
             // (treating \C as literal C) doesn't yield wrong matches.
@@ -1777,9 +1742,9 @@ public final class Parser {
             // Outside a char class, build a CharClass directly (the table's
             // own negation flag carries the \P sign; no complement materialisation).
             case 'p' :
-                return parseUnicodeEscape(true);
+                return new CharClass(parseUnicodeTable(true), false);
             case 'P' :
-                return parseUnicodeEscape(false);
+                return new CharClass(parseUnicodeTable(false), false);
             case 'Q' :
                 return parseQuotedLiteral();
             default : {
@@ -1811,19 +1776,21 @@ public final class Parser {
     /** The {@code \v}/{@code \V} atom (the JUR escape reading): the
      *  VertWS table, complemented for the uppercase form. */
     private Ast vertWsAtom(boolean negate) {
-        if (negate) {
-            hasSupplementaryStarts = true; // complements flip (java's negate())
-        }
-        return new CharClass(negate ? RangeMath.complement(R_VERT_WS_JDK) : R_VERT_WS_JDK, false);
+        return wsAtom(R_VERT_WS_JDK, negate);
     }
 
     /** The {@code \h}/{@code \H} atom (the JUR escape reading): the
      *  HorizWS table, complemented for the uppercase form. */
     private Ast horizWsAtom(boolean negate) {
+        return wsAtom(R_HORIZ_WS, negate);
+    }
+
+    /** Complements flip hasSupplementaryStarts (java's negate()). */
+    private Ast wsAtom(int[] table, boolean negate) {
         if (negate) {
             hasSupplementaryStarts = true;
         }
-        return new CharClass(negate ? RangeMath.complement(R_HORIZ_WS) : R_HORIZ_WS, false);
+        return new CharClass(negate ? RangeMath.complement(table) : table, false);
     }
 
     /** The {@code \cX} control escape (the JUR reading): java's
@@ -1862,7 +1829,7 @@ public final class Parser {
 
         List<Ast> alts = new ArrayList<>(7);
         // GB3: CR × LF is its own cluster core.
-        Ast crlf = new Ast.Concat(Arrays.<Ast>asList(new Ast.Symbol('\r'), new Ast.Symbol('\n')));
+        Ast crlf = cat(new Ast.Symbol('\r'), new Ast.Symbol('\n'));
         alts.add(crlf);
         // GB4/GB5: Control/CR/LF never join neighbours — a lone control.
         alts.add(new CharClass(RangeMath.merge(RangeMath.merge(control, cr), lf), false));
@@ -1870,16 +1837,16 @@ public final class Parser {
         // GB6-8 Hangul — every alternative consumes at least one char:
         // L+ (V+ T* | LV V* T* | LVT T*)?  |  V+ T*  |  LV V* T*  |  LVT T*  |  T+
         Ast tStar = star(cls(tbl("gcb.T")));
-        Ast afterL = new Ast.Repeat(
-            new Ast.Alt(Arrays.<Ast>asList(new Ast.Concat(Arrays.<Ast>asList(plus(cls(tbl("gcb.V"))), tStar)),
-                new Ast.Concat(Arrays.<Ast>asList(cls(tbl("gcb.LV")), star(cls(tbl("gcb.V"))), tStar)),
-                new Ast.Concat(Arrays.<Ast>asList(cls(tbl("gcb.LVT")), tStar)))),
-            0, 1, true);
-        alts.add(new Ast.Concat(Arrays.<Ast>asList(plus(cls(tbl("gcb.L"))), afterL, tail)));
-        alts.add(new Ast.Concat(Arrays.<Ast>asList(plus(cls(tbl("gcb.V"))), tStar, tail)));
-        alts.add(new Ast.Concat(Arrays.<Ast>asList(cls(tbl("gcb.LV")), star(cls(tbl("gcb.V"))), tStar, tail)));
-        alts.add(new Ast.Concat(Arrays.<Ast>asList(cls(tbl("gcb.LVT")), tStar, tail)));
-        alts.add(new Ast.Concat(Arrays.<Ast>asList(plus(cls(tbl("gcb.T"))), tail)));
+        Ast afterL =
+            new Ast.Repeat(
+                new Ast.Alt(Arrays.<Ast>asList(cat(plus(cls(tbl("gcb.V"))), tStar),
+                    cat(cls(tbl("gcb.LV")), star(cls(tbl("gcb.V"))), tStar), cat(cls(tbl("gcb.LVT")), tStar))),
+                0, 1, true);
+        alts.add(cat(plus(cls(tbl("gcb.L"))), afterL, tail));
+        alts.add(cat(plus(cls(tbl("gcb.V"))), tStar, tail));
+        alts.add(cat(cls(tbl("gcb.LV")), star(cls(tbl("gcb.V"))), tStar, tail));
+        alts.add(cat(cls(tbl("gcb.LVT")), tStar, tail));
+        alts.add(cat(plus(cls(tbl("gcb.T"))), tail));
 
         // GB12/13 RI pairs: (RI RI)+ | RI — a lone trailing RI starts the
         // NEXT cluster's pair.
@@ -1888,8 +1855,8 @@ public final class Parser {
             Ast riOne = cls(riTbl);
             // EXACTLY one pair (GB12/13: an even count of RIs before a
             // break point breaks — pairs never chain), or a lone RI.
-            Ast riPair = new Ast.Concat(Arrays.<Ast>asList(riOne, riOne));
-            alts.add(new Ast.Concat(Arrays.<Ast>asList(new Ast.Alt(Arrays.<Ast>asList(riPair, riOne)), tail)));
+            Ast riPair = cat(riOne, riOne);
+            alts.add(cat(new Ast.Alt(Arrays.<Ast>asList(riPair, riOne)), tail));
         }
 
         // GB11: ExtPict (Extend* ZWJ ExtPict)*
@@ -1897,10 +1864,10 @@ public final class Parser {
         if (ep != null) {
             Ast epSeq = cls(ep);
             if (zwj != null) {
-                Ast zwjJoin = new Ast.Concat(Arrays.<Ast>asList(star(cls(extend)), cls(zwj), cls(ep)));
-                epSeq = new Ast.Concat(Arrays.<Ast>asList(epSeq, new Ast.Repeat(zwjJoin, 0, Integer.MAX_VALUE, true)));
+                Ast zwjJoin = cat(star(cls(extend)), cls(zwj), cls(ep));
+                epSeq = cat(epSeq, new Ast.Repeat(zwjJoin, 0, Integer.MAX_VALUE, true));
             }
-            alts.add(new Ast.Concat(Arrays.<Ast>asList(epSeq, tail)));
+            alts.add(cat(epSeq, tail));
         }
 
         // GB9c: LC ((Extend|Linker)* Linker (Extend|Linker)* LC)*
@@ -1909,9 +1876,8 @@ public final class Parser {
         int[] incbExtend = tbl("incb.Extend");
         if (lc != null && linker != null && incbExtend != null) {
             Ast inner = star(cls(RangeMath.merge(incbExtend, linker)));
-            Ast linkJoin = new Ast.Concat(Arrays.<Ast>asList(inner, cls(linker), inner, cls(lc)));
-            Ast linking =
-                new Ast.Concat(Arrays.<Ast>asList(cls(lc), new Ast.Repeat(linkJoin, 0, Integer.MAX_VALUE, true), tail));
+            Ast linkJoin = cat(inner, cls(linker), inner, cls(lc));
+            Ast linking = cat(cls(lc), new Ast.Repeat(linkJoin, 0, Integer.MAX_VALUE, true), tail);
             alts.add(linking);
         }
 
@@ -1921,7 +1887,7 @@ public final class Parser {
         // its own cluster (GB999), and the tail rides it.
         int[] residual = RangeMath.complement(unionAll(control, cr, lf, tbl("gcb.L"), tbl("gcb.V"), tbl("gcb.LV"),
             tbl("gcb.LVT"), tbl("gcb.T"), riTbl, ep, lc));
-        alts.add(new Ast.Concat(Arrays.<Ast>asList(new CharClass(residual, false), tail)));
+        alts.add(cat(new CharClass(residual, false), tail));
 
         // GB9b: Prepend* joins the FOLLOWING cluster (GB4/5 override it
         // before Control — the control alternative stands unprefixed).
@@ -1930,7 +1896,7 @@ public final class Parser {
         for (int i = 0; i < alts.size(); i++) {
             Ast a = alts.get(i);
             if (prepend != null && i >= 2) { // skip \r\n and the control lone
-                a = new Ast.Concat(Arrays.<Ast>asList(star(cls(prepend)), a));
+                a = cat(star(cls(prepend)), a);
             }
             prefixed.add(a);
         }
@@ -1986,6 +1952,12 @@ public final class Parser {
 
     private static Ast cls(int[] ranges) {
         return new CharClass(ranges, false);
+    }
+
+    /** A concat of the given parts (a fixed-size list, as the grapheme
+     *  rules' spellings build them). */
+    private static Ast cat(Ast... parts) {
+        return new Ast.Concat(Arrays.asList(parts));
     }
 
     private static Ast star(Ast body) {
@@ -2120,9 +2092,6 @@ public final class Parser {
      *
      * @param positive {@code true} for {@code \p}, {@code false} for {@code \P}
      */
-    private Ast parseUnicodeEscape(boolean positive) {
-        return new CharClass(parseUnicodeTable(positive), false);
-    }
 
     /** Parse the body of a {@code \p}/{@code \P} escape (after the prefix,
      *  with the caller's {@code positive} sense) and resolve it to the
@@ -2221,9 +2190,7 @@ public final class Parser {
      * </ul>
      */
     private Ast parseHexEscape() {
-        int cp = parseHexChar();
-        literalKind = literalKindOf(cp);
-        return literalAtom(cp);
+        return hexAtom(parseHexChar());
     }
 
     /**
@@ -2240,7 +2207,10 @@ public final class Parser {
      * suites' pinned accept-divergence.
      */
     private Ast parseUEscape() {
-        int cp = parseUHex();
+        return hexAtom(parseUHex());
+    }
+
+    private Ast hexAtom(int cp) {
         literalKind = literalKindOf(cp);
         return literalAtom(cp);
     }

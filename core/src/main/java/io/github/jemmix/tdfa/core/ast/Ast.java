@@ -6,8 +6,139 @@ import java.util.List;
 
 /** Base class for regex AST. */
 public abstract class Ast {
+
+    /** Receiver of {@link #walk}'s nodes. */
+    public interface Visitor {
+        void visit(Ast node);
+    }
+
+    /**
+     * Iterative prefix walk over the structural nodes reachable from
+     * {@code root} (Concat/Alt children, Repeat bodies), each handed to
+     * {@code v} once; nesting costs heap, not JVM stack. Atomic bodies are
+     * not entered.
+     */
+    public static void walk(Ast root, Visitor v) {
+        Deque<Ast> work = new ArrayDeque<>();
+        work.push(root);
+        while (!work.isEmpty()) {
+            Ast e = work.pop();
+            v.visit(e);
+            if (e instanceof Concat) {
+                work.addAll(((Concat) e).children);
+            } else if (e instanceof Alt) {
+                work.addAll(((Alt) e).children);
+            } else if (e instanceof Repeat) {
+                work.push(((Repeat) e).body);
+            }
+        }
+    }
+
     @Override
     public abstract String toString();
+
+    /**
+     * Whether {@code root} can match the empty string (the syntactic
+     * analogue of re2j's {@code Frag.nullable}, which drives its
+     * {@code x* → (x+)?} star compilation for nullable bodies): Concat
+     * needs every child, Alt any branch, a Repeat with {@code min == 0}
+     * skips, one with {@code min >= 1} inherits the body's nullability.
+     * Anchors, tags and the empty node are zero-width, hence nullable;
+     * symbols and classes consume. An {@link Atomic} is zero-width,
+     * hence nullable, when {@code atomicIsNullable}; a consumer otherwise —
+     * the two compile-pipeline callers (the star shape in Tnfa's builder,
+     * the family-6 body test in Resolve) differ on exactly that leaf. Iterative
+     * fold, short-circuiting as the semantics permit: nesting depth costs
+     * heap, never JVM stack.
+     */
+    public static boolean nullable(Ast root, boolean atomicIsNullable) {
+        Deque<NullableFrame> stack = new ArrayDeque<>();
+        boolean result = true;
+        NullableFrame f0 = new NullableFrame();
+        f0.node = root;
+        stack.push(f0);
+        while (!stack.isEmpty()) {
+            NullableFrame f = stack.pop();
+            Ast e = f.node;
+            if (!f.resumed) {
+                if (e instanceof Symbol || e instanceof CharClass || (e instanceof Atomic && !atomicIsNullable)) {
+                    result = false;
+                    continue;
+                }
+                if (e instanceof Atomic) {
+                    result = true; // zero-width to the star-shape test
+                    continue;
+                }
+                if (e instanceof Repeat) {
+                    if (((Repeat) e).min == 0) {
+                        result = true;
+                        continue;
+                    }
+                    f.resumed = true; // pass-through: result = body's
+                    stack.push(f);
+                    stack.push(frame(((Repeat) e).body));
+                    continue;
+                }
+                if (e instanceof Concat || e instanceof Alt) {
+                    boolean isConcat = e instanceof Concat;
+                    f.ch = isConcat ? ((Concat) e).children : ((Alt) e).children;
+                    f.idx = 0;
+                    f.resumed = true;
+                    if (f.ch.isEmpty()) {
+                        result = isConcat;
+                        continue;
+                    }
+                    stack.push(f);
+                    stack.push(frame(f.ch.get(0)));
+                    continue;
+                }
+                result = true; // Empty, Tag, anchors, word boundaries
+                continue;
+            }
+            if (e instanceof Concat) {
+                if (!result) {
+                    continue;
+                } // AND: one non-nullable child settles it
+                f.idx++;
+                if (f.idx < f.ch.size()) {
+                    stack.push(f);
+                    stack.push(frame(f.ch.get(f.idx)));
+                }
+                continue; // result stays true (child was nullable)
+            }
+            if (e instanceof Alt) {
+                if (result) {
+                    continue;
+                } // OR: one nullable child settles it
+                f.idx++;
+                if (f.idx < f.ch.size()) {
+                    stack.push(f);
+                    stack.push(frame(f.ch.get(f.idx)));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static NullableFrame frame(Ast node) {
+        NullableFrame f = new NullableFrame();
+        f.node = node;
+        return f;
+    }
+
+    /** One node in the iterative nullable fold. */
+    private static final class NullableFrame {
+        Ast node;
+        boolean resumed;
+        List<Ast> ch;
+        int idx;
+    }
+
+    private static String rendered(Ast root) {
+        StringBuilder sb = new StringBuilder();
+        render(root, sb);
+        return sb.toString();
+    }
 
     /** Render a whole subtree with an explicit token stack: container
      *  {@code toString()} implementations must not descend through their
@@ -440,9 +571,7 @@ public abstract class Ast {
 
         @Override
         public String toString() {
-            StringBuilder sb = new StringBuilder();
-            render(this, sb);
-            return sb.toString();
+            return rendered(this);
         }
     }
 
@@ -455,9 +584,7 @@ public abstract class Ast {
 
         @Override
         public String toString() {
-            StringBuilder sb = new StringBuilder();
-            render(this, sb);
-            return sb.toString();
+            return rendered(this);
         }
     }
 
@@ -518,9 +645,7 @@ public abstract class Ast {
 
         @Override
         public String toString() {
-            StringBuilder sb = new StringBuilder();
-            render(this, sb);
-            return sb.toString();
+            return rendered(this);
         }
     }
 }

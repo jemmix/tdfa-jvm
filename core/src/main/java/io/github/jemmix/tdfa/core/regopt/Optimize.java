@@ -269,9 +269,7 @@ public final class Optimize {
         long[] spare = new long[w]; // next stored-row buffer; displaced rows recycle into it
         long[] propBuf = new long[w]; // propagateBackwardW result buffer (consumed immediately)
         while (head != tail) {
-            if (meter != null) {
-                meter.tick();
-            }
+            tick(meter);
             int bi = queue[head % queue.length];
             head++;
             queued.clear(bi);
@@ -282,9 +280,7 @@ public final class Optimize {
                 Cfg.Block s = cfg.blocks.get(si);
                 long[] in = propagateBackwardW(rows[si], s.ops, nr, meter, propBuf);
                 for (int k = 0; k < w; k++) {
-                    if (meter != null) {
-                        meter.tick();
-                    } // per (successor, word): the fixpoint's real unit
+                    tick(meter); // per (successor, word): the fixpoint's real unit
                     scratch[k] |= in[k];
                 }
                 any = true;
@@ -340,9 +336,7 @@ public final class Optimize {
         System.arraycopy(liveOut, 0, buf, 0, buf.length);
         long[] live = buf;
         for (int oi = ops.size() - 1; oi >= 0; oi--) {
-            if (meter != null) {
-                meter.tick();
-            }
+            tick(meter);
             Cfg.Op op = ops.get(oi);
             if (op.dst >= nr) {
                 continue;
@@ -552,9 +546,7 @@ public final class Optimize {
                 int vDst = Voi[op.dst];
                 // op.dst interferes with everything live (except itself and same-value regs).
                 for (int k = 0; k < nr; k++) {
-                    if (meter != null) {
-                        meter.tick();
-                    } // O(nOps*nr) marking scan
+                    tick(meter); // O(nOps*nr) marking scan
                     if (k != op.dst && live[k] && Voi[k] != vDst) {
                         I[op.dst][k] = true;
                         I[k][op.dst] = true;
@@ -608,9 +600,7 @@ public final class Optimize {
         // Phase 1: walk COPY ops; try to coalesce src+dst (working registers only).
         for (Cfg.Block b : cfg.blocks) {
             for (Cfg.Op op : b.ops) {
-                if (meter != null) {
-                    meter.tick();
-                } // per COPY op walked (+ class probes inside)
+                tick(meter); // per COPY op walked (+ class probes inside)
                 if (op.kind != Cfg.KIND_COPY) {
                     continue;
                 }
@@ -641,11 +631,7 @@ public final class Optimize {
                 } else if (x != y) {
                     // Both in classes; merge if possible (paper omits this case).
                     if (noInterfereCross(S.get(x), S.get(y), I)) {
-                        for (int m = S.get(y).nextSetBit(0); m >= 0; m = S.get(y).nextSetBit(m + 1)) {
-                            B[m] = x;
-                            S.get(x).set(m);
-                        }
-                        S.get(y).clear();
+                        absorb(B, S, x, y);
                     }
                 }
             }
@@ -657,18 +643,12 @@ public final class Optimize {
                 continue;
             }
             for (int j = i + 1; j < nw; j++) {
-                if (meter != null) {
-                    meter.tick();
-                } // O(n²) pair scan — keep it budget-visible
+                tick(meter); // O(n²) pair scan — keep it budget-visible
                 if (B[j] != j) {
                     continue;
                 }
                 if (noInterfereCross(S.get(i), S.get(j), I)) {
-                    for (int m = S.get(j).nextSetBit(0); m >= 0; m = S.get(j).nextSetBit(m + 1)) {
-                        B[m] = i;
-                        S.get(i).set(m);
-                    }
-                    S.get(j).clear();
+                    absorb(B, S, i, j);
                 }
             }
         }
@@ -681,9 +661,7 @@ public final class Optimize {
             }
             int assigned = -1;
             for (int j = 0; j < nw; j++) {
-                if (meter != null) {
-                    meter.tick();
-                } // O(nw²) worst-case placement scan
+                tick(meter); // O(nw²) worst-case placement scan
                 if (B[j] != j) {
                     continue;
                 }
@@ -720,6 +698,22 @@ public final class Optimize {
             V[f] = n++;
         }
         return V;
+    }
+
+    private static void tick(WorkMeter meter) {
+        if (meter != null) {
+            meter.tick();
+        }
+    }
+
+    /** Merge class {@code y} (the loser) into class {@code x}: every member
+     *  re-homes and joins x's set; y empties. */
+    private static void absorb(int[] B, List<BitSet> S, int x, int y) {
+        for (int m = S.get(y).nextSetBit(0); m >= 0; m = S.get(y).nextSetBit(m + 1)) {
+            B[m] = x;
+            S.get(x).set(m);
+        }
+        S.get(y).clear();
     }
 
     private static boolean noInterfere(BitSet cls, int j, boolean[][] I) {
@@ -780,9 +774,7 @@ public final class Optimize {
         // Dedup.
         for (int a = run.size() - 1; a >= 0; a--) {
             for (int b2 = a - 1; b2 >= 0; b2--) {
-                if (meter != null) {
-                    meter.tick();
-                } // O(run²) pair dedup
+                tick(meter); // O(run²) pair dedup
                 if (opsEqual(run.get(a), run.get(b2))) {
                     run.remove(a);
                     break;
@@ -843,9 +835,7 @@ public final class Optimize {
         while (remaining > 0) {
             boolean added = false;
             for (int i = 0; i < n; i++) {
-                if (meter != null) {
-                    meter.tick();
-                } // O(n²) re-scan per removal round
+                tick(meter); // O(n²) re-scan per removal round
                 if (removed[i]) {
                     continue;
                 }
