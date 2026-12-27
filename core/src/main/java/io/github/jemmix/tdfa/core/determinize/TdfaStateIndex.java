@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * State interning/dedup: signature probing (ProbeKey vs DfaStateKey),
+ * State interning/dedup: signature probing (ProbeKey vs SigKey),
  * class-signature canonicalization, register-bijection mapping (tryMap) and
  * addState. The {@code owner} back-reference carries the shared
  * determinization context (kernels, budgets, meter).
@@ -25,7 +25,7 @@ final class TdfaStateIndex {
     private final List<int[]> stateClassIds = new ArrayList<>();
     /**
      * Reusable lookup key for {@code stateIndex}: sig/hash reassigned per probe.
-     * Used ONLY for {@code get()} against the immutable stored {@link DfaStateKey}s —
+     * Used ONLY for {@code get()} against the immutable stored {@link SigKey}s —
      * never inserted — so single-threaded reassignment is safe. Saves the
      * ~2 KB sig-array + key allocation on every HIT (the dominant case on
      * large determinizations: ~1.4 M lookups on the 234 K-state bomb).
@@ -43,7 +43,7 @@ final class TdfaStateIndex {
     /**
      * Hash-consed state index: canonical signature → candidate bucket.
      */
-    Map<DfaStateKey, StateBucket> stateIndex = new HashMap<>();
+    Map<SigKey, StateBucket> stateIndex = new HashMap<>();
     /**
      * Shared per-addState "tag has history" bitsets: computed once for
      * the incoming closure, reused across all tryMap candidates of that
@@ -236,7 +236,7 @@ final class TdfaStateIndex {
     AddResult addState(List<Config> configs, int[] ops, List<Config> seed) {
         owner.meter.tick();
         fillKeySig(configs);
-        // ProbeKey vs DfaStateKey is the deliberate asymmetric probe
+        // ProbeKey vs SigKey is the deliberate asymmetric probe
         // pattern: get() invokes probe.equals(storedKey), which accepts
         // stored keys; ProbeKey is never stored. See ProbeKey.
         @SuppressWarnings("CollectionIncompatibleType")
@@ -283,37 +283,7 @@ final class TdfaStateIndex {
             // members instead of rescanning the whole bucket — the rescan
             // would dominate compile wall time on permutation-heavy
             // patterns (measured 78% in JFR).
-            if (owner.multi && owner.tags > 0) {
-                // Multi-valued compiles get an EXACT-dedup fast path before
-                // the bijection attempt: a canon-equal candidate whose
-                // register vector equals the incoming one is the same state,
-                // ops unchanged (exact register equality implies canon
-                // equality, so only this class can hit). tryMap then serves
-                // the renamed merges — the append ops rewrite like any other
-                // op (only dst), and mapped chains become the self-appends
-                // whose trivial cycles the paper's topological sort ignores;
-                // without the renaming a repeated group would mint a fresh
-                // register per iteration and never merge states at all.
-                int[] compatibles = candidates.byClass.get(canonHash);
-                if (compatibles != null) {
-                    for (int cand : compatibles) {
-                        if (exactRegs(configs, owner.kernels.get(cand))) {
-                            return new AddResult(cand, ops);
-                        }
-                    }
-                    // One bijection attempt on the class representative
-                    // (canon-equal members are interchangeable — see below).
-                    int cand = compatibles[0];
-                    int[] stored = stateClassIds.get(cand);
-                    if (stored != null && stored.length == canon.length
-                        && rangeEquals(canon, 0, canon.length, stored, 0, stored.length)) {
-                        int[] mapped = tryMap(configs, owner.kernels.get(cand), ops);
-                        if (mapped != null) {
-                            return new AddResult(cand, mapped);
-                        }
-                    }
-                }
-            } else if (owner.tags == 0) {
+            if (owner.tags == 0) {
                 for (int cand : candidates.members) {
                     int[] mapped = tryMap(configs, owner.kernels.get(cand), ops);
                     if (mapped != null) {
@@ -321,14 +291,42 @@ final class TdfaStateIndex {
                     }
                 }
             } else {
+                // Tagged buckets are further partitioned by CLASS SIGNATURE:
+                // each config's regs slice over history-free tags, canonically
+                // numbered by first appearance. A bijection can only exist when
+                // slice-equality aligns (slice_i == slice_j ⟺ oslice_i ==
+                // oslice_j for all i,j — otherwise the pair map is ill-defined
+                // or non-injective), so the attempt visits only class-compatible
+                // members instead of rescanning the whole bucket — the rescan
+                // would dominate compile wall time on permutation-heavy
+                // patterns (measured 78% in JFR).
                 int[] compatibles = candidates.byClass.get(canonHash);
-                if (compatibles != null && compatibles.length > 0) {
-                    // Canon-equal members are interchangeable: the bijection
-                    // succeeds by construction, and ops-rewrite coverage
-                    // depends only on the ATTEMPT's registers — so success
-                    // or failure (and the merged-into choice) is identical
-                    // for every member. One probe suffices; scanning all
-                    // canon-equal members is pure quadratic overhead.
+                if (compatibles != null) {
+                    if (owner.multi) {
+                        // Multi-valued compiles get an EXACT-dedup fast path
+                        // before the bijection attempt: a canon-equal candidate
+                        // whose register vector equals the incoming one is the
+                        // same state, ops unchanged (exact register equality
+                        // implies canon equality, so only this class can hit).
+                        // tryMap then serves the renamed merges — the append
+                        // ops rewrite like any other op (only dst), and mapped
+                        // chains become the self-appends whose trivial cycles
+                        // the paper's topological sort ignores; without the
+                        // renaming a repeated group would mint a fresh register
+                        // per iteration and never merge states at all.
+                        for (int cand : compatibles) {
+                            if (exactRegs(configs, owner.kernels.get(cand))) {
+                                return new AddResult(cand, ops);
+                            }
+                        }
+                    }
+                    // One bijection attempt on the class representative:
+                    // canon-equal members are interchangeable — the bijection
+                    // succeeds by construction, and the ops-rewrite coverage
+                    // (and a non-trivial prepend-copy cycle, conjugate under
+                    // canon-equal relabeling) depend only on the ATTEMPT's
+                    // registers, so success or failure is identical for every
+                    // member; scanning them all is pure quadratic overhead.
                     int cand = compatibles[0];
                     int[] stored = stateClassIds.get(cand);
                     if (stored != null && stored.length == canon.length
@@ -337,10 +335,6 @@ final class TdfaStateIndex {
                         if (mapped != null) {
                             return new AddResult(cand, mapped);
                         }
-                        // ops-rewrite failed (or the prepended copies form a
-                        // nontrivial cycle — conjugate under canon-equal
-                        // relabeling, so the outcome is still
-                        // member-independent): fall through to append a new state.
                     }
                 }
             }
@@ -351,27 +345,16 @@ final class TdfaStateIndex {
         owner.kernels.add(new TdfaCompiler.Kernel(configs));
         // Seeds are consumed ONLY by the Perl-mode stopOnAccept computation,
         // and only for ACCEPTING states (the state-table pass gates on
-        // anyAccept). Retaining them for all states costs ~22 M extra
-        // Config objects on a 234 K-state bounded-repeat determinization —
-        // a third of all live Configs — for zero readers. Null for the rest.
-        boolean isAccept = false;
-        for (Config c : configs) {
-            if (c.state == owner.nfa.accept) {
-                isAccept = true;
-                break;
-            }
-        }
+        // anyAccept); a compact state-id array is all it reads.
+        boolean isAccept = TdfaCompiler.firstAccept(configs, owner.nfa.accept) >= 0;
         if (!owner.longest && isAccept) {
-            if (owner.tags == 0) {
-                // tagless: consumers only read the seed STATES — pack them
-                int[] seedStates = new int[seed.size()];
-                for (int i = 0; i < seed.size(); i++) {
-                    seedStates[i] = seed.get(i).state;
-                }
-                owner.stateSeeds.add(seedStates);
-            } else {
-                owner.stateSeeds.add(seed);
+            // tagless or tagged alike: the stop-table consumer only reads
+            // the seed STATES
+            int[] seedStates = new int[seed.size()];
+            for (int i = 0; i < seed.size(); i++) {
+                seedStates[i] = seed.get(i).state;
             }
+            owner.stateSeeds.add(seedStates);
         } else {
             owner.stateSeeds.add(null);
         }
@@ -384,7 +367,7 @@ final class TdfaStateIndex {
             } else {
                 fresh.byClass.put(canonHash, new int[]{id});
             }
-            stateIndex.put(new DfaStateKey(Arrays.copyOf(probe.sig, probe.len)), fresh);
+            stateIndex.put(new SigKey(Arrays.copyOf(probe.sig, probe.len)), fresh);
         } else if (owner.tags == 0) {
             candidates.members = appendInt(candidates.members, id);
         } else {
@@ -446,15 +429,14 @@ final class TdfaStateIndex {
      * <p>Callers index closures by the ORDER-EXACT (state, l, emptyMask)
      * signature, so every candidate here already has the identical ordered
      * sequence — the element-wise state/l comparison is implied by
-     * DfaStateKey.equals. The tagless branch still checks element-wise
+     * SigKey.equals. The tagless branch still checks element-wise
      * states only because its callers may pass closures from unindexed
      * paths.
      */
     int[] tryMap(List<Config> newConfigs, TdfaCompiler.Kernel old, int[] ops) {
         List<Config> oldConfigs = old.boxed;
-        int[] oldPacked = old.packed;
         int size = newConfigs.size();
-        if (oldPacked != null ? oldPacked.length != size * 3 : oldConfigs.size() != size) {
+        if (old.size() != size) {
             return null;
         }
         // Tagless patterns: no registers exist, so the (empty) bijection is
@@ -466,8 +448,7 @@ final class TdfaStateIndex {
         // silently flip priorities.
         if (owner.tags == 0) {
             for (int i = 0; i < size; i++) {
-                int oldState = oldPacked != null ? oldPacked[i * 3] : oldConfigs.get(i).state;
-                if (newConfigs.get(i).state != oldState) {
+                if (newConfigs.get(i).state != old.stateAt(i)) {
                     return null;
                 }
             }
@@ -627,7 +608,7 @@ final class TdfaStateIndex {
     }
 
     /**
-     * Mutable lookup twin of {@link DfaStateKey}; equals() accepts stored keys.
+     * Mutable lookup twin of {@link SigKey}; equals() accepts stored keys.
      */
     private static final class ProbeKey {
         int[] sig;
@@ -636,10 +617,10 @@ final class TdfaStateIndex {
 
         @Override
         public boolean equals(Object o) {
-            if (!(o instanceof DfaStateKey)) {
+            if (!(o instanceof SigKey)) {
                 return false;
             }
-            DfaStateKey k = (DfaStateKey) o;
+            SigKey k = (SigKey) o;
             return k.sig.length == len && rangeEquals(sig, 0, len, k.sig, 0, len);
         }
 

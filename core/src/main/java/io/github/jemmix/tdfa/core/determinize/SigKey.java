@@ -3,7 +3,7 @@ package io.github.jemmix.tdfa.core.determinize;
 import java.util.Arrays;
 
 /**
- * int[] wrapper for HashMap keys with value equality (avoids storing Strings).
+ * int[] wrapper for HashMap keys with value equality.
  */
 final class SigKey {
     final int[] sig;

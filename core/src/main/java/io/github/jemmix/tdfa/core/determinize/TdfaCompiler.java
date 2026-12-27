@@ -52,6 +52,16 @@ final class TdfaCompiler {
     static final int MAX_GATE_NODES = 1 << 11;
     static final int TAG_POS = 1;
     /**
+     * Every assertion bit a kernel mask can carry but the scoped unix
+     * family (BEGIN/END/FINAL_END_UNIX) and {@link Tnfa#GRAPH_BOUNDARY}
+     * — the accept-mask intersection starts from all of it, the
+     * entry-mask intersection from the rest.
+     */
+    private static final int ALL_ASSERTIONS = Tnfa.BEGIN_TEXT | Tnfa.END_TEXT | Tnfa.WORD_BOUNDARY
+        | Tnfa.NO_WORD_BOUNDARY | Tnfa.ABS_BEGIN | Tnfa.ABS_END | Tnfa.FINAL_END | Tnfa.PREV_MATCH_END
+        | Tnfa.GRAPH_BOUNDARY | Tnfa.BEGIN_TEXT_UNIX | Tnfa.END_TEXT_UNIX | Tnfa.FINAL_END_UNIX;
+    private static final int UNIX_FAMILY = Tnfa.BEGIN_TEXT_UNIX | Tnfa.END_TEXT_UNIX | Tnfa.FINAL_END_UNIX;
+    /**
      * Hash-consed tag-history table backing Config.h/.l ids.
      */
     final HistTable hist = new HistTable();
@@ -359,33 +369,15 @@ final class TdfaCompiler {
      */
     final List<Kernel> kernels = new ArrayList<>();
     /**
-     * Seed configs (pre-closure) for each DFA state, used to compute per-state
-     * DFS order (stopOnAccept). Stored ONLY for accepting Perl-mode states:
-     * as {@code int[]} of states (arrival order) on tagless compiles, as
-     * {@code List<Config>} otherwise. Null for the rest — retaining seeds
+     * Seed states (pre-closure, arrival order) for each DFA state, used to
+     * compute per-state DFS order (stopOnAccept). Stored ONLY for accepting
+     * Perl-mode states. Null for the rest — retaining seeds
      * for all states costs ~22 M extra Config objects on a 234 K-state
      * bounded-repeat determinization and nothing reads them.
      */
-    final List<Object> stateSeeds = new ArrayList<>();
+    final List<int[]> stateSeeds = new ArrayList<>();
 
     final BitSet accept = new BitSet();
-    /** E7: accepting states whose accept configs carry a cutReject fork's
-     *  exit bit (the \X cluster's exits) — see computeStateTables. Flows to
-     *  the materializer's stateMeta bit 17. */
-    final BitSet cutRejectAccept = new BitSet();
-    /** E9: states with CONSUMED configs of a cutReject fork (the \X
-     *  cluster's body bits, outside the fork's entry zone) — the atom's
-     *  post-entry states. Flows to stateMeta bit 18; the flag probes
-     *  silence their end reads (java's \X is one node whose scan is capped
-     *  at the region end — it does not probe past it the way a real loop
-     *  does). */
-    final BitSet cutRejectInternal = new BitSet();
-    /** E7: states with CONSUMED cut-fork code points, no entry exemption
-     *  (a loop's next-iteration entry does not suppress it — the \X+
-     *  give-back states stay checked). Flows to stateMeta bit 19; the E7
-     *  boundary check pins itself to the atom's exit by requiring it
-     *  beside the accept mark (bit 17). */
-    final BitSet cutRejectConsumed = new BitSet();
     final BitSet processed = new BitSet();
     /**
      * Primary-phase states where some live context's pike cut deleted
@@ -632,8 +624,7 @@ final class TdfaCompiler {
                     again[t] = true;
                 }
                 for (int idx : epsOut[st]) {
-                    int role = nfa.epsForkRole[idx] - 1;
-                    if (role >= 0 && (role >>> 2) == f) {
+                    if (ownRole(idx, f)) {
                         continue; // the construct's boundary
                     }
                     int t = nfa.epsTo[idx];
@@ -702,13 +693,18 @@ final class TdfaCompiler {
      * MAX_GATE_REGION states are conservatively NOT gateable), then a
      * symbol edge (u→v) is cyclic iff v reaches u.
      */
+    private boolean ownRole(int epsIdx, int fork) {
+        int role = nfa.epsForkRole[epsIdx] - 1;
+        return role >= 0 && (role >>> 2) == fork;
+    }
+
     private boolean regionSymbolAcyclic(int fork) {
         // Roots: the targets of this fork's rank-0 edges.
         ArrayDeque<Integer> queue = new ArrayDeque<>();
         BitSet region = new BitSet();
         for (int e = 0; e < nfa.epsForkRole.length; e++) {
             int role = nfa.epsForkRole[e] - 1;
-            if (role >= 0 && (role >>> 2) == fork && (role & 3) == 0) {
+            if (ownRole(e, fork) && (role & 3) == 0) {
                 int t = nfa.epsTo[e];
                 if (!region.get(t)) {
                     region.set(t);
@@ -724,8 +720,7 @@ final class TdfaCompiler {
             int st = queue.pop();
             meter.tick();
             for (int idx : epsOut[st]) {
-                int role = nfa.epsForkRole[idx] - 1;
-                if (role >= 0 && (role >>> 2) == fork) {
+                if (ownRole(idx, fork)) {
                     continue; // the construct's boundary edge
                 }
                 if (nfa.epsEmptyMask[idx] != 0) {
@@ -765,8 +760,7 @@ final class TdfaCompiler {
         for (int s = region.nextSetBit(0); s >= 0; s = region.nextSetBit(s + 1)) {
             int si = id[s];
             for (int idx : epsOut[s]) {
-                int role = nfa.epsForkRole[idx] - 1;
-                if (role >= 0 && (role >>> 2) == fork) {
+                if (ownRole(idx, fork)) {
                     continue;
                 }
                 int t = nfa.epsTo[idx];
@@ -814,17 +808,6 @@ final class TdfaCompiler {
         return true;
     }
 
-    /** Whether any ε-edge of {@code nfa} is gated on {@link Tnfa#FINAL_END}
-     *  (see {@link #posFlagCells}). */
-    private static boolean usesFinalEnd(Tnfa nfa) {
-        for (int mask : nfa.epsEmptyMask) {
-            if ((mask & Tnfa.FINAL_END) != 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** The posFlagCells for a compile: the cell index is the posFlags VALUE,
      *  so the highest CONSULTED bit must be addressable — the bits are
      *  assigned in order (FINAL_END 64, PREV_MATCH_END 128, GRAPH_BOUNDARY
@@ -842,56 +825,6 @@ final class TdfaCompiler {
             }
         }
         return Math.max(64, Integer.highestOneBit(maxBit) << 1);
-    }
-
-    /** Whether any ε-edge is gated on the OTHER family — an explicit
-     *  {@code (?-d)} under a unix-default compile. */
-    private static boolean usesOtherFamily(Tnfa nfa) {
-        int family = Tnfa.BEGIN_TEXT_OTHER | Tnfa.END_TEXT_OTHER | Tnfa.FINAL_END_OTHER;
-        for (int mask : nfa.epsEmptyMask) {
-            if ((mask & family) != 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether any ε-edge is gated on the scoped {@code (?d)} unix bit
-     *  family (BEGIN/END/FINAL_END_UNIX). */
-    private static boolean usesUnixFamily(Tnfa nfa) {
-        int family = Tnfa.BEGIN_TEXT_UNIX | Tnfa.END_TEXT_UNIX | Tnfa.FINAL_END_UNIX;
-        for (int mask : nfa.epsEmptyMask) {
-            if ((mask & family) != 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether any ε-edge of {@code nfa} is gated on {@link Tnfa#GRAPH_BOUNDARY}
-     *  ({@code \b{g}} — the boundary's next-cluster scan is op-constant, so
-     *  the bit rides the cells like \G's base). */
-    private static boolean usesGraphBoundary(Tnfa nfa) {
-        for (int mask : nfa.epsEmptyMask) {
-            if ((mask & Tnfa.GRAPH_BOUNDARY) != 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether any ε-edge of {@code nfa} is gated on {@link Tnfa#PREV_MATCH_END}
-     *  ({@code \G} — the previous-match base; see {@link #posFlagCells}). The
-     *  bit's formula is {@code pos == base}, computable wherever the walk's
-     *  threaded bases are — so it rides the SAME cell machinery FINAL_END
-     *  does, one more dimension. */
-    private static boolean usesPrevEnd(Tnfa nfa) {
-        for (int mask : nfa.epsEmptyMask) {
-            if ((mask & Tnfa.PREV_MATCH_END) != 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -1001,19 +934,10 @@ final class TdfaCompiler {
         int[] baseline =
             firstPopLEpoch[to] == epochCtr && firstPopL[to] != HistTable.EMPTY_ID ? hist.content(firstPopL[to]) : null;
         for (int t : writes) {
-            if (t > 0 && surfaceTags[t] && (baseline == null || !mentionsTag(baseline, t))) {
+            if (t > 0 && surfaceTags[t] && (baseline == null || !TdfaFinalVariants.mentions(baseline, t))) {
                 recordCutPair(t, newMask);
             }
         }
-    }
-
-    private static boolean mentionsTag(int[] seq, int t) {
-        for (int v : seq) {
-            if (v == t) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void recordCutPair(int tag, int newMask) {
@@ -1279,8 +1203,8 @@ final class TdfaCompiler {
         int n = kernels.size();
         obs.stage(CompileObserver.Stage.DETERMINIZE, System.nanoTime() - tDet, n);
         return new DeterminizedDfa(n, builders, accept, tables.entryMask, tables.acceptMask, tables.stopOnAcceptMask,
-            posFlagCells, tables.pikeCutMatters, tables.cutRejectAccept, tables.cutRejectInternal,
-            tables.cutRejectConsumed, nextReg, wholeComplete, gateSeeds, gateRows, gateRowOff, gateRowCount, gateDone);
+            posFlagCells, tables.pikeCutMatters, tables.cutRejectMarks, tables.anyCutRejectInternal, nextReg,
+            wholeComplete, gateSeeds, gateRows, gateRowOff, gateRowCount, gateDone);
     }
 
     /**
@@ -1345,17 +1269,7 @@ final class TdfaCompiler {
             // `a*b*+a` on "ab" answers [0,1) through exactly that drop,
             // and `a++`'s kernels never gate). The gate restores the kill
             // the suspension removed — with java's exact timing.
-            boolean composition = false;
-            for (int i = 0; i < k.size() && !composition; i++) {
-                int fa = k.forkAt(i);
-                for (int f = 0; f < possessiveForks && fa != 0; f++, fa >>>= 2) {
-                    if ((fa & 3) == 3) {
-                        composition = true;
-                        break;
-                    }
-                }
-            }
-            if (!composition) {
+            if (!loopComposition(k)) {
                 continue;
             }
             int fork = -1;
@@ -1472,16 +1386,6 @@ final class TdfaCompiler {
         }
     }
 
-    /**
-     * Intern one lookahead node: ε-close the configs in sub-simulation mode
-     * ({@code simFork} — the closure skips the fork's boundary edges and
-     * records its ITERATE crossing as completion) and register the closure
-     * output. Called with {@code simFork >= 0} from the seed path (the
-     * closure runs INSIDE this method); the BFS's child path passes the
-     * already-closed list with {@code simFork = -1} (the closure ran in
-     * the driver, which read {@link #simCompleted} itself — passed as
-     * {@code completed}).
-     */
     /** An ε-closure's output plus whether it crossed the sub-simulation's
      *  completion edge (see {@link #epsilonOf}). */
     private static final class ClosureOutcome {
@@ -1723,7 +1627,6 @@ final class TdfaCompiler {
             for (int ci = 0; ci < nCtx; ci++) {
                 LiveContext ctx = ctxs.get(ci);
                 int[] res = new int[activeSetCount];
-                Arrays.fill(res, 0);
                 setResU[ci] = res;
                 TdfaStateIndex.AddResult[] perSet = new TdfaStateIndex.AddResult[activeSetCount];
                 boolean[] done = new boolean[activeSetCount];
@@ -1790,18 +1693,23 @@ final class TdfaCompiler {
         }
         for (int bi = 0; bi < cellCount; bi++) {
             meter.tick();
-            int rangeLo = breakpoints[bi];
-            int rangeHi = breakpoints[bi + 1] - 1;
-            int setId = activeSetId[bi];
-            for (int ci = 0; ci < nCtx; ci++) {
-                if (setResU[ci][setId] != -1) {
-                    continue;
-                }
-                for (int cj = ci + 1; cj < nCtx; cj++) {
-                    if (setResU[cj][setId] > 0) {
-                        addWhole(sid, rangeLo, rangeHi, -1, null, ctxs.get(ci).orMask);
-                        break;
-                    }
+            wholeDeadMarkers(sid, ctxs, setResU, bi);
+        }
+    }
+
+    /** The whole-relation DEAD markers of one breakpoint cell (see
+     *  {@link #emitWholeDeadMarkers}). */
+    private void wholeDeadMarkers(int sid, List<LiveContext> ctxs, int[][] setResU, int bi) {
+        int nCtx = ctxs.size();
+        int setId = activeSetId[bi];
+        for (int ci = 0; ci < nCtx; ci++) {
+            if (setResU[ci][setId] != -1) {
+                continue;
+            }
+            for (int cj = ci + 1; cj < nCtx; cj++) {
+                if (setResU[cj][setId] > 0) {
+                    addWhole(sid, breakpoints[bi], breakpoints[bi + 1] - 1, -1, null, ctxs.get(ci).orMask);
+                    break;
                 }
             }
         }
@@ -1936,12 +1844,9 @@ final class TdfaCompiler {
         for (int ci = 0; ci < nCtx; ci++) {
             LiveContext ctx = ctxs.get(ci);
             int[] setRes = new int[activeSetCount];
-            Arrays.fill(setRes, 0);
             ctxSetRes[ci] = setRes;
-            int[] setResU = null;
+            int[] setResU = whole ? new int[activeSetCount] : null;
             if (whole) {
-                setResU = ctxSetResU[ci] != null ? ctxSetResU[ci] : new int[activeSetCount];
-                Arrays.fill(setResU, 0);
                 ctxSetResU[ci] = setResU;
             }
             TdfaStateIndex.AddResult[] perSet = new TdfaStateIndex.AddResult[activeSetCount];
@@ -1974,7 +1879,7 @@ final class TdfaCompiler {
                     if (perSetU != null) {
                         TdfaStateIndex.AddResult arU = perSetU[setId];
                         if (arU != null) {
-                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, flW);
+                            addWhole(sid, rangeLo, rangeHi, arU, ctx.orMask, flW);
                         }
                     }
                     continue;
@@ -1988,12 +1893,10 @@ final class TdfaCompiler {
                         // Cut context with a dead PRUNED step: the residue
                         // may still step — a live whole entry where the
                         // pruned relation is dead.
-                        TdfaStateIndex.AddResult arU = wholeSideStep(sid, ctx, rangeActiveEdges[bi]);
+                        TdfaStateIndex.AddResult arU;
+                        arU = wholeEntry(sid, ctx, rangeActiveEdges[bi], null, rangeLo, rangeHi, flW);
                         perSetU[setId] = arU;
                         setResU[setId] = arU == null ? -1 : arU.targetId;
-                        if (arU != null) {
-                            addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, flW);
-                        }
                     }
                     continue;
                 }
@@ -2018,12 +1921,10 @@ final class TdfaCompiler {
                 perSet[setId] = ar;
                 setRes[setId] = ar.targetId;
                 if (perSetU != null) {
-                    TdfaStateIndex.AddResult arU = ctx.cut ? wholeSideStep(sid, ctx, rangeActiveEdges[bi]) : ar;
+                    TdfaStateIndex.AddResult arU =
+                        wholeEntry(sid, ctx, rangeActiveEdges[bi], ar, rangeLo, rangeHi, flW);
                     perSetU[setId] = arU;
                     setResU[setId] = arU == null ? -1 : arU.targetId;
-                    if (arU != null) {
-                        addWhole(sid, rangeLo, rangeHi, arU.targetId, arU.ops, ctx.orMask, flW);
-                    }
                 }
             }
         }
@@ -2087,6 +1988,21 @@ final class TdfaCompiler {
 
     private boolean addWhole(int sid, int lo, int hi, int target, int[] ops, int requiredMask) {
         return addWhole(sid, lo, hi, target, ops, requiredMask, (byte) 0);
+    }
+
+    private boolean addWhole(int sid, int lo, int hi, TdfaStateIndex.AddResult ar, int requiredMask, byte flags) {
+        return addWhole(sid, lo, hi, ar.targetId, ar.ops, requiredMask, flags);
+    }
+
+    /** The whole-side entry for one cell: the uncut step (or the pruned
+     *  result for an uncut context), recorded when it lives; null when dead. */
+    private TdfaStateIndex.AddResult wholeEntry(int sid, LiveContext ctx, long[] edges, TdfaStateIndex.AddResult pruned,
+        int lo, int hi, byte flags) {
+        TdfaStateIndex.AddResult arU = ctx.cut ? wholeSideStep(sid, ctx, edges) : pruned;
+        if (arU != null) {
+            addWhole(sid, lo, hi, arU, ctx.orMask, flags);
+        }
+        return arU;
     }
 
     /**
@@ -2222,17 +2138,7 @@ final class TdfaCompiler {
             }
             // whole relation: same rule over the uncut liveness matrix
             if (ctxSetResU != null && !wholeAbandoned && builders.get(sid).wholeRanges != null) {
-                for (int ci = 0; ci < nCtx; ci++) {
-                    if (ctxSetResU[ci][setId] != -1) {
-                        continue;
-                    }
-                    for (int cj = ci + 1; cj < nCtx; cj++) {
-                        if (ctxSetResU[cj][setId] > 0) {
-                            addWhole(sid, rangeLo, rangeHi, -1, null, ctxs.get(ci).orMask);
-                            break;
-                        }
-                    }
-                }
+                wholeDeadMarkers(sid, ctxs, ctxSetResU, bi);
             }
         }
     }
@@ -2253,7 +2159,18 @@ final class TdfaCompiler {
         // the accepting state (see the per-state loop). E9: the BODY bits
         // (2f) — a config carrying one OUTSIDE its fork's entry zone has
         // CONSUMED cluster code points; the state is marked so the flag
-        // probes can silence the atom's end reads.
+        // probes can silence the atom's end reads. The marks land in
+        // cutRejectMarks directly as their stateMeta bits: 17 = an accepting
+        // state whose accept configs carry a cutReject fork's EXIT bit (the
+        // \X cluster's exits — the runner rejects such an accept at a
+        // region-end cut when the cluster continues into the cut code
+        // point); 18 = CONSUMED configs, the atom's post-entry states (the
+        // flag probes silence their end reads: java's \X is one node whose
+        // scan is capped at the region end, unlike a real loop like a*);
+        // 19 = CONSUMED with no entry exemption (a loop's next-iteration
+        // entry does not suppress it, so the \X+ give-back states stay
+        // checked — the E7 boundary check requires it beside the accept
+        // mark to pin itself to the atom's exit).
         int cutRejectExitBits = 0;
         int cutRejectBodyBits = 0;
         for (int f = 0; f < possessiveForks && f < 16; f++) {
@@ -2264,6 +2181,8 @@ final class TdfaCompiler {
         }
         int[] stateEntryMask = new int[n];
         int[] stateAcceptMask = new int[n];
+        int[] cutRejectMarks = new int[n];
+        boolean anyCutRejectInternal = false;
         // int[state * posFlagCells + posFlags] encodes 0 (stop) or NEVER_STOP
         // (don't stop); posFlagCells = 2^position-flag bits (BEGIN/END_TEXT,
         // WORD/NO_WORD, ABS_BEGIN/ABS_END, and FINAL_END for axis-unset plain-$
@@ -2283,15 +2202,12 @@ final class TdfaCompiler {
         for (int s = 0; s < n; s++) {
             Kernel k = kernels.get(s);
             int cnt = k.size();
-            int entryIntersect = Tnfa.BEGIN_TEXT | Tnfa.END_TEXT | Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY
-                | Tnfa.ABS_BEGIN | Tnfa.ABS_END | Tnfa.FINAL_END | Tnfa.PREV_MATCH_END;
+            int entryIntersect = ALL_ASSERTIONS & ~UNIX_FAMILY;
             for (int i = 0; i < cnt; i++) {
                 entryIntersect &= k.maskAt(i);
             }
             stateEntryMask[s] = entryIntersect;
-            int acceptIntersect = Tnfa.BEGIN_TEXT | Tnfa.END_TEXT | Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY
-                | Tnfa.ABS_BEGIN | Tnfa.ABS_END | Tnfa.FINAL_END | Tnfa.PREV_MATCH_END | Tnfa.GRAPH_BOUNDARY
-                | Tnfa.BEGIN_TEXT_UNIX | Tnfa.END_TEXT_UNIX | Tnfa.FINAL_END_UNIX;
+            int acceptIntersect = ALL_ASSERTIONS | Tnfa.GRAPH_BOUNDARY;
             boolean anyAccept = false;
             for (int i = 0; i < cnt; i++) {
                 if (k.stateAt(i) == nfa.accept) {
@@ -2309,7 +2225,7 @@ final class TdfaCompiler {
                 // stateMeta bit 17 through the whole artifact chain.
                 for (int i = 0; i < cnt; i++) {
                     if (k.stateAt(i) == nfa.accept && (k.forkAt(i) & cutRejectExitBits) != 0) {
-                        cutRejectAccept.set(s);
+                        cutRejectMarks[s] |= 1 << 17;
                         break;
                     }
                 }
@@ -2366,14 +2282,15 @@ final class TdfaCompiler {
                     // DOWNSTREAM accepts (the fork's exit bit rides the
                     // continuation), and checking those validates the
                     // pattern's END instead of the atom's exit.
-                    cutRejectConsumed.set(s);
+                    cutRejectMarks[s] |= 1 << 19;
                 }
                 if (consumed && !anyUngatedEntry) {
-                    cutRejectInternal.set(s);
+                    cutRejectMarks[s] |= 1 << 18;
+                    anyCutRejectInternal = true;
                 }
             }
             if (!longest && anyAccept) {
-                Object seed = stateSeeds.get(s);
+                int[] seed = stateSeeds.get(s);
                 if (debug) {
                     System.err.println("[stop] state " + s + " cnt=" + cnt);
                     for (int i = 0; i < cnt; i++) {
@@ -2390,8 +2307,8 @@ final class TdfaCompiler {
                 }
             }
         }
-        return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters, cutRejectAccept,
-            cutRejectInternal, cutRejectConsumed);
+        return new StateTables(stateEntryMask, stateAcceptMask, stateStopOnAcceptMask, pikeCutMatters, cutRejectMarks,
+            anyCutRejectInternal);
     }
 
     /**
@@ -2412,14 +2329,11 @@ final class TdfaCompiler {
      * the .-branch outranks the skip-exit MATCH and we extend; at pos 1
      * (EOF), $ holds, the $-loop-back MATCH outranks . and we stop.
      */
-    @SuppressWarnings("unchecked")
-    private int[] stopRowFor(Object seed, Kernel k) {
+    private int[] stopRowFor(int[] seed, Kernel k) {
         int[] row = new int[posFlagCells];
         int cnt = k.size();
         for (int M = 0; M < posFlagCells; M++) {
-            // seed is int[] (tagless) or List<Config> (tagged) — see stateSeeds
-            int[] perStateOrder = seed instanceof int[] ? computePerStateOrder((int[]) seed, M)
-                : computePerStateOrder((List<Config>) seed, M);
+            int[] perStateOrder = computePerStateOrder(seed, M);
             int acceptOrder = perStateOrder[nfa.accept];
             if (acceptOrder == -1) {
                 row[M] = NEVER_STOP;
@@ -2534,11 +2448,8 @@ final class TdfaCompiler {
                     System.err.println("  [finals] state " + s + " ops=" + Arrays.toString(sb.finalOpsArr)
                         + (sb.finalOpsVariants != null ? " variants=" + Arrays.deepToString(sb.finalOpsVariants) : ""));
                 }
-                variants.computeFinalVariants(sb, k.boxed, cutPairs);
-            } else {
-                sb.finalOpsArr = null;
-                variants.computeFinalVariantsPacked(sb, k.packed);
             }
+            variants.computeFinalVariants(sb, k, cutPairs);
         }
     }
 
@@ -2862,19 +2773,7 @@ final class TdfaCompiler {
      * or -1 for unreachable states (incl. states only reachable via
      * assertion edges whose requirements aren't in posMask).
      */
-    int[] computePerStateOrder(int[] seedStates, int posMask) {
-        return computePerStateOrderDfs(seedStates, posMask);
-    }
-
-    int[] computePerStateOrder(List<Config> seed, int posMask) {
-        int[] seedStates = new int[seed.size()];
-        for (int i = 0; i < seed.size(); i++) {
-            seedStates[i] = seed.get(i).state;
-        }
-        return computePerStateOrderDfs(seedStates, posMask);
-    }
-
-    private int[] computePerStateOrderDfs(int[] seedStates, int posMask) {
+    private int[] computePerStateOrder(int[] seedStates, int posMask) {
         if (psoOrder == null || psoOrder.length < nfa.stateCount) {
             psoOrder = new int[nfa.stateCount];
             psoVisited = new boolean[nfa.stateCount];
@@ -2919,6 +2818,41 @@ final class TdfaCompiler {
             }
         }
         return order;
+    }
+
+    /**
+     * Whether the kernel (boxed or packed) has a config carrying BOTH bits
+     * of some fork — a re-entry OR (the kernel-split landing) a plain
+     * greedy loop's ENTER-stamped EXIT path: the backtrack point. The
+     * step's give-back is suspended there (see {@link #stepOnSymbol}), and
+     * only such kernels can race an exit to an accept (see
+     * {@link #buildExitGates}).
+     */
+    private boolean loopComposition(Kernel k) {
+        for (int i = 0; i < k.size(); i++) {
+            int fa = k.forkAt(i);
+            for (int f = 0; f < possessiveForks && fa != 0; f++, fa >>>= 2) {
+                if ((fa & 3) == 3) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean loopComposition(List<Config> configs) {
+        if (possessiveForks == 0) {
+            return false;
+        }
+        for (Config c : configs) {
+            int fa = c.forkArr;
+            for (int f = 0; f < possessiveForks && fa != 0; f++, fa >>>= 2) {
+                if ((fa & 3) == 3) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -2981,22 +2915,7 @@ final class TdfaCompiler {
         // fallback. The possessive wraps' exit chains stay exit-only (no
         // ENTER stamp) and keep the give-back; the truncated-exit paths
         // (no loop, no stamp) die to it as before.
-        boolean loopComposition = false;
-        if (possessiveForks > 0) {
-            for (Config c : configs) {
-                int fa = c.forkArr;
-                for (int f = 0; f < possessiveForks && fa != 0; f++, fa >>>= 2) {
-                    if ((fa & 3) == 3) {
-                        loopComposition = true;
-                        break;
-                    }
-                }
-                if (loopComposition) {
-                    break;
-                }
-            }
-        }
-        int fired = possessiveForks > 0 && (simFork >= 0 || !loopComposition) ? 0 : -1;
+        int fired = possessiveForks > 0 && (simFork >= 0 || !loopComposition(configs)) ? 0 : -1;
         for (int ci = 0; ci < configs.size(); ci++) {
             if (suppress && ci > firstAcceptIdx) {
                 continue; // pike-cut: lower-priority paths past the first live accept
@@ -3265,36 +3184,32 @@ final class TdfaCompiler {
                 progress = true;
             }
         }
+        boolean nontrivialCycle = false;
         if (remaining > 0) {
             // Cycle remainder: only lone trivial self-units (a self-copy,
             // or a chain whose own dst is its src) may remain; anything
             // else is a cross-unit cycle — reject.
-            boolean nontrivial = false;
             for (int u = 0; u < units; u++) {
                 if (emitted[u]) {
                     continue;
                 }
                 if (uEnd[u] - uStart[u] != 1) {
-                    nontrivial = true; // a whole chain cannot be a self-unit
+                    nontrivialCycle = true; // a whole chain cannot be a self-unit
                 } else {
                     int[] op = ops.get(uStart[u]);
                     if (op[0] == OP_COPY && op[1] != op[2]) {
-                        nontrivial = true;
+                        nontrivialCycle = true;
                     }
                 }
                 for (int k = uStart[u]; k < uEnd[u]; k++) {
                     out[w++] = ops.get(k);
                 }
             }
-            for (int i = 0; i < n; i++) {
-                ops.set(i, out[i]);
-            }
-            return !nontrivial;
         }
         for (int i = 0; i < n; i++) {
             ops.set(i, out[i]);
         }
-        return true;
+        return !nontrivialCycle;
     }
 
     /**
@@ -3468,7 +3383,7 @@ final class TdfaCompiler {
     /**
      * Index of the first accept config in the list, or -1.
      */
-    private static int firstAccept(List<Config> live, int accept) {
+    static int firstAccept(List<Config> live, int accept) {
         for (int i = 0; i < live.size(); i++) {
             if (live.get(i).state == accept) {
                 return i;
@@ -3486,26 +3401,21 @@ final class TdfaCompiler {
         final int[] acceptMask;
         final int[] stopOnAcceptMask;
         final boolean pikeCutMatters;
-        /** E7: accepting states marked cut-reject (the \X cluster's exit
-         *  accepts) — indexed by state id. */
-        final BitSet cutRejectAccept;
-        /** E9: states with CONSUMED configs of a cutReject fork (the \X
-         *  cluster's body bits outside the entry zone) — the atom's
-         *  post-entry states; the flag probes silence their end reads. */
-        final BitSet cutRejectInternal;
-        /** E7: states with CONSUMED cut-fork code points, no entry
-         *  exemption — the boundary check's exit pin (bit 19). */
-        final BitSet cutRejectConsumed;
+        /** [state] → the E7/E9 cut-reject marks, as their stateMeta bits
+         *  (17/18/19; see computeStateTables). */
+        final int[] cutRejectMarks;
+        /** Whether any state carries bit 18 (allocates the E9 silencing
+         *  tables downstream). */
+        final boolean anyCutRejectInternal;
 
         StateTables(int[] entryMask, int[] acceptMask, int[] stopOnAcceptMask, boolean pikeCutMatters,
-            BitSet cutRejectAccept, BitSet cutRejectInternal, BitSet cutRejectConsumed) {
+            int[] cutRejectMarks, boolean anyCutRejectInternal) {
             this.entryMask = entryMask;
             this.acceptMask = acceptMask;
             this.stopOnAcceptMask = stopOnAcceptMask;
             this.pikeCutMatters = pikeCutMatters;
-            this.cutRejectAccept = cutRejectAccept;
-            this.cutRejectInternal = cutRejectInternal;
-            this.cutRejectConsumed = cutRejectConsumed;
+            this.cutRejectMarks = cutRejectMarks;
+            this.anyCutRejectInternal = anyCutRejectInternal;
         }
     }
 }
