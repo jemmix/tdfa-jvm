@@ -1,6 +1,5 @@
 package io.github.jemmix.tdfa.bench;
 
-import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -17,7 +16,7 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Anchored short-input matches() head-to-head vs SafeRE: same shapes as
@@ -47,48 +46,19 @@ public class SafeReAnchoredBench {
         public String regexSlug;
 
         public String in;
-        Function<? super String, Boolean> matches;
+        Predicate<String> matches;
 
         @Setup(Level.Trial)
         public void setUp() {
-            String regex = switch (regexSlug) {
-                case "alt" -> "(a|b)*c";
-                case "two" -> "(\\w+)\\s+(\\w+)";
-                case "ip" -> "(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)";
-                case "lit" -> "abc";
-                case "redos" -> "(a+)+b";
-                default -> throw new UnsupportedOperationException("unknown regexSlug: " + regexSlug);
-            };
-
-            in = switch (regexSlug) {
-                case "alt" -> "aabbc";
-                case "two" -> "hello world";
-                case "ip" -> "192.168.1.1";
-                case "lit" -> "abc";
-                case "redos" -> "aaaaaaaaaaaaaaaaaaaac";
-                default -> throw new UnsupportedOperationException("unknown regexSlug: " + regexSlug);
-            };
-
-            switch (engine) {
-                case "jur" -> {
-                    var pattern = java.util.regex.Pattern.compile(regex);
-                    matches = s -> pattern.matcher(s).matches();
-                }
-                case "re2j" -> {
-                    var pattern = com.google.re2j.Pattern.compile(regex);
-                    matches = s -> pattern.matcher(s).matches();
-                }
-                case "safere" -> {
-                    var pattern = org.safere.Pattern.compile(regex);
-                    matches = s -> pattern.matcher(s).matches();
-                }
-                case "vm" -> matches = io.github.jemmix.tdfa.Pattern.compile(regex, 0, TdfaRunner::new)::matches;
-                case "asm" -> matches = io.github.jemmix.tdfa.Pattern.compile(regex)::matches;
-                default -> throw new UnsupportedOperationException("unknown engine: " + engine);
+            Engines.Case c = Engines.MATCH.get(regexSlug);
+            if (c == null) {
+                throw new UnsupportedOperationException("unknown regexSlug: " + regexSlug);
             }
+            in = c.input();
+            matches = Engines.matches(engine, c.regex());
 
             boolean expect = "redos".equals(regexSlug) ? false : true;
-            if (matches.apply(in) != expect) {
+            if (matches.test(in) != expect) {
                 throw new IllegalStateException("presence mismatch for " + engine + "/" + regexSlug);
             }
         }
@@ -97,7 +67,7 @@ public class SafeReAnchoredBench {
     @Benchmark
     public void bench(BenchState bs, Blackhole bh) {
         for (int i = 0; i < ITERS; i++) {
-            bh.consume(bs.matches.apply(bs.in));
+            bh.consume(bs.matches.test(bs.in));
         }
     }
 }

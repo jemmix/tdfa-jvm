@@ -1,8 +1,5 @@
 package io.github.jemmix.tdfa.bench;
 
-import com.datadoghq.reggie.Reggie;
-import io.github.jemmix.tdfa.Pattern;
-import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -19,7 +16,7 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Tight-loop short-input benchmark. Uses @OperationsPerInvocation(10_000) so JMH reports
@@ -46,49 +43,23 @@ public class ParameterizedShortInputBench {
         public String regexSlug;
 
         public String in;
-        public Function<? super String, Boolean> matches;
+        public Predicate<String> matches;
 
         @Setup(Level.Trial)
         public void setUp() {
-            String regex = switch (regexSlug) {
-                case "alt" -> "(a|b)*c";
-                case "two" -> "(\\w+)\\s+(\\w+)";
-                case "ip" -> "(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)";
-                case "lit" -> "abc";
-                case "redos" -> "(a+)+b";
-                default -> throw new UnsupportedOperationException("unknown regexSlug: " + regexSlug);
-            };
-
-            in = switch (regexSlug) {
-                case "alt" -> "aabbc";
-                case "two" -> "hello world";
-                case "ip" -> "192.168.1.1";
-                case "lit" -> "abc";
-                case "redos" -> "aaaaaaaaaaaaaaaaaaaac";
-                default -> throw new UnsupportedOperationException("unknown regexSlug: " + regexSlug);
-            };
-
-            switch (engine) {
-                case "tdfa" -> matches = Pattern.compile(regex, 0, TdfaRunner::new)::matches;
-                case "asmc" -> matches = Pattern.compile(regex)::matches;
-                case "jur" -> {
-                    var pattern = java.util.regex.Pattern.compile(regex);
-                    matches = s -> pattern.matcher(s).matches();
-                }
-                case "re2j" -> {
-                    var pattern = com.google.re2j.Pattern.compile(regex);
-                    matches = s -> pattern.matcher(s).matches();
-                }
-                case "reggie" -> matches = Reggie.compile(regex)::matches;
-                default -> throw new UnsupportedOperationException("unknown engine: " + engine);
+            Engines.Case c = Engines.MATCH.get(regexSlug);
+            if (c == null) {
+                throw new UnsupportedOperationException("unknown regexSlug: " + regexSlug);
             }
+            in = c.input();
+            matches = Engines.matches(engine, c.regex());
         }
     }
 
     @Benchmark
     public void bench(BenchState bs, Blackhole bh) {
         for (int i = 0; i < ITERS; i++) {
-            bh.consume(bs.matches.apply(bs.in));
+            bh.consume(bs.matches.test(bs.in));
         }
     }
 }

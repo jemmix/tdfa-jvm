@@ -1,6 +1,5 @@
 package io.github.jemmix.tdfa.bench;
 
-import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -17,6 +16,7 @@ import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.ToIntFunction;
+import java.util.regex.Pattern;
 
 /**
  * Find-all WITH capture consumption — the log-extraction idiom
@@ -59,65 +59,8 @@ public class SafeReCaptureScanBench {
                 case "ruCaps" -> "([а-яА-ЯёЁ]{4,})";
                 default -> throw new UnsupportedOperationException(slug);
             };
-            switch (engine) {
-                case "jur" -> {
-                    var p = java.util.regex.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n += m.group(1).length();
-                        }
-                        return n;
-                    };
-                }
-                case "re2j" -> {
-                    var p = com.google.re2j.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n += m.group(1).length();
-                        }
-                        return n;
-                    };
-                }
-                case "safere" -> {
-                    var p = org.safere.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n += m.group(1).length();
-                        }
-                        return n;
-                    };
-                }
-                case "vm" -> {
-                    var p = io.github.jemmix.tdfa.Pattern.compile(regex, 0, TdfaRunner::new);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n += m.group(1).length();
-                        }
-                        return n;
-                    };
-                }
-                case "asm" -> {
-                    var p = io.github.jemmix.tdfa.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n += m.group(1).length();
-                        }
-                        return n;
-                    };
-                }
-                default -> throw new UnsupportedOperationException(engine);
-            }
-            var oracle = java.util.regex.Pattern.compile(regex).matcher(input);
+            scan = Engines.captureSum(engine, regex);
+            var oracle = Pattern.compile(regex).matcher(input);
             int expected = 0;
             while (oracle.find()) {
                 expected += oracle.group(1).length();
