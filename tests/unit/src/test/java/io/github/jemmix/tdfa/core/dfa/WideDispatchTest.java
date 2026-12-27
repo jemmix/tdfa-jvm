@@ -1,6 +1,6 @@
 package io.github.jemmix.tdfa.core.dfa;
 
-import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
+import io.github.jemmix.tdfa.OracleKit;
 import io.github.jemmix.tdfa.core.budget.Budgets;
 import io.github.jemmix.tdfa.core.budget.WorkMeter;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
@@ -32,10 +32,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WideDispatchTest {
 
     private static Tdfa compileTdfa(String pattern) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa = Tnfa.compile(pattern, false, false, false, Semantics.of(), UnicodeProviders.get(),
-            CompileObserver.NONE, ledger);
-        return Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
+        return OracleKit.compile(pattern);
+    }
+
+    private static String span(MatchResult m) {
+        return m == null ? "none" : m.start(0) + ".." + m.end(0);
     }
 
     /** The reference resolution: the entry containing cp over the state's
@@ -95,7 +96,7 @@ class WideDispatchTest {
     }
 
     private static void assertIndexAgrees(String pattern) {
-        Tdfa tdfa = compileTdfa(pattern);
+        Tdfa tdfa = OracleKit.compile(pattern);
         boolean disjoint = RunnerTables.checkRangesDisjoint(tdfa);
         WideDispatch wd = WideDispatch.build(tdfa, disjoint);
         if (wd == null) {
@@ -137,7 +138,7 @@ class WideDispatchTest {
     @Test
     void narrowClassesHaveNoIndex() {
         for (String p : new String[]{"[a-z]+qrst", "(a|b)*cde", "[а-яА-ЯёЁ]{4,}", "abc"}) {
-            Tdfa tdfa = compileTdfa(p);
+            Tdfa tdfa = OracleKit.compile(p);
             assertThat(WideDispatch.build(tdfa, RunnerTables.checkRangesDisjoint(tdfa))).as("%s", p).isNull();
         }
     }
@@ -249,30 +250,22 @@ class WideDispatchTest {
             "مرحبا بالعالم 123", "0123456789", "Ματανη εξ αλφα", "ab\u0301cd é",
             "\uD835\uDD04\uD835\uDD05 数学与字母 mixed \uD83D\uDE00 text", ""};
         for (String p : patterns) {
-            Tdfa tdfa = compileTdfa(p);
-            RegexEngine vm = new TdfaRunner(tdfa);
-            RegexEngine asm = TdfaAsmBackend.generate(tdfa);
+            Tdfa tdfa = OracleKit.compile(p);
+            RegexEngine vm = OracleKit.vm(tdfa);
+            RegexEngine asm = OracleKit.asm(tdfa);
             Pattern oracle = Pattern.compile(p);
             for (String in : inputs) {
                 for (int from = 0; from <= in.length(); from++) {
+                    int at = from; // the lambda below needs an effectively final start
                     String ctx = p + " [" + from + "..] over " + in.length() + " units";
                     Matcher om = oracle.matcher(in).region(from, in.length());
                     String expected = om.find() ? om.start() + ".." + om.end() : "none";
                     MatchResult m = vm.match(in, from, null);
-                    assertThat(m == null ? "none" : m.start(0) + ".." + m.end(0)).as("vm %s", ctx).isEqualTo(expected);
-                    MatchResult am = asm.match(in, from, null);
-                    assertThat(am == null ? "none" : am.start(0) + ".." + am.end(0)).as("asm %s", ctx)
-                        .isEqualTo(expected);
+                    assertThat(span(m)).as("vm %s", ctx).isEqualTo(expected);
+                    assertThat(span(asm.match(in, from, null))).as("asm %s", ctx).isEqualTo(expected);
                     for (TdfaRunner.Strategy f : new TdfaRunner.Strategy[]{TdfaRunner.Strategy.ORIGIN_SIM,
                         TdfaRunner.Strategy.RAW_SCAN}) {
-                        String forced;
-                        try {
-                            TdfaRunner.setForcedStrategy(f);
-                            MatchResult fm = vm.match(in, from, null);
-                            forced = fm == null ? "none" : fm.start(0) + ".." + fm.end(0);
-                        } finally {
-                            TdfaRunner.setForcedStrategy(null);
-                        }
+                        String forced = OracleKit.forced(f, () -> span(vm.match(in, at, null)));
                         assertThat(forced).as("forced %s %s", f, ctx).isEqualTo(expected);
                     }
                 }
@@ -301,15 +294,10 @@ class WideDispatchTest {
         }
         String input = in.toString();
         for (String p : patterns) {
-            Tdfa tdfa = compileTdfa(p);
-            RegexEngine vm = new TdfaRunner(tdfa);
-            RegexEngine asm = TdfaAsmBackend.generate(tdfa);
-            Pattern oracle = Pattern.compile(p);
-            List<String> expected = new ArrayList<>();
-            Matcher om = oracle.matcher(input);
-            while (om.find()) {
-                expected.add(om.start() + ".." + om.end());
-            }
+            Tdfa tdfa = OracleKit.compile(p);
+            RegexEngine vm = OracleKit.vm(tdfa);
+            RegexEngine asm = OracleKit.asm(tdfa);
+            List<String> expected = OracleKit.finds(Pattern.compile(p), input);
             for (RegexEngine eng : new RegexEngine[]{vm, asm}) {
                 List<String> got = new ArrayList<>();
                 int from = 0;
@@ -318,7 +306,7 @@ class WideDispatchTest {
                     if (m == null) {
                         break;
                     }
-                    got.add(m.start(0) + ".." + m.end(0));
+                    got.add(span(m));
                     from = m.end(0) > m.start(0) ? m.end(0) : m.end(0) + 1;
                 }
                 assertThat(got).as("%s spans", p).isEqualTo(expected);
