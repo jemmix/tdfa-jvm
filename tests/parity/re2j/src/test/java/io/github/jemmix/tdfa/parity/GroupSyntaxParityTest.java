@@ -2,10 +2,11 @@ package io.github.jemmix.tdfa.parity;
 
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameCompileReject;
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
+import java.util.stream.Stream;
+
 import static io.github.jemmix.tdfa.parity.Re2jOracle.re2jFind;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.tdfaFind;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,23 +27,61 @@ import static org.assertj.core.api.Assertions.assertThat;
  * them — our DFA discipline rejects).
  */
 class GroupSyntaxParityTest {
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+    *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+    *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {{"nonCapturingGroup", "(?:abc)", "abc", "find"},
+        {"nonCapturingWithQuantifier", "(?:ab)+", "ababab", "find"}, {"capturingGroup", "(abc)", "abc", "find"},
+        // ---- Named groups ----
+        {"namedGroupPStyle", "(?P<word>\\w+)", "hello", "find", "divAccept"},
+        {"namedGroupAngleStyle", "(?<word>\\w+)", "hello", "find"}, // angle-named: JDK spelling
+        {"namedGroupDuplicateRejects", "(?P<x>a)(?P<x>b)", "", "reject", "-"},
+        {"namedGroupNonParticipating", "(?<x>a)|(?<x>b)", "", "reject", "-"},
+        // ---- DFA-incompatible group syntax (both re2j and TDFA reject) ----
+        {"lookaheadRejects", "(?=abc)abc", "", "reject", "divReject"},
+        {"negativeLookaheadRejects", "a(?!b)c", "", "reject", "divReject"},
+        {"lookbehindRejects", "(?<=a)b", "", "reject", "divReject"},
+        {"negativeLookbehindRejects", "(?<!a)b", "", "reject", "divReject"},
+        {"atomicGroupRejects", "(?>a+)", "", "reject", "-"}, {"possessiveStarRejects", "a*+", "", "reject", "-"},
+        {"backreferenceRejects", "(a)\\1", "", "reject", "divReject"},
+        // ---- jur-lane-only cells ----
+        /** Jur twin: the translatable group cases against the live java.util.regex oracle. */
+        {"jurTwinTranslatableCases#1", "(a)(b)(c)", "abc", "-", "find"},
+        {"jurTwinTranslatableCases#2", "(a(b)c)", "abc", "-", "find"},
+        {"jurTwinTranslatableCases#3", "(a|b)*c", "ababc", "-", "find"},
+        {"jurTwinTranslatableCases#4", "(\\w)(\\w)", "ab", "-", "find"},
+        {"jurTwinTranslatableCases#5", "(cat|dog|bird)", "dog", "-", "find"},
+        {"jurTwinTranslatableCases#6", "((a)(b))*", "abab", "-", "find"},
+        {"jurTwinTranslatableCases#7", "(a(b(c)d)e)", "abcde", "-", "find"},
+        {"jurTwinTranslatableCases#8", "(a)|(b)", "b", "-", "find"},
+        {"jurTwinTranslatableCases#9", "(a)(?<x>b)(c)", "abc", "-", "find"},
+        {"jurTwinTranslatableCases#10", "(?<x>a)(?<x>b)", "", "-", "reject"}, // duplicate names: both reject
+        {"jurTwinTranslatableCases#11", "(?<g>a|b)*c", "ababc", "-", "find"},
+        {"jurTwinTranslatableCases#12", "(a(?<inner>b)c)", "abc", "-", "find"},
+        {"jurTwinTranslatableCases#13", "(a)(?P<x>b)(c)", "", "-", "divAccept"},
+        {"jurTwinTranslatableCases#14", "(?P<g>a|b)*c", "", "-", "divAccept"},
+        {"jurTwinTranslatableCases#15", "(a(?P<inner>b)c)", "", "-", "divAccept"},};
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nonCapturingGroup(RegexEngineFactory factory) {
-        assertSameFind("(?:abc)", "abc", factory);
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nonCapturingWithQuantifier(RegexEngineFactory factory) {
-        assertSameFind("(?:ab)+", "ababab", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void capturingGroup(RegexEngineFactory factory) {
-        assertSameFind("(abc)", "abc", factory);
+    /** Every {@link #CELLS} row pinned on the jur lane, each on both engine factories. */
+    static Stream<Arguments> jurCells() {
+        return ParityCells.grid(CELLS, true);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("jurCells")
+    void jurLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(true, kind, pattern, input, factory);
     }
 
     @ParameterizedTest
@@ -117,32 +156,12 @@ class GroupSyntaxParityTest {
         assertThat(t).isEqualTo(r);
     }
 
-    // ---- Named groups ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void namedGroupPStyle(RegexEngineFactory factory) {
-        assertSameFind("(?P<word>\\w+)", "hello", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void namedGroupAngleStyle(RegexEngineFactory factory) {
-        assertSameFind("(?<word>\\w+)", "hello", factory);
-    }
-
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void namedGroupWithOtherGroups(RegexEngineFactory factory) {
         int[] r = re2jFind("(a)(?P<x>b)(c)", "abc");
         int[] t = tdfaFind("(a)(?P<x>b)(c)", "abc", factory);
         assertThat(t).isEqualTo(r);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void namedGroupDuplicateRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("(?P<x>a)(?P<x>b)", factory);
     }
 
     @ParameterizedTest
@@ -191,91 +210,6 @@ class GroupSyntaxParityTest {
         int[] r = re2jFind("(a(?P<inner>b)c)", "abc");
         int[] t = tdfaFind("(a(?P<inner>b)c)", "abc", factory);
         assertThat(t).isEqualTo(r);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void namedGroupNonParticipating(RegexEngineFactory factory) {
-        assertSameCompileReject("(?<x>a)|(?<x>b)", factory);
-    }
-
-    // ---- DFA-incompatible group syntax (both re2j and TDFA reject) ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void lookaheadRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("(?=abc)abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void negativeLookaheadRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("a(?!b)c", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void lookbehindRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("(?<=a)b", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void negativeLookbehindRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("(?<!a)b", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void atomicGroupRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("(?>a+)", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void possessiveStarRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("a*+", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void backreferenceRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("(a)\\1", factory);
-    }
-
-    /** Jur twin: the translatable group cases against the live java.util.regex oracle. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
-    void jurTwinTranslatableCases(RegexEngineFactory factory) {
-        JurOracle.assertSameFind("(?:abc)", "abc", factory);
-        JurOracle.assertSameFind("(?:ab)+", "ababab", factory);
-        JurOracle.assertSameFind("(abc)", "abc", factory);
-        JurOracle.assertSameFind("(a)(b)(c)", "abc", factory);
-        JurOracle.assertSameFind("(a(b)c)", "abc", factory);
-        JurOracle.assertSameFind("(a|b)*c", "ababc", factory);
-        JurOracle.assertSameFind("(\\w)(\\w)", "ab", factory);
-        JurOracle.assertSameFind("(cat|dog|bird)", "dog", factory);
-        JurOracle.assertSameFind("((a)(b))*", "abab", factory);
-        JurOracle.assertSameFind("(a(b(c)d)e)", "abcde", factory);
-        JurOracle.assertSameFind("(a)|(b)", "b", factory);
-        JurOracle.assertSameFind("(?<word>\\w+)", "hello", factory); // angle-named: JDK spelling
-        JurOracle.assertSameFind("(a)(?<x>b)(c)", "abc", factory);
-        JurOracle.assertSameCompileReject("(?<x>a)(?<x>b)", factory); // duplicate names: both reject
-        JurOracle.assertSameFind("(?<g>a|b)*c", "ababc", factory);
-        JurOracle.assertSameFind("(a(?<inner>b)c)", "abc", factory);
-        // RE2-lineage spellings the JDK rejects (shared parser keeps them)
-        JurOracle.assertDivergentAccept("(?P<word>\\w+)", factory);
-        JurOracle.assertDivergentAccept("(a)(?P<x>b)(c)", factory);
-        JurOracle.assertDivergentAccept("(?P<g>a|b)*c", factory);
-        JurOracle.assertDivergentAccept("(a(?P<inner>b)c)", factory);
-        // DFA-discipline rejects: the JDK compiles all of these
-        JurOracle.assertDivergentReject("(?=abc)abc", factory);
-        JurOracle.assertDivergentReject("a(?!b)c", factory);
-        JurOracle.assertDivergentReject("(?<=a)b", factory);
-        JurOracle.assertDivergentReject("(?<!a)b", factory);
-        // (?>a+) LANDED (JurApiParityTest.atomicGroupsMirrorTheJdk)
-        // a*+ LANDED (possessive — JurApiParityTest.possessiveQuantifiersMirrorTheJdk)
-        JurOracle.assertDivergentReject("(a)\\1", factory);
     }
 
     /** Jur twin of the named-group query: group/start/end by name vs the live JDK. */

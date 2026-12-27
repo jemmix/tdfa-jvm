@@ -61,8 +61,6 @@ class TestregexFowlerTest {
     /** Soft DAT-vs-ours divergence stats, printed once per JVM. */
     static final Map<String, Integer> DAT_DIVERGENCE = new ConcurrentHashMap<>();
 
-    static volatile boolean reported = false;
-
     private static final UnicodeDataProvider UNICODE = Re2jUnicodeProvider.INSTANCE;
 
     // ---- corpus ----
@@ -357,22 +355,6 @@ class TestregexFowlerTest {
             }
         }
         return true;
-    }
-
-    @SuppressWarnings("unused")
-    static void printDivergenceSummary() {
-        if (reported) {
-            return;
-        }
-        reported = true;
-        if (!DAT_DIVERGENCE.isEmpty()) {
-            System.out.println("[fowler] DAT-vs-ours divergences (informational; hard gate is re2j parity):");
-            DAT_DIVERGENCE.entrySet().stream().sorted(Map.Entry.comparingByValue())
-                .forEach(e -> System.out.println("  " + e.getKey() + ": " + e.getValue()));
-        }
-    }
-
-    record SpecArg(String file, int lineNo, RegexEngineFactory factory, Spec spec) {
     }
 
     static Stream<Object[]> specsProvider() {

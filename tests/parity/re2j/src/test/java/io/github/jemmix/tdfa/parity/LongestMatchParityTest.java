@@ -3,12 +3,13 @@ package io.github.jemmix.tdfa.parity;
 import com.google.re2j.Pattern;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.random.RandomGenerator;
 import java.util.random.RandomGeneratorFactory;
+import java.util.stream.Stream;
 
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFindPosix;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.re2jFindPosix;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.tdfaFindPosix;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,199 +34,47 @@ import static org.assertj.core.api.Assertions.assertThat;
  * leftmost-longest question, so no jur twin exists for this suite.
  */
 class LongestMatchParityTest {
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+    *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+    *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {
+        // ---- curated capture-ambiguous corpus ----
+        {"re2DocsSubmatch", "-|(a)", "aa", "posix", "-"}, {"re2DocsSubmatch2", "(a)(-|b)", "ab", "posix", "-"},
+        {"re2DocsSubmatch3", "-|(a)(b)", "ab", "posix", "-"},
+        {"alternationEqualLength", "(a|ab)(c|bcd)", "abcd", "posix", "-"},
+        {"alternationEqualLength2", "(a|ab)(c|bcd)(d*)", "abcd", "posix", "-"},
+        {"alternationPrefixLonger", "(ab|a)(b?)", "ab", "posix", "-"},
+        {"alternationPrefixShorter", "(a|ab)(b?)", "ab", "posix", "-"},
+        {"nestedAltEqual", "((a)|(ab))", "ab", "posix", "-"}, {"nestedAltEqual2", "((ab)|(a))", "ab", "posix", "-"},
+        {"adjacentGroups", "(a*)(a*)", "aa", "posix", "-"}, {"adjacentGroupsPlus", "(a+)(a*)", "aaa", "posix", "-"},
+        {"adjacentGroupsMixed", "(a*)(ab)", "aab", "posix", "-"}, {"loopAltGroups", "x(a|ab)*y", "xaaby", "posix", "-"},
+        {"loopAltGroups2", "x(ab|a)*y", "xaaby", "posix", "-"},
+        {"loopAltSingleIter", "x(a|ab)+y", "xaby", "posix", "-"},
+        {"optionalParticipation", "(a)?(b)", "b", "posix", "-"},
+        {"optionalParticipation2", "(a)?(b)?", "", "posix", "-"},
+        {"optionalParticipation3", "(a)?(b)?", "a", "posix", "-"},
+        {"altWithOptionalArm", "(ab?|a)(c?)", "abc", "posix", "-"},
+        {"lazyUnderLongest", "(a+?)(a*)", "aaa", "posix", "-"},
+        {"lazyUnderLongest2", "(a|ab)+?(b|c)", "abc", "posix", "-"}, {"anchoredBoth", "^(a|ab)$", "ab", "posix", "-"},
+        {"wordBoundaryGroups", "\\b(a|ab)\\b", "ab", "posix", "-"},
+        {"wordGroups", "(\\w+)(\\w+)", "abcd", "posix", "-"},
+        {"caseInsensitiveLongest", "(?i)(a|AB)(b|bc)", "abc", "posix", "-"},
+        {"unicodeLiteralAlt", "(а|аб)(б|бвд)", "абвд", "posix", "-"},
+        {"threeWayEqualLength", "(a|ab|abc)(x|xy)", "abcxy", "posix", "-"},
+        {"midPatternAlt", "p(a|ab)q", "pabq", "posix", "-"},
+        {"midPatternAltSuffixAlt", "p(a|ab)(q|qr)", "pabqr", "posix", "-"},
+        {"boundedAlt", "(a|ab){1,2}", "abab", "posix", "-"}, {"emptyAltArm", "(a|)(b)", "b", "posix", "-"},
+        {"unmatchedInLongerAlt", "(x(a|ab)|(xa)b)", "xab", "posix", "-"},};
 
-    // ---- curated capture-ambiguous corpus ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2DocsSubmatch(RegexEngineFactory factory) {
-        assertSameFindPosix("-|(a)", "aa", factory);
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2DocsSubmatch2(RegexEngineFactory factory) {
-        assertSameFindPosix("(a)(-|b)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2DocsSubmatch3(RegexEngineFactory factory) {
-        assertSameFindPosix("-|(a)(b)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationEqualLength(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab)(c|bcd)", "abcd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationEqualLength2(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab)(c|bcd)(d*)", "abcd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationPrefixLonger(RegexEngineFactory factory) {
-        assertSameFindPosix("(ab|a)(b?)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationPrefixShorter(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab)(b?)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nestedAltEqual(RegexEngineFactory factory) {
-        assertSameFindPosix("((a)|(ab))", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nestedAltEqual2(RegexEngineFactory factory) {
-        assertSameFindPosix("((ab)|(a))", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void adjacentGroups(RegexEngineFactory factory) {
-        assertSameFindPosix("(a*)(a*)", "aa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void adjacentGroupsPlus(RegexEngineFactory factory) {
-        assertSameFindPosix("(a+)(a*)", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void adjacentGroupsMixed(RegexEngineFactory factory) {
-        assertSameFindPosix("(a*)(ab)", "aab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void loopAltGroups(RegexEngineFactory factory) {
-        assertSameFindPosix("x(a|ab)*y", "xaaby", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void loopAltGroups2(RegexEngineFactory factory) {
-        assertSameFindPosix("x(ab|a)*y", "xaaby", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void loopAltSingleIter(RegexEngineFactory factory) {
-        assertSameFindPosix("x(a|ab)+y", "xaby", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void optionalParticipation(RegexEngineFactory factory) {
-        assertSameFindPosix("(a)?(b)", "b", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void optionalParticipation2(RegexEngineFactory factory) {
-        assertSameFindPosix("(a)?(b)?", "", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void optionalParticipation3(RegexEngineFactory factory) {
-        assertSameFindPosix("(a)?(b)?", "a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void altWithOptionalArm(RegexEngineFactory factory) {
-        assertSameFindPosix("(ab?|a)(c?)", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void lazyUnderLongest(RegexEngineFactory factory) {
-        assertSameFindPosix("(a+?)(a*)", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void lazyUnderLongest2(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab)+?(b|c)", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void anchoredBoth(RegexEngineFactory factory) {
-        assertSameFindPosix("^(a|ab)$", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void wordBoundaryGroups(RegexEngineFactory factory) {
-        assertSameFindPosix("\\b(a|ab)\\b", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void wordGroups(RegexEngineFactory factory) {
-        assertSameFindPosix("(\\w+)(\\w+)", "abcd", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void caseInsensitiveLongest(RegexEngineFactory factory) {
-        assertSameFindPosix("(?i)(a|AB)(b|bc)", "abc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void unicodeLiteralAlt(RegexEngineFactory factory) {
-        assertSameFindPosix("(а|аб)(б|бвд)", "абвд", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void threeWayEqualLength(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab|abc)(x|xy)", "abcxy", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void midPatternAlt(RegexEngineFactory factory) {
-        assertSameFindPosix("p(a|ab)q", "pabq", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void midPatternAltSuffixAlt(RegexEngineFactory factory) {
-        assertSameFindPosix("p(a|ab)(q|qr)", "pabqr", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedAlt(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab){1,2}", "abab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void emptyAltArm(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|)(b)", "b", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void unmatchedInLongerAlt(RegexEngineFactory factory) {
-        assertSameFindPosix("(x(a|ab)|(xa)b)", "xab", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
     // ---- randomized differential sweep (fixed seed) ----
