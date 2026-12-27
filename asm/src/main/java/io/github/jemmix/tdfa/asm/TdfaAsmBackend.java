@@ -29,7 +29,6 @@ public final class TdfaAsmBackend {
     private static final String ENGINE = "io/github/jemmix/tdfa/core/engine/RegexEngine";
     private static final String WHOLE = "io/github/jemmix/tdfa/core/engine/WholeEngine";
     private static final String STREAM_ENGINE = "io/github/jemmix/tdfa/core/dfa/StreamEngine";
-    private static final String STREAM_MATCHER = "io/github/jemmix/tdfa/core/dfa/StreamMatcher";
     private static final String HOLDER = "io/github/jemmix/tdfa/core/dfa/MatchHolder";
     private static final String RESULT = "io/github/jemmix/tdfa/core/engine/MatchResult";
 
@@ -150,7 +149,6 @@ public final class TdfaAsmBackend {
             || (tdfa.posFlagDeps() & Tnfa.PREV_MATCH_END) != 0
             // \b{g}: the boundary scan reads the carrier's origin — same posture
             || (tdfa.posFlagDeps() & Tnfa.GRAPH_BOUNDARY) != 0;
-        boolean fastPath = mode == DispatchMode.INLINED; // pickMode only INLINES fastPath-eligible DFAs
         // Partial-whole side table: the emitted wholeOne leaf is a
         // transcription of the PRUNED walk's dispatch — it cannot consult
         // the side table, so artifacts carrying one keep their find tier
@@ -172,7 +170,7 @@ public final class TdfaAsmBackend {
             // Minimal class: one <init> chaining to the base, which carries
             // the runner and every cold forward. No static tables, no
             // <clinit>, no emitted methods at all.
-            genDelegateCtor(cw, owner);
+            genDelegateCtor(cw);
         } else {
             genClinit(cw, tdfa);
             genInit(cw, owner, tdfa);
@@ -200,8 +198,8 @@ public final class TdfaAsmBackend {
             }
             if (tdfa.unicodeWordBoundary()) {
                 genIsUnicodeWordChar(cw, owner);
-                genIsWordBefore(cw, owner);
-                genIsWordAt(cw, owner);
+                genWordNeighbor(cw, owner, true);
+                genWordNeighbor(cw, owner, false);
             }
             // Carrier-free INLINED classes (zero-register leaves): hot
             // paths never take carrier buffers, so tell
@@ -256,9 +254,7 @@ public final class TdfaAsmBackend {
         // copies from the Tdfa constructor arg.
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
         mv.visitCode();
-        mv.visitInsn(Opcodes.RETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
+        endMethod(mv);
     }
 
     // ===== <init> =====
@@ -268,15 +264,13 @@ public final class TdfaAsmBackend {
      * which builds the embedded runner. The whole cold forwarding family
      * is inherited — this is the ONLY method a delegate-mode class emits.
      */
-    private static void genDelegateCtor(ClassWriter cw, String owner) {
+    private static void genDelegateCtor(ClassWriter cw) {
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(" + TDFA_D + ")V", null, null);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, BASE, "<init>", "(" + TDFA_D + ")V", false);
-        mv.visitInsn(Opcodes.RETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
+        endMethod(mv);
     }
 
     /**
@@ -302,18 +296,10 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, BASE, "<init>", "(" + TDFA_D + ")V", false);
         if (tdfa.unicodeWordBoundary()) {
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, "wordRanges", "()[I", false);
-            mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, "WORD_RANGES", "[I");
+            copyStatic(mv, owner, "WORD_RANGES", "wordRanges");
         }
-        // ACCEPT_MASK = tdfa.stateAcceptMask()
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, "stateAcceptMask", "()[I", false);
-        mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, "ACCEPT_MASK", "[I");
-        // STOP_MASK = tdfa.stopOnAcceptMask()
-        mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, "stopOnAcceptMask", "()[I", false);
-        mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, "STOP_MASK", "[I");
+        copyStatic(mv, owner, "ACCEPT_MASK", "stateAcceptMask");
+        copyStatic(mv, owner, "STOP_MASK", "stopOnAcceptMask");
         // IS_ACCEPT = new int[n]; for each state s, IS_ACCEPT[s] = (stateMeta[s] & 1)
         // Computed in a fixed-size runtime loop — bytecode is ~30 bytes regardless
         // of state count (matters for dictionary-scale DFAs with 20 K+ states).
@@ -352,12 +338,8 @@ public final class TdfaAsmBackend {
         mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, "IS_ACCEPT", "[I");
         // FIXED_BASE / FIXED_OFFSET (if fixed-tag optimization applied)
         if (tdfa.fixedBase() != null) {
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, "fixedBase", "()[I", false);
-            mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, "FIXED_BASE", "[I");
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, "fixedOffset", "()[I", false);
-            mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, "FIXED_OFFSET", "[I");
+            copyStatic(mv, owner, "FIXED_BASE", "fixedBase");
+            copyStatic(mv, owner, "FIXED_OFFSET", "fixedOffset");
         }
         // ASCII_TARGET: deliberately NOT emitted. The generated dispatch
         // reads targets from the flat ranges tables directly (emitDfaDispatch
@@ -365,9 +347,14 @@ public final class TdfaAsmBackend {
         // here per construction and read by nothing — 512 B/state retained
         // per pattern class plus an O(states × ranges × 128) fill loop, pure
         // overhead on every INLINED class.
-        mv.visitInsn(Opcodes.RETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
+        endMethod(mv);
+    }
+
+    /** {@code OWNER.FIELD = tdfa.getter()} — one static dispatch table, by reference copy from the artifact. */
+    private static void copyStatic(MethodVisitor mv, String owner, String field, String getter) {
+        mv.visitVarInsn(Opcodes.ALOAD, 1);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFA, getter, "()[I", false);
+        mv.visitFieldInsn(Opcodes.PUTSTATIC, owner, field, "[I");
     }
 
     /**
@@ -401,8 +388,7 @@ public final class TdfaAsmBackend {
         mv.visitTypeInsn(Opcodes.INSTANCEOF, STR);
         mv.visitJumpInsn(Opcodes.IFNE, isStr);
         // non-String: full delegate (runner records GENERIC)
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
+        emitRunner(mv);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitVarInsn(Opcodes.ILOAD, 2);
         mv.visitVarInsn(Opcodes.ALOAD, 3);
@@ -539,9 +525,7 @@ public final class TdfaAsmBackend {
                 // start guard at the candidate — never walk a pair interior
                 // (runner-identical rule; the pre-test makes it one compare
                 // unless the candidate is a low surrogate)
-                mv.visitVarInsn(Opcodes.ALOAD, 4);
-                mv.visitVarInsn(Opcodes.ILOAD, cand);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
+                emitCharAt(mv, 4, cand, 0, -1);
                 mv.visitIntInsn(Opcodes.SIPUSH, 0xDC00);
                 mv.visitJumpInsn(Opcodes.IF_ICMPLT, pfxGuarded);
                 mv.visitVarInsn(Opcodes.ALOAD, 4);
@@ -586,8 +570,7 @@ public final class TdfaAsmBackend {
         }
 
         // --- 1b) short-input candidate scan ---
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
+        emitRunner(mv);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "startBits", "()[J", false);
         mv.visitVarInsn(Opcodes.ASTORE, 11);
         Label skipCand = new Label();
@@ -600,8 +583,7 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, 5);
         mv.visitVarInsn(Opcodes.ILOAD, 2);
         mv.visitInsn(Opcodes.ISUB);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
+        emitRunner(mv);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "candScanMax", "()I", false);
         mv.visitJumpInsn(Opcodes.IF_ICMPGT, skipCand);
         emitTrace(mv, "CAND_SCAN");
@@ -616,10 +598,7 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, 8);
         mv.visitVarInsn(Opcodes.ILOAD, 5);
         mv.visitJumpInsn(Opcodes.IF_ICMPGE, candDone);
-        mv.visitVarInsn(Opcodes.ALOAD, 4);
-        mv.visitVarInsn(Opcodes.ILOAD, 8);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, 10);
+        emitCharAt(mv, 4, 8, 0, 10);
         // bit test: (bits[c >>> 6] >>> (c & 63) & 1L) != 0L
         mv.visitVarInsn(Opcodes.ALOAD, 11);
         mv.visitVarInsn(Opcodes.ILOAD, 10);
@@ -654,8 +633,7 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, 9);
         ic(mv, TdfaRunner.ADAPTIVE_PREFILTER_AFTER);
         mv.visitJumpInsn(Opcodes.IF_ICMPLT, candWalk);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
+        emitRunner(mv);
         mv.visitVarInsn(Opcodes.ALOAD, 4);
         mv.visitVarInsn(Opcodes.ILOAD, 8);
         mv.visitVarInsn(Opcodes.ILOAD, 5);
@@ -742,8 +720,7 @@ public final class TdfaAsmBackend {
         // --- 3) defensive restart: delegated to the runner (one definition;
         //     cold path — the sim/walk agreement fallback) ---
         emitTrace(mv, "WALK_RESTART");
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
+        emitRunner(mv);
         mv.visitVarInsn(Opcodes.ALOAD, 4);
         mv.visitVarInsn(Opcodes.ILOAD, 7);
         mv.visitInsn(Opcodes.ICONST_1);
@@ -875,148 +852,7 @@ public final class TdfaAsmBackend {
             "(IILjava/lang/String;)I", null, null);
         mv.visitCode();
         // locals: 0=pos, 1=len, 2=input, 3=flags, 4=t1, 5=t2
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitVarInsn(Opcodes.ISTORE, 3);
-
-        // BEGIN_TEXT: pos == 0 (unless java's (?m)^ end-of-input exclusion
-        // applies — see emitBeginTextLineBit) || lineBegin(pos)
-        if ((deps & Tnfa.BEGIN_TEXT) != 0) {
-            emitBeginTextLineBit(mv, 2, 0, 1, 3, 4, ax);
-        }
-
-        // END_TEXT: pos == len
-        if ((deps & Tnfa.END_TEXT) != 0) {
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            mv.visitVarInsn(Opcodes.ILOAD, 1);
-            Label l2 = new Label();
-            mv.visitJumpInsn(Opcodes.IF_ICMPNE, l2);
-            mv.visitInsn(Opcodes.ICONST_2);
-            mv.visitVarInsn(Opcodes.ILOAD, 3);
-            mv.visitInsn(Opcodes.IOR);
-            mv.visitVarInsn(Opcodes.ISTORE, 3);
-            mv.visitLabel(l2);
-
-            // || lineEnd(pos): before-terminator, axis-selected
-            emitEndTextLineBit(mv, 2, 0, 1, 3, 5, ax);
-        }
-
-        // ABS_BEGIN (\A): pos == 0, always (never affected by (?m))
-        if ((deps & Tnfa.ABS_BEGIN) != 0) {
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            Label lab = new Label();
-            mv.visitJumpInsn(Opcodes.IFNE, lab);
-            mv.visitIntInsn(Opcodes.BIPUSH, 16);
-            mv.visitVarInsn(Opcodes.ILOAD, 3);
-            mv.visitInsn(Opcodes.IOR);
-            mv.visitVarInsn(Opcodes.ISTORE, 3);
-            mv.visitLabel(lab);
-        }
-
-        // ABS_END (\z): pos == len, always
-        if ((deps & Tnfa.ABS_END) != 0) {
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            mv.visitVarInsn(Opcodes.ILOAD, 1);
-            Label lae = new Label();
-            mv.visitJumpInsn(Opcodes.IF_ICMPNE, lae);
-            mv.visitIntInsn(Opcodes.BIPUSH, 32);
-            mv.visitVarInsn(Opcodes.ILOAD, 3);
-            mv.visitInsn(Opcodes.IOR);
-            mv.visitVarInsn(Opcodes.ISTORE, 3);
-            mv.visitLabel(lae);
-        }
-
-        // FINAL_END (plain $, END_OF_TEXT_ONLY unset): end, or immediately
-        // before the final terminator run (already deps-gated via PfAxes)
-        emitFinalEndBit(mv, 2, 0, 1, 3, 4, ax);
-
-        // prevWord = pos > 0 && isWordBefore(pos, len, input)   [unicode: decodes surrogate pairs]
-        // Under unicodeWord, isWordBefore decodes a supplementary codepoint ending at pos-1
-        // with its high surrogate, so \b adjacent to supplementary word chars is computed on
-        // the full codepoint. ASCII mode keeps the inline char check (surrogate halves are
-        // simply non-word there).
-        if ((deps & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0) {
-            Label pf = new Label(), pd = new Label();
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            mv.visitJumpInsn(Opcodes.IFLE, pf);
-            if (unicodeWord) {
-                mv.visitVarInsn(Opcodes.ILOAD, 0);
-                mv.visitVarInsn(Opcodes.ILOAD, 1);
-                mv.visitVarInsn(Opcodes.ALOAD, 2);
-                mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordBefore", "(IILjava/lang/String;)Z", false);
-            } else {
-                // ASCII word check with java's mark fallback: not-word chars
-                // jump to the mark test (a non-spacing mark with a base
-                // character is word — the JDK's Bound rule).
-                Label mk = new Label();
-                mv.visitVarInsn(Opcodes.ALOAD, 2);
-                mv.visitVarInsn(Opcodes.ILOAD, 0);
-                mv.visitInsn(Opcodes.ICONST_1);
-                mv.visitInsn(Opcodes.ISUB);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-                mv.visitVarInsn(Opcodes.ISTORE, 4);
-                if (markBase) {
-                    emitIsWordBranch(mv, 4, mk, false, owner);
-                    mv.visitInsn(Opcodes.ICONST_1);
-                    mv.visitJumpInsn(Opcodes.GOTO, pd); // the word path skips the mark block
-                    emitMarkFallback(mv, 4, mk, pd, pf, 2, 0, true, owner);
-                } else {
-                    emitIsWordBranch(mv, 4, pf, false, owner);
-                    mv.visitInsn(Opcodes.ICONST_1);
-                }
-            }
-            mv.visitJumpInsn(Opcodes.GOTO, pd);
-            mv.visitLabel(pf);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitLabel(pd);
-            mv.visitVarInsn(Opcodes.ISTORE, 4);
-
-            // currWord = pos < len && isWordAt(pos, len, input)
-            Label cf = new Label(), cd = new Label();
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            mv.visitVarInsn(Opcodes.ILOAD, 1);
-            mv.visitJumpInsn(Opcodes.IF_ICMPGE, cf);
-            if (unicodeWord) {
-                mv.visitVarInsn(Opcodes.ILOAD, 0);
-                mv.visitVarInsn(Opcodes.ILOAD, 1);
-                mv.visitVarInsn(Opcodes.ALOAD, 2);
-                mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordAt", "(IILjava/lang/String;)Z", false);
-            } else {
-                Label mk = new Label();
-                mv.visitVarInsn(Opcodes.ALOAD, 2);
-                mv.visitVarInsn(Opcodes.ILOAD, 0);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-                mv.visitVarInsn(Opcodes.ISTORE, 5);
-                if (markBase) {
-                    emitIsWordBranch(mv, 5, mk, false, owner);
-                    mv.visitInsn(Opcodes.ICONST_1);
-                    mv.visitJumpInsn(Opcodes.GOTO, cd); // the word path skips the mark block
-                    emitMarkFallback(mv, 5, mk, cd, cf, 2, 0, false, owner);
-                } else {
-                    emitIsWordBranch(mv, 5, cf, false, owner);
-                    mv.visitInsn(Opcodes.ICONST_1);
-                }
-            }
-            mv.visitJumpInsn(Opcodes.GOTO, cd);
-            mv.visitLabel(cf);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitLabel(cd);
-
-            mv.visitVarInsn(Opcodes.ILOAD, 4);
-            Label nb = new Label(), done = new Label();
-            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, nb);
-            mv.visitInsn(Opcodes.ICONST_4);
-            mv.visitVarInsn(Opcodes.ILOAD, 3);
-            mv.visitInsn(Opcodes.IOR);
-            mv.visitVarInsn(Opcodes.ISTORE, 3);
-            mv.visitJumpInsn(Opcodes.GOTO, done);
-            mv.visitLabel(nb);
-            mv.visitIntInsn(Opcodes.BIPUSH, 8);
-            mv.visitVarInsn(Opcodes.ILOAD, 3);
-            mv.visitInsn(Opcodes.IOR);
-            mv.visitVarInsn(Opcodes.ISTORE, 3);
-            mv.visitLabel(done);
-        }
-
+        emitPositionFlags(mv, 2, 0, 1, 3, 4, 5, owner, unicodeWord, markBase, ax, deps);
         mv.visitVarInsn(Opcodes.ILOAD, 3);
         mv.visitInsn(Opcodes.IRETURN);
         mv.visitMaxs(0, 0);
@@ -1042,7 +878,7 @@ public final class TdfaAsmBackend {
         final int IN = 0, FROM = 1, LEN = 2;
         final int MS = 4, ST = 5, STATE = 6, POS = 7, HA = 8, LAP = 9;
         final int REGS = 10, LAS = 11, PF = 12, C_LV = 13;
-        final int T1 = 14, T2 = 15, PF2 = 16, T3 = 17, R = 18;
+        final int T1 = 14, T2 = 15, R = 18;
         // Multi-valued walks: the TagTree local (APPEND ops allocate in it).
         final boolean multi = tdfa.multiValued();
         final int TREE = multi ? 19 : -1;
@@ -1077,36 +913,8 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, MS);
         mv.visitJumpInsn(Opcodes.IF_ICMPGT, searchEnd);
 
-        // Per-start: fetch regs from the caller's carrier pool
-        // (TdfaRunner.takeRegs — the same MatchScratch.regs the interpreter
-        // uses; one carrier per matcher across all engines). Ranged
-        // fill(-1): the pooled array may be longer than n (grown by a
-        // capture-heavier pattern on this carrier); success paths clone
-        // before returning, so the pool never escapes.
-        {
-            if (tdfa.registerCount() == 0) {
-                mv.visitInsn(Opcodes.ACONST_NULL);
-                mv.visitVarInsn(Opcodes.ASTORE, REGS);
-            } else {
-                // REGS = TdfaRunner.takeRegs(n, sc); Arrays.fill(REGS, 0, n, -1);
-                ic(mv, tdfa.registerCount());
-                mv.visitVarInsn(Opcodes.ALOAD, 3); // sc (4th param)
-                mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "takeRegs", "(I" + SCRATCH_D + ")[I", false);
-                mv.visitVarInsn(Opcodes.ASTORE, REGS);
-                mv.visitVarInsn(Opcodes.ALOAD, REGS);
-                mv.visitInsn(Opcodes.ICONST_0);
-                ic(mv, tdfa.registerCount());
-                mv.visitInsn(Opcodes.ICONST_M1);
-                mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, "fill", "([IIII)V", false);
-            }
-            if (multi) {
-                // TREE = TdfaRunner.takeTree(sc) — reset per walk, exactly
-                // where the interpreter's walks take it.
-                mv.visitVarInsn(Opcodes.ALOAD, 3);
-                mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "takeTree", "(" + SCRATCH_D + ")" + TAGTREE_D, false);
-                mv.visitVarInsn(Opcodes.ASTORE, TREE);
-            }
-        }
+        // Per-start: the register file from the caller's carrier pool
+        emitWalkBuffers(mv, tdfa, 3, REGS, TREE);
 
         // state=0, pos=start, haveAccept=false, lastAcceptPos=-1
         mv.visitInsn(Opcodes.ICONST_0);
@@ -1124,8 +932,8 @@ public final class TdfaAsmBackend {
 
         // pf = positionFlags(pos, len, input) — skip when never needed
         if (pfNeeded) {
-            emitPFInline(mv, owner, IN, POS, LEN, PF, T1, T2, tdfa.unicodeWordBoundary(),
-                !tdfa.semantics().isPlainWordPair(), pfAxes(tdfa));
+            emitPositionFlags(mv, IN, POS, LEN, PF, T1, T2, owner, tdfa.unicodeWordBoundary(),
+                !tdfa.semantics().isPlainWordPair(), pfAxes(tdfa), -1);
         } else {
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitVarInsn(Opcodes.ISTORE, PF);
@@ -1141,15 +949,8 @@ public final class TdfaAsmBackend {
             // Position-aware table is authoritative (gate AND φ selection):
             // phiMasked applies the per-(state, posFlags) winner's ops and
             // reports whether any accept config is alive at all.
-            mv.visitVarInsn(Opcodes.ILOAD, STATE);
-            mv.visitVarInsn(Opcodes.ALOAD, REGS);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitVarInsn(Opcodes.ILOAD, PF);
-            if (multi) {
-                mv.visitVarInsn(Opcodes.ALOAD, TREE);
-            }
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "phiMasked",
-                multi ? "(I[III" + TAGTREE_D + ")Z" : "(I[III)Z", false);
+            emitPhiArgs(mv, STATE, REGS, POS, PF, true);
+            emitPhiCall(mv, owner, true, multi, TREE);
             mv.visitJumpInsn(Opcodes.IFEQ, skipAccept);
         } else {
             mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "ACCEPT_MASK", "[I");
@@ -1178,14 +979,8 @@ public final class TdfaAsmBackend {
         // carries the last accept's finals. Parity with TdfaRunner. (Table
         // mode: phiMasked above already applied the per-mask winner's ops.)
         if (byMask == null && tdfa.registerCount() > 0) {
-            mv.visitVarInsn(Opcodes.ILOAD, STATE);
-            mv.visitVarInsn(Opcodes.ALOAD, REGS);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            if (multi) {
-                mv.visitVarInsn(Opcodes.ALOAD, TREE);
-            }
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "phi", multi ? "(I[II" + TAGTREE_D + ")V" : "(I[II)V",
-                false);
+            emitPhiArgs(mv, STATE, REGS, POS, -1, false);
+            emitPhiCall(mv, owner, false, multi, TREE);
         }
         if (perl) {
             mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "STOP_MASK", "[I");
@@ -1209,14 +1004,11 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.IF_ICMPGE, dfaEnd);
 
         // c = input.charAt(pos), then decode codepoint from surrogate pair
-        mv.visitVarInsn(Opcodes.ALOAD, IN);
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, C_LV);
+        emitCharAt(mv, IN, POS, 0, C_LV);
         emitCodePointDecode(mv, IN, C_LV, POS, LEN, T1);
 
         // ===== DFA DISPATCH (TABLESWITCH) =====
-        emitDfaDispatch(mv, tdfa, owner, IN, STATE, POS, LEN, PF, C_LV, REGS, TREE, dfaLoop, dfaEnd, op);
+        emitDfaDispatch(mv, tdfa, STATE, POS, PF, C_LV, REGS, TREE, dfaLoop, dfaEnd, op);
 
         mv.visitLabel(dfaEnd);
 
@@ -1227,16 +1019,7 @@ public final class TdfaAsmBackend {
             mv.visitVarInsn(Opcodes.ILOAD, HA);
             mv.visitJumpInsn(Opcodes.IFEQ, noResult);
 
-            // r = regs == null ? new int[0] : regs.clone()
-            if (tdfa.registerCount() == 0) {
-                mv.visitInsn(Opcodes.ICONST_0);
-                mv.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_INT);
-            } else {
-                mv.visitVarInsn(Opcodes.ALOAD, REGS);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "[I", "clone", "()Ljava/lang/Object;", false);
-                mv.visitTypeInsn(Opcodes.CHECKCAST, "[I");
-            }
-            mv.visitVarInsn(Opcodes.ASTORE, R);
+            emitCloneRegs(mv, tdfa.registerCount(), REGS, R);
 
             // Final ops are applied eagerly at accept-record time into REGS;
             // the clone above carries them. (A lazy ψ/φ replay here would read
@@ -1249,13 +1032,7 @@ public final class TdfaAsmBackend {
             mv.visitVarInsn(Opcodes.ILOAD, ST);
             mv.visitVarInsn(Opcodes.ILOAD, LAP);
             mv.visitVarInsn(Opcodes.ALOAD, R);
-            if (multi) {
-                mv.visitVarInsn(Opcodes.ALOAD, TREE);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TAGTREE, "snapshot", "()" + TAGTREE_D, false);
-                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, HOLDER, "<init>", "(II[I" + TAGTREE_D + ")V", false);
-            } else {
-                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, HOLDER, "<init>", "(II[I)V", false);
-            }
+            emitHolderCtor(mv, multi, TREE);
             mv.visitInsn(Opcodes.ARETURN);
             mv.visitLabel(noResult);
         }
@@ -1273,8 +1050,8 @@ public final class TdfaAsmBackend {
 
     // ===== DFA TABLESWITCH + range checks =====
 
-    private static void emitDfaDispatch(MethodVisitor mv, Tdfa tdfa, String owner, int IN, int STATE, int POS, int LEN,
-        int PF, int C_LV, int REGS, int TREE, Label dfaLoop, Label dfaEnd, int[] op) {
+    private static void emitDfaDispatch(MethodVisitor mv, Tdfa tdfa, int STATE, int POS, int PF, int C_LV, int REGS,
+        int TREE, Label dfaLoop, Label dfaEnd, int[] op) {
         int nStates = tdfa.stateCount();
         // Hoisted locals: accessors are defensive copies (Tdfa policy) —
         // never call one inside the per-state/per-range emit loops below.
@@ -1415,27 +1192,19 @@ public final class TdfaAsmBackend {
             multi ? "(I[II" + TAGTREE_D + ")V" : "(I[II)V", null, null);
         mv.visitCode();
         if (!finals.isEmpty()) {
-            int nf = finals.size();
-            int[] keys = new int[nf];
-            Label[] fl = new Label[nf];
-            Label fDef = new Label();
-            for (int k = 0; k < nf; k++) {
+            int[] keys = new int[finals.size()];
+            for (int k = 0; k < keys.length; k++) {
                 keys[k] = finals.get(k)[0];
-                fl[k] = new Label();
             }
-            // locals: 0=state, 1=regs, 2=pos [, 3=tree]
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            mv.visitLookupSwitchInsn(fDef, keys, fl);
-            for (int k = 0; k < nf; k++) {
-                mv.visitLabel(fl[k]);
+            Label[][] sw = stateSwitch(mv, keys);
+            for (int k = 0; k < finals.size(); k++) {
+                mv.visitLabel(sw[0][k]);
                 emitOpsInline(mv, op, finals.get(k)[1], 1, 2, multi ? 3 : -1);
                 mv.visitInsn(Opcodes.RETURN);
             }
-            mv.visitLabel(fDef);
+            mv.visitLabel(sw[1][0]);
         }
-        mv.visitInsn(Opcodes.RETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
+        endMethod(mv);
     }
 
     /**
@@ -1449,31 +1218,16 @@ public final class TdfaAsmBackend {
      */
     private static void genPhiMasked(ClassWriter cw, Tdfa tdfa) {
         int[] op = tdfa.ops(), sm = tdfa.stateMeta(), byMask = tdfa.stateFinalOpsByMask();
-        List<Integer> accStates = new ArrayList<>();
-        for (int s = 0; s < sm.length; s++) {
-            if ((sm[s] & 1) != 0) {
-                accStates.add(s);
-            }
-        }
         boolean multi = tdfa.multiValued();
+        int[] accStates = acceptingStates(sm);
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "phiMasked",
             multi ? "(I[III" + TAGTREE_D + ")Z" : "(I[III)Z", null, null);
         mv.visitCode();
-        if (!accStates.isEmpty()) {
-            int nf = accStates.size();
-            int[] keys = new int[nf];
-            Label[] fl = new Label[nf];
-            Label fDef = new Label();
-            for (int k = 0; k < nf; k++) {
-                keys[k] = accStates.get(k);
-                fl[k] = new Label();
-            }
-            // locals: 0=state, 1=regs, 2=pos, 3=pf
-            mv.visitVarInsn(Opcodes.ILOAD, 0);
-            mv.visitLookupSwitchInsn(fDef, keys, fl);
-            for (int k = 0; k < nf; k++) {
-                mv.visitLabel(fl[k]);
-                int s = accStates.get(k);
+        if (accStates.length > 0) {
+            Label[][] sw = stateSwitch(mv, accStates);
+            for (int k = 0; k < accStates.length; k++) {
+                int s = accStates[k];
+                mv.visitLabel(sw[0][k]);
                 // Dedup cells → one block per distinct value.
                 int cells = tdfa.posFlagCells();
                 Map<Integer, Label> cellLabels = new LinkedHashMap<>();
@@ -1490,15 +1244,15 @@ public final class TdfaAsmBackend {
                 for (Map.Entry<Integer, Label> e : cellLabels.entrySet()) {
                     mv.visitLabel(e.getValue());
                     int cell = e.getKey();
+                    // locals: 0=state, 1=regs, 2=pos, 3=pf [, 4=tree]
                     if (cell > 0) {
-                        // locals: 0=state, 1=regs, 2=pos, 3=pf [, 4=tree]
                         emitOpsInline(mv, op, cell, 1, 2, multi ? 4 : -1);
                     }
                     mv.visitInsn(cell < 0 ? Opcodes.ICONST_0 : Opcodes.ICONST_1);
                     mv.visitInsn(Opcodes.IRETURN);
                 }
             }
-            mv.visitLabel(fDef);
+            mv.visitLabel(sw[1][0]);
         }
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitInsn(Opcodes.IRETURN);
@@ -1506,138 +1260,185 @@ public final class TdfaAsmBackend {
         mv.visitEnd();
     }
 
-    // ===== position flags (inline) =====
+    /** The states whose meta carries the accept bit, ascending. */
+    private static int[] acceptingStates(int[] sm) {
+        List<Integer> acc = new ArrayList<>();
+        for (int s = 0; s < sm.length; s++) {
+            if ((sm[s] & 1) != 0) {
+                acc.add(s);
+            }
+        }
+        int[] states = new int[acc.size()];
+        for (int k = 0; k < states.length; k++) {
+            states[k] = acc.get(k);
+        }
+        return states;
+    }
 
-    private static void emitPFInline(MethodVisitor mv, String owner, int IN, int POS, int LEN, int RESULT, int T1,
-        int T2, boolean unicodeWord, boolean markBase, PfAxes ax) {
-        // pf = 0
+    /**
+     * {@code LOOKUPSWITCH} on local 0 (the state) over ascending {@code keys}:
+     * {the per-key labels, {the default label}}.
+     */
+    private static Label[][] stateSwitch(MethodVisitor mv, int[] keys) {
+        Label[] fl = new Label[keys.length];
+        Label[] def = {new Label()};
+        for (int k = 0; k < keys.length; k++) {
+            fl[k] = new Label();
+        }
+        mv.visitVarInsn(Opcodes.ILOAD, 0);
+        mv.visitLookupSwitchInsn(def[0], keys, fl);
+        return new Label[][]{fl, def};
+    }
+
+    // ===== position flags, over either input shape =====
+
+    /**
+     * Emits {@code flags = positionFlags(pos, len, input)} into the
+     * {@code RESULT} local — the one body behind both spellings: the
+     * inline computation in the walk ({@code deps < 0}: every bit) and the
+     * emitted {@code positionFlagsC} helper, SPECIALIZED by the artifact's
+     * {@link Tdfa#posFlagDeps()} — the derived source of truth for which
+     * flag bits any consumed mask or M-indexed table actually
+     * distinguishes: a bit outside deps never changes an emitted consumer's
+     * verdict (mask subset tests don't read it; table cells don't differ
+     * across it), so its computation is dead weight and is simply not
+     * emitted. The campaign 2026-10-16 finding-3 cost lived exactly here —
+     * the unconditional word pair (and line predicates) ran per mask check
+     * on artifacts whose masks only ever read {@code \A}.
+     */
+    private static void emitPositionFlags(MethodVisitor mv, int IN, int POS, int LEN, int RESULT, int T1, int T2,
+        String owner, boolean unicodeWord, boolean markBase, PfAxes ax, int deps) {
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitVarInsn(Opcodes.ISTORE, RESULT);
 
         // BEGIN_TEXT: pos == 0 (unless java's (?m)^ end-of-input exclusion
         // applies — see emitBeginTextLineBit) || lineBegin(pos)
-        emitBeginTextLineBit(mv, IN, POS, LEN, RESULT, T1, ax);
+        if ((deps & Tnfa.BEGIN_TEXT) != 0) {
+            emitBeginTextLineBit(mv, IN, POS, LEN, RESULT, T1, ax);
+        }
 
-        // if (pos == len) pf |= 2
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitVarInsn(Opcodes.ILOAD, LEN);
-        Label l2 = new Label();
-        mv.visitJumpInsn(Opcodes.IF_ICMPNE, l2);
-        mv.visitInsn(Opcodes.ICONST_2);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
-        mv.visitLabel(l2);
+        // END_TEXT: pos == len || lineEnd(pos): before-terminator, axis-selected
+        if ((deps & Tnfa.END_TEXT) != 0) {
+            emitPosEqFlag(mv, POS, LEN, RESULT, 2);
+            emitEndTextLineBit(mv, IN, POS, LEN, RESULT, T2, ax);
+        }
 
-        // || lineEnd(pos): before-terminator, axis-selected
-        emitEndTextLineBit(mv, IN, POS, LEN, RESULT, T2, ax);
+        // ABS_BEGIN (\A): pos == 0, always (never affected by (?m))
+        if ((deps & Tnfa.ABS_BEGIN) != 0) {
+            emitPosEqFlag(mv, POS, -1, RESULT, 16);
+        }
 
-        // if (pos == 0) pf |= 16  (ABS_BEGIN, \A — always)
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        Label lab = new Label();
-        mv.visitJumpInsn(Opcodes.IFNE, lab);
-        mv.visitIntInsn(Opcodes.BIPUSH, 16);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
-        mv.visitLabel(lab);
-
-        // if (pos == len) pf |= 32  (ABS_END, \z — always)
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitVarInsn(Opcodes.ILOAD, LEN);
-        Label lae = new Label();
-        mv.visitJumpInsn(Opcodes.IF_ICMPNE, lae);
-        mv.visitIntInsn(Opcodes.BIPUSH, 32);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
-        mv.visitLabel(lae);
+        // ABS_END (\z): pos == len, always
+        if ((deps & Tnfa.ABS_END) != 0) {
+            emitPosEqFlag(mv, POS, LEN, RESULT, 32);
+        }
 
         // FINAL_END (plain $, END_OF_TEXT_ONLY unset): end, or immediately
-        // before the final terminator run
+        // before the final terminator run (already deps-gated via PfAxes)
         emitFinalEndBit(mv, IN, POS, LEN, RESULT, T1, ax);
 
-        // prevWord = pos > 0 && isWordBefore(pos, len, input)   [unicode: decodes surrogate pairs]
-        Label prevFalse = new Label(), prevDone = new Label();
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitJumpInsn(Opcodes.IFLE, prevFalse);
+        if ((deps & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0) {
+            // prevWord = pos > 0 && isWordBefore(pos, len, input), then
+            // currWord = pos < len && isWordAt(pos, len, input)   [unicode:
+            // decodes surrogate pairs; ASCII mode keeps the inline char check
+            // with java's mark fallback (see emitMarkFallback)]
+            Label prevFalse = new Label(), prevDone = new Label();
+            mv.visitVarInsn(Opcodes.ILOAD, POS);
+            mv.visitJumpInsn(Opcodes.IFLE, prevFalse);
+            emitWordNeighbor(mv, IN, POS, LEN, owner, unicodeWord, markBase, T1, prevDone, prevFalse, true);
+            mv.visitJumpInsn(Opcodes.GOTO, prevDone);
+            mv.visitLabel(prevFalse);
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitLabel(prevDone);
+            mv.visitVarInsn(Opcodes.ISTORE, T1); // prevWord
+
+            Label currFalse = new Label(), currDone = new Label();
+            mv.visitVarInsn(Opcodes.ILOAD, POS);
+            mv.visitVarInsn(Opcodes.ILOAD, LEN);
+            mv.visitJumpInsn(Opcodes.IF_ICMPGE, currFalse);
+            emitWordNeighbor(mv, IN, POS, LEN, owner, unicodeWord, markBase, T2, currDone, currFalse, false);
+            mv.visitJumpInsn(Opcodes.GOTO, currDone);
+            mv.visitLabel(currFalse);
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitLabel(currDone);
+            // stack: currWord (0 or 1)
+
+            // if (prevWord != currWord) pf |= 4; else pf |= 8
+            mv.visitVarInsn(Opcodes.ILOAD, T1);
+            Label noWB = new Label(), pfDone = new Label();
+            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, noWB);
+            orFlags(mv, RESULT, 4);
+            mv.visitJumpInsn(Opcodes.GOTO, pfDone);
+            mv.visitLabel(noWB);
+            orFlags(mv, RESULT, 8);
+            mv.visitLabel(pfDone);
+        }
+    }
+
+    /** Push 0/1: is the char before ({@code before}) or at {@code pos} a word char. */
+    private static void emitWordNeighbor(MethodVisitor mv, int IN, int POS, int LEN, String owner, boolean unicodeWord,
+        boolean markBase, int cL, Label done, Label notWord, boolean before) {
         if (unicodeWord) {
             mv.visitVarInsn(Opcodes.ILOAD, POS);
             mv.visitVarInsn(Opcodes.ILOAD, LEN);
             mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordBefore", "(IILjava/lang/String;)Z", false);
-        } else {
-            // ASCII word check with java's mark fallback (see the String path).
-            Label mk = new Label();
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, before ? "isWordBefore" : "isWordAt",
+                "(IILjava/lang/String;)Z", false);
+            return;
+        }
+        Label mk = new Label();
+        emitCharAt(mv, IN, POS, before ? -1 : 0, cL);
+        if (markBase) {
+            emitIsWordBranch(mv, cL, mk);
             mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.ISUB);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            mv.visitVarInsn(Opcodes.ISTORE, T1);
-            if (markBase) {
-                emitIsWordBranch(mv, T1, mk, false, owner);
-                mv.visitInsn(Opcodes.ICONST_1);
-                mv.visitJumpInsn(Opcodes.GOTO, prevDone); // the word path skips the mark block
-                emitMarkFallback(mv, T1, mk, prevDone, prevFalse, IN, POS, true, owner);
-            } else {
-                emitIsWordBranch(mv, T1, prevFalse, false, owner);
-                mv.visitInsn(Opcodes.ICONST_1);
-            }
-        }
-        mv.visitJumpInsn(Opcodes.GOTO, prevDone);
-        mv.visitLabel(prevFalse);
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitLabel(prevDone);
-        mv.visitVarInsn(Opcodes.ISTORE, T1); // prevWord
-
-        // currWord = pos < len && isWordAt(pos, len, input)
-        Label currFalse = new Label(), currDone = new Label();
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitVarInsn(Opcodes.ILOAD, LEN);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGE, currFalse);
-        if (unicodeWord) {
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isWordAt", "(IILjava/lang/String;)Z", false);
+            mv.visitJumpInsn(Opcodes.GOTO, done); // the word path skips the mark block
+            emitMarkFallback(mv, cL, mk, done, notWord, IN, POS, before);
         } else {
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            mv.visitVarInsn(Opcodes.ISTORE, T2);
-            Label mk = new Label();
-            if (markBase) {
-                emitIsWordBranch(mv, T2, mk, false, owner);
-                mv.visitInsn(Opcodes.ICONST_1);
-                mv.visitJumpInsn(Opcodes.GOTO, currDone); // the word path skips the mark block
-                emitMarkFallback(mv, T2, mk, currDone, currFalse, IN, POS, false, owner);
-            } else {
-                emitIsWordBranch(mv, T2, currFalse, false, owner);
-                mv.visitInsn(Opcodes.ICONST_1);
-            }
+            emitIsWordBranch(mv, cL, notWord);
+            mv.visitInsn(Opcodes.ICONST_1);
         }
-        mv.visitJumpInsn(Opcodes.GOTO, currDone);
-        mv.visitLabel(currFalse);
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitLabel(currDone);
-        // stack: currWord (0 or 1)
+    }
 
-        // if (prevWord != currWord) pf |= 4; else pf |= 8
-        mv.visitVarInsn(Opcodes.ILOAD, T1); // prevWord (below currWord on stack)
-        Label noWB = new Label(), pfDone = new Label();
-        mv.visitJumpInsn(Opcodes.IF_ICMPEQ, noWB);
-        mv.visitInsn(Opcodes.ICONST_4);
+    /** {@code if (pos == len) flags |= bit;} — {@code LEN < 0} compares against 0 instead. */
+    private static void emitPosEqFlag(MethodVisitor mv, int POS, int LEN, int RESULT, int bit) {
+        Label skip = new Label();
+        mv.visitVarInsn(Opcodes.ILOAD, POS);
+        if (LEN < 0) {
+            mv.visitJumpInsn(Opcodes.IFNE, skip);
+        } else {
+            mv.visitVarInsn(Opcodes.ILOAD, LEN);
+            mv.visitJumpInsn(Opcodes.IF_ICMPNE, skip);
+        }
+        orFlags(mv, RESULT, bit);
+        mv.visitLabel(skip);
+    }
+
+    /** {@code flags |= bit} (bit a compile-time constant). */
+    private static void orFlags(MethodVisitor mv, int RESULT, int bit) {
+        ic(mv, bit);
         mv.visitVarInsn(Opcodes.ILOAD, RESULT);
         mv.visitInsn(Opcodes.IOR);
         mv.visitVarInsn(Opcodes.ISTORE, RESULT);
-        mv.visitJumpInsn(Opcodes.GOTO, pfDone);
-        mv.visitLabel(noWB);
-        mv.visitIntInsn(Opcodes.BIPUSH, 8);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
-        mv.visitLabel(pfDone);
+    }
+
+    /** {@code dst = input[idx + delta]} (a UTF-16 unit read; {@code dst < 0} leaves it on the stack). */
+    private static void emitCharAt(MethodVisitor mv, int IN, int idx, int delta, int dst) {
+        mv.visitVarInsn(Opcodes.ALOAD, IN);
+        mv.visitVarInsn(Opcodes.ILOAD, idx);
+        if (delta != 0) {
+            ic(mv, delta);
+            mv.visitInsn(Opcodes.IADD);
+        }
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
+        if (dst >= 0) {
+            mv.visitVarInsn(Opcodes.ISTORE, dst);
+        }
+    }
+
+    /** {@code this.runner} onto the stack. */
+    private static void emitRunner(MethodVisitor mv) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
     }
 
     // ===== position-flag pivots: emit-time axis specialization =====
@@ -1649,17 +1450,15 @@ public final class TdfaAsmBackend {
      * lineEnd}/{@code finalEnd} exactly, per axis — no runtime axis check,
      * the selection is bytecode. The terminator set is data: the unit
      * chain, the pair guards and the constants are all emitted from the
-     * value, so a custom set specializes exactly like a stock one (for
-     * the stock values the emitted compare sequences are the ones the
-     * hand-written predicates used to emit).
+     * value, so a custom set specializes exactly like a stock one.
      */
     private static final class PfAxes {
-        /** The terminator set ({@code \n}-only or the full JDK set, or a
-         *  custom value — all bytecode-identical in shape to the old
-         *  hand-written specializations of their value). */
+        /** The terminator set ({@code \n}-only, the full JDK set, or a custom value). */
         final Terminators terms;
+
         /** EMPTY_LAST_LINE set: {@code ^}(?m) may match the empty last line. */
         final boolean emptyLastLine;
+
         /** The artifact consults FINAL_END (plain-{@code $} compiles). */
         final boolean finalEnd;
 
@@ -1682,20 +1481,6 @@ public final class TdfaAsmBackend {
     }
 
     /**
-     * Push a codepoint constant with the narrowest instruction
-     * (BIPUSH/SIPUSH/LDC) — the emitter's only primitive loader.
-     */
-    private static void constInsn(MethodVisitor mv, int v) {
-        if (v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) {
-            mv.visitIntInsn(Opcodes.BIPUSH, v);
-        } else if (v <= Short.MAX_VALUE) {
-            mv.visitIntInsn(Opcodes.SIPUSH, v);
-        } else {
-            mv.visitLdcInsn(v);
-        }
-    }
-
-    /**
      * Branch to {@code notTerm} unless the char in {@code c} is a member
      * of the terminator set — one compare per unit, emitted from the
      * value's sorted units (a two-unit pair is two units of one
@@ -1705,11 +1490,41 @@ public final class TdfaAsmBackend {
         Label isTerm = new Label();
         for (int u : terms.units()) {
             mv.visitVarInsn(Opcodes.ILOAD, c);
-            constInsn(mv, u);
+            ic(mv, u);
             mv.visitJumpInsn(Opcodes.IF_ICMPEQ, isTerm);
         }
         mv.visitJumpInsn(Opcodes.GOTO, notTerm);
         mv.visitLabel(isTerm);
+    }
+
+    /**
+     * The pair-interior exclusion, from {@code c}: when {@code loFirst},
+     * {@code c == pairLo && pos < len && charAt(pos) == pairHi} (the
+     * position sits ON the pair's first unit — not after a terminator);
+     * else {@code c == pairHi && pos > 0 && charAt(pos-1) == pairLo} (the
+     * position sits INSIDE the pair — not before one). Hit jumps to
+     * {@code hit}.
+     */
+    private static void emitPairInterior(MethodVisitor mv, int IN, int POS, int LEN, int c, boolean loFirst, PfAxes ax,
+        Label hit) {
+        Label no = new Label();
+        mv.visitVarInsn(Opcodes.ILOAD, c);
+        ic(mv, loFirst ? ax.terms.pairLo() : ax.terms.pairHi());
+        mv.visitJumpInsn(Opcodes.IF_ICMPNE, no);
+        if (loFirst) {
+            mv.visitVarInsn(Opcodes.ILOAD, POS);
+            mv.visitVarInsn(Opcodes.ILOAD, LEN);
+            mv.visitJumpInsn(Opcodes.IF_ICMPGE, no);
+            emitCharAt(mv, IN, POS, 0, -1);
+            ic(mv, ax.terms.pairHi());
+        } else {
+            mv.visitVarInsn(Opcodes.ILOAD, POS);
+            mv.visitJumpInsn(Opcodes.IFLE, no);
+            emitCharAt(mv, IN, POS, -1, -1);
+            ic(mv, ax.terms.pairLo());
+        }
+        mv.visitJumpInsn(Opcodes.IF_ICMPEQ, hit);
+        mv.visitLabel(no);
     }
 
     /**
@@ -1746,37 +1561,15 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.IFLE, done);
         if (ax.single()) {
             // if (charAt(pos-1) == unit [&& pos < len]) set
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.ISUB);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            constInsn(mv, ax.terms.units()[0]);
+            emitCharAt(mv, IN, POS, -1, -1);
+            ic(mv, ax.terms.units()[0]);
             mv.visitJumpInsn(Opcodes.IF_ICMPNE, done);
         } else {
             // prev = charAt(pos-1) → T1; if (!term(prev)) done
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.ISUB);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            mv.visitVarInsn(Opcodes.ISTORE, T1);
+            emitCharAt(mv, IN, POS, -1, T1);
             emitTerminatorCheck(mv, T1, done, ax.terms);
             if (ax.terms.hasPair()) {
-                // pair interior: prev == pairLo && pos < len && charAt(pos) == pairHi → done
-                Label noRn = new Label();
-                mv.visitVarInsn(Opcodes.ILOAD, T1);
-                constInsn(mv, ax.terms.pairLo());
-                mv.visitJumpInsn(Opcodes.IF_ICMPNE, noRn);
-                mv.visitVarInsn(Opcodes.ILOAD, POS);
-                mv.visitVarInsn(Opcodes.ILOAD, LEN);
-                mv.visitJumpInsn(Opcodes.IF_ICMPGE, noRn);
-                mv.visitVarInsn(Opcodes.ALOAD, IN);
-                mv.visitVarInsn(Opcodes.ILOAD, POS);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-                constInsn(mv, ax.terms.pairHi());
-                mv.visitJumpInsn(Opcodes.IF_ICMPEQ, done);
-                mv.visitLabel(noRn);
+                emitPairInterior(mv, IN, POS, LEN, T1, true, ax, done);
             }
         }
         if (!ax.emptyLastLine) {
@@ -1785,10 +1578,7 @@ public final class TdfaAsmBackend {
             mv.visitJumpInsn(Opcodes.IF_ICMPGE, done);
         }
         mv.visitLabel(set);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
+        orFlags(mv, RESULT, 1);
         mv.visitLabel(done);
     }
 
@@ -1804,40 +1594,18 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.IF_ICMPGE, done);
         if (ax.single()) {
             // if (charAt(pos) == unit) set
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            constInsn(mv, ax.terms.units()[0]);
+            emitCharAt(mv, IN, POS, 0, -1);
+            ic(mv, ax.terms.units()[0]);
             mv.visitJumpInsn(Opcodes.IF_ICMPNE, done);
         } else {
             // c = charAt(pos) → T2; if (!term(c)) done
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            mv.visitVarInsn(Opcodes.ISTORE, T2);
+            emitCharAt(mv, IN, POS, 0, T2);
             emitTerminatorCheck(mv, T2, done, ax.terms);
             if (ax.terms.hasPair()) {
-                // pair interior: c == pairHi && pos > 0 && charAt(pos-1) == pairLo → done
-                Label ok = new Label();
-                mv.visitVarInsn(Opcodes.ILOAD, T2);
-                constInsn(mv, ax.terms.pairHi());
-                mv.visitJumpInsn(Opcodes.IF_ICMPNE, ok);
-                mv.visitVarInsn(Opcodes.ILOAD, POS);
-                mv.visitJumpInsn(Opcodes.IFLE, ok);
-                mv.visitVarInsn(Opcodes.ALOAD, IN);
-                mv.visitVarInsn(Opcodes.ILOAD, POS);
-                mv.visitInsn(Opcodes.ICONST_1);
-                mv.visitInsn(Opcodes.ISUB);
-                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-                constInsn(mv, ax.terms.pairLo());
-                mv.visitJumpInsn(Opcodes.IF_ICMPEQ, done);
-                mv.visitLabel(ok);
+                emitPairInterior(mv, IN, POS, LEN, T2, false, ax, done);
             }
         }
-        mv.visitInsn(Opcodes.ICONST_2);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
+        orFlags(mv, RESULT, 2);
         mv.visitLabel(done);
     }
 
@@ -1861,85 +1629,51 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, LEN);
         mv.visitJumpInsn(Opcodes.IF_ICMPEQ, set);
         // c = charAt(pos) → T1
-        mv.visitVarInsn(Opcodes.ALOAD, IN);
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, T1);
+        emitCharAt(mv, IN, POS, 0, T1);
         if (ax.single()) {
             // c == unit && pos + 1 == len → set
             mv.visitVarInsn(Opcodes.ILOAD, T1);
-            constInsn(mv, ax.terms.units()[0]);
+            ic(mv, ax.terms.units()[0]);
             mv.visitJumpInsn(Opcodes.IF_ICMPNE, notSet);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.IADD);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, set);
+            emitPosPlusIsLen(mv, POS, 1, LEN, set);
             mv.visitJumpInsn(Opcodes.GOTO, notSet);
         }
         // full set: if (!term(c)) notSet
         emitTerminatorCheck(mv, T1, notSet, ax.terms);
         if (ax.terms.hasPair()) {
-            // interior of a final pair: c == pairHi && pos > 0 && charAt(pos-1) == pairLo → notSet
-            Label noInt = new Label();
-            mv.visitVarInsn(Opcodes.ILOAD, T1);
-            constInsn(mv, ax.terms.pairHi());
-            mv.visitJumpInsn(Opcodes.IF_ICMPNE, noInt);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitJumpInsn(Opcodes.IFLE, noInt);
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.ISUB);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            constInsn(mv, ax.terms.pairLo());
-            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, notSet);
-            mv.visitLabel(noInt);
+            // interior of a final pair → notSet
+            emitPairInterior(mv, IN, POS, LEN, T1, false, ax, notSet);
             // reach-the-end: c == pairLo ? (pos+1==len || (charAt(pos+1)==pairHi && pos+2==len))
             //                  : pos+1==len
             Label cr = new Label();
             mv.visitVarInsn(Opcodes.ILOAD, T1);
-            constInsn(mv, ax.terms.pairLo());
+            ic(mv, ax.terms.pairLo());
             mv.visitJumpInsn(Opcodes.IF_ICMPEQ, cr);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.IADD);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, set);
+            emitPosPlusIsLen(mv, POS, 1, LEN, set);
             mv.visitJumpInsn(Opcodes.GOTO, notSet);
             mv.visitLabel(cr);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.IADD);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, set);
-            mv.visitVarInsn(Opcodes.ALOAD, IN);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.IADD);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-            constInsn(mv, ax.terms.pairHi());
+            emitPosPlusIsLen(mv, POS, 1, LEN, set);
+            emitCharAt(mv, IN, POS, 1, -1);
+            ic(mv, ax.terms.pairHi());
             mv.visitJumpInsn(Opcodes.IF_ICMPNE, notSet);
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_2);
-            mv.visitInsn(Opcodes.IADD);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            mv.visitJumpInsn(Opcodes.IF_ICMPNE, notSet);
+            emitPosPlusIsLen(mv, POS, 2, LEN, set);
         } else {
             // no pair: every unit reaches the end as a single unit
-            mv.visitVarInsn(Opcodes.ILOAD, POS);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitInsn(Opcodes.IADD);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            mv.visitJumpInsn(Opcodes.IF_ICMPEQ, set);
+            emitPosPlusIsLen(mv, POS, 1, LEN, set);
             mv.visitJumpInsn(Opcodes.GOTO, notSet);
         }
         mv.visitLabel(set);
-        mv.visitLdcInsn(64);
-        mv.visitVarInsn(Opcodes.ILOAD, RESULT);
-        mv.visitInsn(Opcodes.IOR);
-        mv.visitVarInsn(Opcodes.ISTORE, RESULT);
+        orFlags(mv, RESULT, 64);
         mv.visitLabel(notSet);
+    }
+
+    /** Jump to {@code hit} when {@code pos + delta == len}. */
+    private static void emitPosPlusIsLen(MethodVisitor mv, int POS, int delta, int LEN, Label hit) {
+        mv.visitVarInsn(Opcodes.ILOAD, POS);
+        ic(mv, delta);
+        mv.visitInsn(Opcodes.IADD);
+        mv.visitVarInsn(Opcodes.ILOAD, LEN);
+        mv.visitJumpInsn(Opcodes.IF_ICMPEQ, hit);
     }
 
     // ===== isWord (branch to notWord if false) =====
@@ -1949,12 +1683,12 @@ public final class TdfaAsmBackend {
      * {@link #emitIsWordBranch} sends a NOT-word char; a non-spacing mark
      * with a base character is word (java's {@code Bound} rule —
      * {@code TdfaRunner.markWithBase}), anything else falls to
-     * {@code notWordEnd}. {@code idxIsPosMinus1} picks the mark's index
-     * ({@code pos - 1} for the left read, {@code pos} for the right); the
-     * inlined fast paths run with the window start 0.
+     * {@code notWordEnd}. {@code before} reads the mark at {@code pos - 1}
+     * (the left read), else at {@code pos}; the inlined fast paths run
+     * with the window start 0.
      */
     private static void emitMarkFallback(MethodVisitor mv, int lvChar, Label mark, Label doneLabel, Label notWordEnd,
-        int IN, int POS, boolean idxIsPosMinus1, String owner) {
+        int IN, int POS, boolean before) {
         mv.visitLabel(mark);
         // if (c < 0x300) not word
         mv.visitVarInsn(Opcodes.ILOAD, lvChar);
@@ -1962,7 +1696,7 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.IF_ICMPLT, notWordEnd);
         // if (markWithBase(input, idx, 0)) word
         mv.visitVarInsn(Opcodes.ALOAD, IN);
-        if (idxIsPosMinus1) {
+        if (before) {
             mv.visitVarInsn(Opcodes.ILOAD, POS);
             mv.visitInsn(Opcodes.ICONST_1);
             mv.visitInsn(Opcodes.ISUB);
@@ -1976,42 +1710,22 @@ public final class TdfaAsmBackend {
         mv.visitJumpInsn(Opcodes.GOTO, doneLabel);
     }
 
-    private static void emitIsWordBranch(MethodVisitor mv, int lvChar, Label notWord, boolean unicodeWord,
-        String owner) {
-        if (unicodeWord) {
-            mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isUnicodeWordChar", "(I)Z", false);
-            mv.visitJumpInsn(Opcodes.IFEQ, notWord);
-            return;
-        }
+    /** The ASCII word test: {@code [A-Za-z0-9_]} falls through, the rest jumps to {@code notWord}. */
+    private static void emitIsWordBranch(MethodVisitor mv, int lvChar, Label notWord) {
         Label isWord = new Label();
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitLdcInsn(95); // '_'
-        mv.visitJumpInsn(Opcodes.IF_ICMPEQ, isWord);
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitIntInsn(Opcodes.BIPUSH, 48); // '0'
-        Label cl = new Label();
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, cl);
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitIntInsn(Opcodes.BIPUSH, 57); // '9'
-        mv.visitJumpInsn(Opcodes.IF_ICMPLE, isWord);
-        mv.visitLabel(cl);
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitIntInsn(Opcodes.BIPUSH, 97); // 'a'
-        Label cu = new Label();
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, cu);
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitIntInsn(Opcodes.BIPUSH, 122); // 'z'
-        mv.visitJumpInsn(Opcodes.IF_ICMPLE, isWord);
-        mv.visitLabel(cu);
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitIntInsn(Opcodes.BIPUSH, 65); // 'A'
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notWord);
-        mv.visitVarInsn(Opcodes.ILOAD, lvChar);
-        mv.visitIntInsn(Opcodes.BIPUSH, 90); // 'Z'
-        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notWord);
+        char[] bounds = {'_', '_', '0', '9', 'a', 'z', 'A', 'Z'};
+        for (int i = 0; i < bounds.length; i += 2) {
+            Label next = new Label();
+            mv.visitVarInsn(Opcodes.ILOAD, lvChar);
+            mv.visitIntInsn(Opcodes.BIPUSH, bounds[i]);
+            mv.visitJumpInsn(Opcodes.IF_ICMPLT, next);
+            mv.visitVarInsn(Opcodes.ILOAD, lvChar);
+            mv.visitIntInsn(Opcodes.BIPUSH, bounds[i + 1]);
+            mv.visitJumpInsn(Opcodes.IF_ICMPLE, isWord);
+            mv.visitLabel(next);
+        }
+        mv.visitJumpInsn(Opcodes.GOTO, notWord);
         mv.visitLabel(isWord);
-        // fall through = is word
     }
 
     // ===== codepoint decode from surrogate pair (inline) =====
@@ -2029,31 +1743,31 @@ public final class TdfaAsmBackend {
         mv.visitInsn(Opcodes.IADD);
         mv.visitVarInsn(Opcodes.ILOAD, LEN);
         mv.visitJumpInsn(Opcodes.IF_ICMPGE, notSur);
-        mv.visitVarInsn(Opcodes.ALOAD, IN);
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, T1);
+        emitCharAt(mv, IN, POS, 1, T1);
         mv.visitVarInsn(Opcodes.ILOAD, T1);
         mv.visitLdcInsn(0xDC00);
         mv.visitJumpInsn(Opcodes.IF_ICMPLT, notSur);
         mv.visitVarInsn(Opcodes.ILOAD, T1);
         mv.visitLdcInsn(0xDFFF);
         mv.visitJumpInsn(Opcodes.IF_ICMPGT, notSur);
-        mv.visitVarInsn(Opcodes.ILOAD, C_LV);
+        emitSupplementary(mv, C_LV, T1);
+        mv.visitVarInsn(Opcodes.ISTORE, C_LV);
+        mv.visitLabel(notSur);
+    }
+
+    /** Push the codepoint of the surrogate pair {@code (high, low)}. */
+    private static void emitSupplementary(MethodVisitor mv, int high, int low) {
+        mv.visitVarInsn(Opcodes.ILOAD, high);
         mv.visitLdcInsn(0xD800);
         mv.visitInsn(Opcodes.ISUB);
         mv.visitIntInsn(Opcodes.BIPUSH, 10);
         mv.visitInsn(Opcodes.ISHL);
-        mv.visitVarInsn(Opcodes.ILOAD, T1);
+        mv.visitVarInsn(Opcodes.ILOAD, low);
         mv.visitLdcInsn(0xDC00);
         mv.visitInsn(Opcodes.ISUB);
         mv.visitInsn(Opcodes.IADD);
         mv.visitLdcInsn(0x10000);
         mv.visitInsn(Opcodes.IADD);
-        mv.visitVarInsn(Opcodes.ISTORE, C_LV);
-        mv.visitLabel(notSur);
     }
 
     // ===== isUnicodeWordChar: binary-search WORD_RANGES for \b under (?u) =====
@@ -2062,7 +1776,7 @@ public final class TdfaAsmBackend {
         MethodVisitor mv =
             cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "isUnicodeWordChar", "(I)Z", null, null);
         mv.visitCode();
-        // locals: 0 = c, 1 = lo, 2 = hi
+        // locals: 0 = c, 1 = lo, 2 = hi, 3 = mid, 4/5 = rLo/rHi
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitVarInsn(Opcodes.ISTORE, 1);
         mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "WORD_RANGES", "[I");
@@ -2084,23 +1798,10 @@ public final class TdfaAsmBackend {
         mv.visitInsn(Opcodes.IADD);
         mv.visitInsn(Opcodes.ICONST_1);
         mv.visitInsn(Opcodes.IUSHR);
-        mv.visitVarInsn(Opcodes.ISTORE, 3); // mid (local 3)
-        // rLo = WORD_RANGES[mid * 2]
-        mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "WORD_RANGES", "[I");
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitInsn(Opcodes.ICONST_2);
-        mv.visitInsn(Opcodes.IMUL);
-        mv.visitInsn(Opcodes.IALOAD);
-        mv.visitVarInsn(Opcodes.ISTORE, 4); // rLo (local 4)
-        // rHi = WORD_RANGES[mid * 2 + 1]
-        mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "WORD_RANGES", "[I");
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitInsn(Opcodes.ICONST_2);
-        mv.visitInsn(Opcodes.IMUL);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitInsn(Opcodes.IALOAD);
-        mv.visitVarInsn(Opcodes.ISTORE, 5); // rHi (local 5)
+        mv.visitVarInsn(Opcodes.ISTORE, 3);
+        // rLo = WORD_RANGES[mid * 2]; rHi = WORD_RANGES[mid * 2 + 1]
+        wordRange(mv, owner, 0, 4);
+        wordRange(mv, owner, 1, 5);
         // if (c < rLo) { hi = mid - 1; goto loop }
         mv.visitVarInsn(Opcodes.ILOAD, 0);
         mv.visitVarInsn(Opcodes.ILOAD, 4);
@@ -2134,150 +1835,85 @@ public final class TdfaAsmBackend {
         mv.visitEnd();
     }
 
+    /** {@code dst = WORD_RANGES[mid * 2 + odd]}. */
+    private static void wordRange(MethodVisitor mv, String owner, int odd, int dst) {
+        mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "WORD_RANGES", "[I");
+        mv.visitVarInsn(Opcodes.ILOAD, 3);
+        mv.visitInsn(Opcodes.ICONST_2);
+        mv.visitInsn(Opcodes.IMUL);
+        if (odd != 0) {
+            mv.visitInsn(Opcodes.ICONST_1);
+            mv.visitInsn(Opcodes.IADD);
+        }
+        mv.visitInsn(Opcodes.IALOAD);
+        mv.visitVarInsn(Opcodes.ISTORE, dst);
+    }
+
     // ===== isWordBefore / isWordAt: word-char checks that decode surrogate pairs =====
 
     /**
-     * Emits {@code private static boolean isWordBefore(int pos, int len, String input)}:
-     * whether the character immediately before {@code pos} is a word character. A low
-     * surrogate at {@code pos-1} paired with a high surrogate at {@code pos-2} is decoded
-     * to the full supplementary codepoint before the {@code isUnicodeWordChar} search, so
-     * {@code \b} adjacent to supplementary word chars (e.g. U+1D504) is computed correctly.
+     * Emits {@code private static boolean <name>(int pos, int len, String input)}:
+     * whether the character immediately before ({@code before}) or at
+     * {@code pos} is a word character. A paired surrogate is decoded to
+     * the full supplementary codepoint before the {@code isUnicodeWordChar}
+     * search, so {@code \b} adjacent to supplementary word chars (e.g.
+     * U+1D504) is computed correctly.
      */
-    private static void genIsWordBefore(ClassWriter cw, String owner) {
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "isWordBefore",
-            "(IILjava/lang/String;)Z", null, null);
+    private static void genWordNeighbor(ClassWriter cw, String owner, boolean before) {
+        // locals: 0=pos, 1=len, 2=input, 3=c, 4=other half of the pair
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
+            before ? "isWordBefore" : "isWordAt", "(IILjava/lang/String;)Z", null, null);
         mv.visitCode();
-        // locals: 0=pos, 1=len, 2=input, 3=c, 4=h
         Label notPos = new Label();
         mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitJumpInsn(Opcodes.IFLE, notPos);
-        // c = input[pos - 1]
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitInsn(Opcodes.ISUB);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, 3);
-        // if (c >= 0xDC00 && c <= 0xDFFF && pos >= 2)
-        Label notLow = new Label();
+        if (before) {
+            mv.visitJumpInsn(Opcodes.IFLE, notPos);
+        } else {
+            mv.visitVarInsn(Opcodes.ILOAD, 1);
+            mv.visitJumpInsn(Opcodes.IF_ICMPGE, notPos);
+        }
+        emitCharAt(mv, 2, 0, before ? -1 : 0, 3);
+        // c is a half that only pairs one way, and only when its partner
+        // falls inside the input: before, a LOW surrogate with a high at
+        // pos-2 (pos >= 2); at, a HIGH surrogate with a low at pos+1
+        // (pos + 1 < len).
+        int lo = before ? 0xDC00 : 0xD800, hi = before ? 0xDFFF : 0xDBFF;
+        Label notPair = new Label();
         mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitLdcInsn(0xDC00);
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notLow);
+        mv.visitLdcInsn(lo);
+        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notPair);
         mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitLdcInsn(0xDFFF);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notLow);
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitIntInsn(Opcodes.BIPUSH, 2);
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notLow);
-        // h = input[pos - 2]; if (h >= 0xD800 && h <= 0xDBFF)
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitIntInsn(Opcodes.BIPUSH, 2);
-        mv.visitInsn(Opcodes.ISUB);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, 4);
-        Label notHigh = new Label();
+        mv.visitLdcInsn(hi);
+        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notPair);
+        if (before) {
+            mv.visitVarInsn(Opcodes.ILOAD, 0);
+            mv.visitIntInsn(Opcodes.BIPUSH, 2);
+            mv.visitJumpInsn(Opcodes.IF_ICMPLT, notPair);
+        } else {
+            mv.visitVarInsn(Opcodes.ILOAD, 0);
+            mv.visitInsn(Opcodes.ICONST_1);
+            mv.visitInsn(Opcodes.IADD);
+            mv.visitVarInsn(Opcodes.ILOAD, 1);
+            mv.visitJumpInsn(Opcodes.IF_ICMPGE, notPair);
+        }
+        emitCharAt(mv, 2, 0, before ? -2 : 1, 4);
+        // if the other half is its partner (before: a HIGH; at: a LOW),
+        // decode the pair; else c is a lone half
+        Label notOther = new Label();
         mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitLdcInsn(0xD800);
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notHigh);
+        mv.visitLdcInsn(before ? 0xD800 : 0xDC00);
+        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notOther);
         mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitLdcInsn(0xDBFF);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notHigh);
-        // return isUnicodeWordChar(((h - 0xD800) << 10) + (c - 0xDC00) + 0x10000)
-        mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitLdcInsn(0xD800);
-        mv.visitInsn(Opcodes.ISUB);
-        mv.visitIntInsn(Opcodes.BIPUSH, 10);
-        mv.visitInsn(Opcodes.ISHL);
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitLdcInsn(0xDC00);
-        mv.visitInsn(Opcodes.ISUB);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitLdcInsn(0x10000);
-        mv.visitInsn(Opcodes.IADD);
+        mv.visitLdcInsn(before ? 0xDBFF : 0xDFFF);
+        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notOther);
+        emitSupplementary(mv, before ? 4 : 3, before ? 3 : 4);
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isUnicodeWordChar", "(I)Z", false);
         mv.visitInsn(Opcodes.IRETURN);
-        // return isUnicodeWordChar(c)
-        mv.visitLabel(notHigh);
-        mv.visitLabel(notLow);
+        mv.visitLabel(notOther);
+        mv.visitLabel(notPair);
         mv.visitVarInsn(Opcodes.ILOAD, 3);
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isUnicodeWordChar", "(I)Z", false);
         mv.visitInsn(Opcodes.IRETURN);
-        // return false
-        mv.visitLabel(notPos);
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitInsn(Opcodes.IRETURN);
-        mv.visitMaxs(0, 0);
-        mv.visitEnd();
-    }
-
-    /**
-     * Emits {@code private static boolean isWordAt(int pos, int len, String input)}:
-     * whether the character at {@code pos} is a word character; a high surrogate at
-     * {@code pos} paired with a low surrogate at {@code pos+1} is decoded first.
-     */
-    private static void genIsWordAt(ClassWriter cw, String owner) {
-        MethodVisitor mv =
-            cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "isWordAt", "(IILjava/lang/String;)Z", null, null);
-        mv.visitCode();
-        // locals: 0=pos, 1=len, 2=input, 3=c, 4=l
-        Label notPos = new Label();
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitVarInsn(Opcodes.ILOAD, 1);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGE, notPos);
-        // c = input[pos]
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, 3);
-        // if (c >= 0xD800 && c <= 0xDBFF && pos + 1 < len)
-        Label notHigh = new Label();
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitLdcInsn(0xD800);
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notHigh);
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitLdcInsn(0xDBFF);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notHigh);
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitVarInsn(Opcodes.ILOAD, 1);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGE, notHigh);
-        // l = input[pos + 1]; if (l >= 0xDC00 && l <= 0xDFFF)
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitVarInsn(Opcodes.ILOAD, 0);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, 4);
-        Label notLow = new Label();
-        mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitLdcInsn(0xDC00);
-        mv.visitJumpInsn(Opcodes.IF_ICMPLT, notLow);
-        mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitLdcInsn(0xDFFF);
-        mv.visitJumpInsn(Opcodes.IF_ICMPGT, notLow);
-        // return isUnicodeWordChar(((c - 0xD800) << 10) + (l - 0xDC00) + 0x10000)
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitLdcInsn(0xD800);
-        mv.visitInsn(Opcodes.ISUB);
-        mv.visitIntInsn(Opcodes.BIPUSH, 10);
-        mv.visitInsn(Opcodes.ISHL);
-        mv.visitVarInsn(Opcodes.ILOAD, 4);
-        mv.visitLdcInsn(0xDC00);
-        mv.visitInsn(Opcodes.ISUB);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitLdcInsn(0x10000);
-        mv.visitInsn(Opcodes.IADD);
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isUnicodeWordChar", "(I)Z", false);
-        mv.visitInsn(Opcodes.IRETURN);
-        // return isUnicodeWordChar(c)
-        mv.visitLabel(notLow);
-        mv.visitLabel(notHigh);
-        mv.visitVarInsn(Opcodes.ILOAD, 3);
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "isUnicodeWordChar", "(I)Z", false);
-        mv.visitInsn(Opcodes.IRETURN);
-        // return false
         mv.visitLabel(notPos);
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitInsn(Opcodes.IRETURN);
@@ -2327,6 +1963,10 @@ public final class TdfaAsmBackend {
 
     // ===== small helpers =====
 
+    /**
+     * Push an int constant with the narrowest instruction
+     * (ICONST/BIPUSH/SIPUSH/LDC) — the emitter's only primitive loader.
+     */
     private static void ic(MethodVisitor mv, int v) {
         if (v >= -1 && v <= 5) {
             mv.visitInsn(Opcodes.ICONST_0 + v);
@@ -2337,6 +1977,91 @@ public final class TdfaAsmBackend {
         } else {
             mv.visitLdcInsn(v);
         }
+    }
+
+    /** {@code return;} + maxs/end. */
+    private static void endMethod(MethodVisitor mv) {
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+    }
+
+    /** {@code REGS = TdfaRunner.takeRegs(n, sc); Arrays.fill(REGS, 0, n, -1);} — the caller's carrier pool. */
+    private static void emitTakeRegs(MethodVisitor mv, int n, int sc, int regs) {
+        ic(mv, n);
+        mv.visitVarInsn(Opcodes.ALOAD, sc);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "takeRegs", "(I" + SCRATCH_D + ")[I", false);
+        mv.visitVarInsn(Opcodes.ASTORE, regs);
+        mv.visitVarInsn(Opcodes.ALOAD, regs);
+        mv.visitInsn(Opcodes.ICONST_0);
+        ic(mv, n);
+        mv.visitInsn(Opcodes.ICONST_M1);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, "fill", "([IIII)V", false);
+    }
+
+    /** The per-start register file and (multi-valued) tag tree, into {@code REGS}/{@code TREE}. */
+    private static void emitWalkBuffers(MethodVisitor mv, Tdfa tdfa, int sc, int regs, int tree) {
+        if (tdfa.registerCount() == 0) {
+            mv.visitInsn(Opcodes.ACONST_NULL);
+            mv.visitVarInsn(Opcodes.ASTORE, regs);
+        } else {
+            // (TdfaRunner.takeRegs — the same MatchScratch.regs the
+            // interpreter uses; one carrier per matcher across all engines.
+            // Ranged fill(-1): the pooled array may be longer than n (grown
+            // by a capture-heavier pattern on this carrier); success paths
+            // clone before returning, so the pool never escapes.)
+            emitTakeRegs(mv, tdfa.registerCount(), sc, regs);
+        }
+        if (tdfa.multiValued()) {
+            // TdfaRunner.takeTree(sc) — reset per walk, exactly where the
+            // interpreter's walks take it.
+            mv.visitVarInsn(Opcodes.ALOAD, sc);
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "takeTree", "(" + SCRATCH_D + ")" + TAGTREE_D, false);
+            mv.visitVarInsn(Opcodes.ASTORE, tree);
+        }
+    }
+
+    /** Store {@code r = regs == null ? new int[0] : regs.clone()} — the returned copy of the register file. */
+    private static void emitCloneRegs(MethodVisitor mv, int n, int regs, int r) {
+        if (n == 0) {
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_INT);
+        } else {
+            mv.visitVarInsn(Opcodes.ALOAD, regs);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "[I", "clone", "()Ljava/lang/Object;", false);
+            mv.visitTypeInsn(Opcodes.CHECKCAST, "[I");
+        }
+        mv.visitVarInsn(Opcodes.ASTORE, r);
+    }
+
+    /** With {@code (this, start, end, regs)} on the stack: {@code new MatchHolder(...)}, the tag tree snapshot too on multi-valued artifacts. */
+    private static void emitHolderCtor(MethodVisitor mv, boolean multi, int tree) {
+        if (multi) {
+            mv.visitVarInsn(Opcodes.ALOAD, tree);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TAGTREE, "snapshot", "()" + TAGTREE_D, false);
+        }
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, HOLDER, "<init>", multi ? "(II[I" + TAGTREE_D + ")V" : "(II[I)V",
+            false);
+    }
+
+    /** Load the eager-φ arguments: {@code state, regs, pos} and the {@code pf} local when {@code pf >= 0}. */
+    private static void emitPhiArgs(MethodVisitor mv, int state, int regs, int pos, int pf, boolean masked) {
+        mv.visitVarInsn(Opcodes.ILOAD, state);
+        mv.visitVarInsn(Opcodes.ALOAD, regs);
+        mv.visitVarInsn(Opcodes.ILOAD, pos);
+        if (masked) {
+            mv.visitVarInsn(Opcodes.ILOAD, pf);
+        }
+    }
+
+    /** Invoke {@code phi} (void) or {@code phiMasked} (boolean) with the argument tail on the stack. */
+    private static void emitPhiCall(MethodVisitor mv, String owner, boolean masked, boolean multi, int tree) {
+        if (multi) {
+            mv.visitVarInsn(Opcodes.ALOAD, tree);
+        }
+        String s = multi ? TAGTREE_D : "";
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, masked ? "phiMasked" : "phi",
+            masked ? "(I[III" + s + ")Z" : "(I[II" + s + ")V", false);
     }
 
     /**
@@ -2352,14 +2077,12 @@ public final class TdfaAsmBackend {
         MethodVisitor mv =
             cw.visitMethod(Opcodes.ACC_PUBLIC, "matchWhole", "(" + CS_D + SCRATCH_D + ")L" + RESULT + ";", null, null);
         mv.visitCode();
-        // locals: 1 = input, 2 = sc
         Label isStr = new Label();
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitTypeInsn(Opcodes.INSTANCEOF, STR);
         mv.visitJumpInsn(Opcodes.IFNE, isStr);
         emitTrace(mv, "GENERIC");
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, BASE, "runner", RUNNER_D);
+        emitRunner(mv);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitVarInsn(Opcodes.ALOAD, 2);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RUNNER, "matchWhole", "(" + CS_D + SCRATCH_D + ")L" + RESULT + ";",
@@ -2410,29 +2133,8 @@ public final class TdfaAsmBackend {
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "length", "()I", false);
         mv.visitVarInsn(Opcodes.ISTORE, LEN);
         // regs from the caller's carrier pool (clone-before-return, as
-        // extractOne); ranged fill — pooled array may exceed n.
-        if (tdfa.registerCount() == 0) {
-            mv.visitInsn(Opcodes.ACONST_NULL);
-            mv.visitVarInsn(Opcodes.ASTORE, REGS);
-        } else {
-            // REGS = TdfaRunner.takeRegs(n, sc); Arrays.fill(REGS, 0, n, -1);
-            ic(mv, tdfa.registerCount());
-            mv.visitVarInsn(Opcodes.ALOAD, 1); // sc
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "takeRegs", "(I" + SCRATCH_D + ")[I", false);
-            mv.visitVarInsn(Opcodes.ASTORE, REGS);
-            mv.visitVarInsn(Opcodes.ALOAD, REGS);
-            mv.visitInsn(Opcodes.ICONST_0);
-            ic(mv, tdfa.registerCount());
-            mv.visitInsn(Opcodes.ICONST_M1);
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, "fill", "([IIII)V", false);
-        }
-        if (multi) {
-            // TREE = TdfaRunner.takeTree(sc) — reset per walk (parity with
-            // the interpreter's wholeWalk).
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNNER, "takeTree", "(" + SCRATCH_D + ")" + TAGTREE_D, false);
-            mv.visitVarInsn(Opcodes.ASTORE, TREE);
-        }
+        // extractOne)
+        emitWalkBuffers(mv, tdfa, 1, REGS, TREE);
         // fastPath ⇒ every entry mask is zero: no start-entry check to emit
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitVarInsn(Opcodes.ISTORE, STATE);
@@ -2445,22 +2147,19 @@ public final class TdfaAsmBackend {
         mv.visitVarInsn(Opcodes.ILOAD, POS);
         mv.visitVarInsn(Opcodes.ILOAD, LEN);
         mv.visitJumpInsn(Opcodes.IF_ICMPGE, eof);
-        mv.visitVarInsn(Opcodes.ALOAD, IN);
-        mv.visitVarInsn(Opcodes.ILOAD, POS);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STR, "charAt", "(I)C", false);
-        mv.visitVarInsn(Opcodes.ISTORE, C_LV);
+        emitCharAt(mv, IN, POS, 0, C_LV);
         emitCodePointDecode(mv, IN, C_LV, POS, LEN, PF); // PF slot doubles as scratch t1
-        emitDfaDispatch(mv, tdfa, owner, IN, STATE, POS, LEN, PF, C_LV, REGS, TREE, loop, dead, op);
+        emitDfaDispatch(mv, tdfa, STATE, POS, PF, C_LV, REGS, TREE, loop, dead, op);
         mv.visitLabel(dead);
         mv.visitInsn(Opcodes.ACONST_NULL);
         mv.visitInsn(Opcodes.ARETURN);
 
         // EOF: accept gate + eager φ reading EOF-time registers, then the holder
         mv.visitLabel(eof);
+        Label noAcc = new Label();
         mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "IS_ACCEPT", "[I");
         mv.visitVarInsn(Opcodes.ILOAD, STATE);
         mv.visitInsn(Opcodes.IALOAD);
-        Label noAcc = new Label();
         mv.visitJumpInsn(Opcodes.IFEQ, noAcc);
         if (byMask != null) {
             // φ-variant accepting states: fm cell at [state*64 + eofFlags]
@@ -2475,45 +2174,19 @@ public final class TdfaAsmBackend {
             mv.visitVarInsn(Opcodes.ILOAD, LEN);
             mv.visitVarInsn(Opcodes.ALOAD, IN);
             mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "positionFlagsC", "(IILjava/lang/String;)I", false);
-            if (multi) {
-                mv.visitVarInsn(Opcodes.ALOAD, TREE);
-            }
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "phiMasked",
-                multi ? "(I[III" + TAGTREE_D + ")Z" : "(I[III)Z", false);
+            emitPhiCall(mv, owner, true, multi, TREE);
             mv.visitJumpInsn(Opcodes.IFEQ, noAcc);
         } else if (tdfa.registerCount() > 0) {
-            mv.visitVarInsn(Opcodes.ILOAD, STATE);
-            mv.visitVarInsn(Opcodes.ALOAD, REGS);
-            mv.visitVarInsn(Opcodes.ILOAD, LEN);
-            if (multi) {
-                mv.visitVarInsn(Opcodes.ALOAD, TREE);
-            }
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "phi", multi ? "(I[II" + TAGTREE_D + ")V" : "(I[II)V",
-                false);
+            emitPhiArgs(mv, STATE, REGS, LEN, -1, false);
+            emitPhiCall(mv, owner, false, multi, TREE);
         }
-        // r = regs == null ? new int[0] : regs.clone();
-        // return new MatchHolder(0, len, r)
-        if (tdfa.registerCount() == 0) {
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_INT);
-        } else {
-            mv.visitVarInsn(Opcodes.ALOAD, REGS);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "[I", "clone", "()Ljava/lang/Object;", false);
-            mv.visitTypeInsn(Opcodes.CHECKCAST, "[I");
-        }
-        mv.visitVarInsn(Opcodes.ASTORE, 8); // r
+        emitCloneRegs(mv, tdfa.registerCount(), REGS, 8); // r
         mv.visitTypeInsn(Opcodes.NEW, HOLDER);
         mv.visitInsn(Opcodes.DUP);
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitVarInsn(Opcodes.ILOAD, LEN);
         mv.visitVarInsn(Opcodes.ALOAD, 8);
-        if (multi) {
-            mv.visitVarInsn(Opcodes.ALOAD, TREE);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TAGTREE, "snapshot", "()" + TAGTREE_D, false);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, HOLDER, "<init>", "(II[I" + TAGTREE_D + ")V", false);
-        } else {
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, HOLDER, "<init>", "(II[I)V", false);
-        }
+        emitHolderCtor(mv, multi, TREE);
         mv.visitInsn(Opcodes.ARETURN);
         mv.visitLabel(noAcc);
         mv.visitInsn(Opcodes.ACONST_NULL);
@@ -2587,24 +2260,22 @@ public final class TdfaAsmBackend {
                 total += 25; // range check + transition setup
                 int opsOff = rg[o + 3];
                 if (opsOff != 0) {
-                    int j = opsOff;
-                    while (j < op.length && op[j] != Tdfa.OP_END) {
-                        // appends emit an INVOKESTATIC helper call (~2x a
-                        // plain store op)
-                        total += op[j] == Tdfa.OP_APPEND_POS ? 15 : 7;
-                        j += 3;
-                    }
+                    total += opsBytes(op, opsOff, true);
                 }
             }
             // Final-ops per accept state
             if (sfo[s] != 0) {
-                int j = sfo[s], ops = 0;
-                while (j < op.length && op[j] != Tdfa.OP_END) {
-                    ops += op[j] == Tdfa.OP_APPEND_POS ? 15 : 7;
-                    j += 3;
-                }
-                total += ops;
+                total += opsBytes(op, sfo[s], true);
             }
+        }
+        return total;
+    }
+
+    /** Byte cost of the ops list at {@code off} (~7 B/op; appends emit an INVOKESTATIC helper call, ~2x). */
+    private static int opsBytes(int[] op, int off, boolean appends) {
+        int total = 0;
+        for (int j = off; j < op.length && op[j] != Tdfa.OP_END; j += 3) {
+            total += appends && op[j] == Tdfa.OP_APPEND_POS ? 15 : 7;
         }
         return total;
     }
@@ -2646,16 +2317,10 @@ public final class TdfaAsmBackend {
             }
             total += 340 + 4 * (stride - 64); // lookupswitch key + tableswitch + return glue
             for (int c : cells) {
-                if (c <= 0) {
-                    total += 4;
-                    continue;
+                if (c > 0) {
+                    total += opsBytes(op, c, false);
                 } // dead or ops-less cell
-                int j = c;
-                while (j < op.length && op[j] != Tdfa.OP_END) {
-                    total += 7;
-                    j += 3;
-                }
-                total += 8;
+                total += c <= 0 ? 4 : 8;
             }
         }
         return total;
