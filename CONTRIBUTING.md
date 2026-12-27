@@ -45,6 +45,14 @@ there. Short on process, long on bar.
   transparent; a status page's job is to make the residue impossible
   to misread.
 
+## Size
+
+The tree's size is counted in Java lexemes, not lines — comments and
+whitespace are free, shorter names and longer lines change nothing.
+`scripts/token-count.py` reports the buckets; `--baseline main` shows
+what a branch adds or removes. A change that lands should not grow
+production without saying why.
+
 ## Code style
 
 One ruleset, three artifacts in `config/codestyle/` — import `tdfa-idea.xml`
