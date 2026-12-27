@@ -356,14 +356,7 @@ public final class Resolve {
                     throw new IllegalStateException("not a shorthand: [\\" + s.kind + "]");
             }
         }
-        int[] positive;
-        if (s.kind == 'w') {
-            positive = unicodeWordRanges();
-        } else if (s.kind == 'd') {
-            positive = unicodeDigitRanges();
-        } else {
-            positive = R_UNICODE_SPACE;
-        }
+        int[] positive = unicodeShorthandRanges(s.kind);
         if (s.negated && ci && s.kind == 'w') {
             // \W folds the POSITIVE set first, then complements.
             return RangeMath.complement(foldExpandRanges(positive, s.uni));
@@ -400,15 +393,7 @@ public final class Resolve {
                     }
                     continue; // the provider's reading replaces the orbit closure
                 }
-                for (int cp = lo; cp <= hi; cp++) {
-                    meter.tick(BudgetWeights.FOLD_SCAN_CODEPOINT_TICKS);
-                    int[] fr = CaseFoldTable.universeFold(cp, uni, provider);
-                    if (fr != null) {
-                        for (int v : fr) {
-                            ivs.add(new int[]{v, v});
-                        }
-                    }
-                }
+                addOrbit(ivs, lo, hi, uni);
             }
         }
         return RangeMath.mergeIntervals(ivs);
@@ -462,15 +447,16 @@ public final class Resolve {
                     throw new IllegalStateException("not a shorthand: \\" + s.kind);
             }
         }
-        int[] ranges;
-        if (s.kind == 'w') {
-            ranges = unicodeWordRanges();
-        } else if (s.kind == 'd') {
-            ranges = unicodeDigitRanges();
-        } else {
-            ranges = R_UNICODE_SPACE;
+        return new CharClass(unicodeShorthandRanges(s.kind), s.negated);
+    }
+
+    /** A Unicode-mode shorthand's positive ranges: \w and \d from the
+     *  provider (cached), \s the fixed Unicode space set. */
+    private int[] unicodeShorthandRanges(char kind) {
+        if (kind == 'w') {
+            return unicodeWordRanges();
         }
-        return new CharClass(ranges, s.negated);
+        return kind == 'd' ? unicodeDigitRanges() : R_UNICODE_SPACE;
     }
 
     /** Atom for one literal codepoint: BMP stays {@link Ast.Symbol}; a
@@ -507,17 +493,23 @@ public final class Resolve {
         for (int i = 0; i < arr.length; i += 2) {
             int lo = arr[i], hi = arr[i + 1];
             ivs.add(new int[]{lo, hi});
-            for (int cp = lo; cp <= hi; cp++) {
-                meter.tick(BudgetWeights.FOLD_SCAN_CODEPOINT_TICKS);
-                int[] fr = CaseFoldTable.universeFold(cp, uni, provider);
-                if (fr != null) {
-                    for (int v : fr) {
-                        ivs.add(new int[]{v, v});
-                    }
+            addOrbit(ivs, lo, hi, uni);
+        }
+        return RangeMath.mergeIntervals(ivs);
+    }
+
+    /** Every codepoint of [lo, hi] that has a fold counterpart under the
+     *  universe contributes its orbit as singletons. */
+    private void addOrbit(List<int[]> ivs, int lo, int hi, boolean uni) {
+        for (int cp = lo; cp <= hi; cp++) {
+            meter.tick(BudgetWeights.FOLD_SCAN_CODEPOINT_TICKS);
+            int[] fr = CaseFoldTable.universeFold(cp, uni, provider);
+            if (fr != null) {
+                for (int v : fr) {
+                    ivs.add(new int[]{v, v});
                 }
             }
         }
-        return RangeMath.mergeIntervals(ivs);
     }
 
     private static final class Frame {
@@ -596,7 +588,8 @@ public final class Resolve {
         // at the closure dedup). {0,1} builds no iteration and stays
         // unmarked.
         boolean loopCopies = r.max == Integer.MAX_VALUE || r.max >= 2;
-        r.zeroWidthExit = loopCopies && !policy.emptyIterationSpans && nullableBody(r.body) && !dissolvableBody(r.body);
+        r.zeroWidthExit =
+            loopCopies && !policy.emptyIterationSpans && Ast.nullable(r.body, false) && !dissolvableBody(r.body);
         if (!r.quantifiedCapture) {
             return;
         }
@@ -646,7 +639,7 @@ public final class Resolve {
         }
         Ast body = ch.get(1);
         boolean aShape = r.min == 0 && r.max >= 2 && dissolvableBody(body);
-        boolean bShape = r.max == Integer.MAX_VALUE && nullableBody(body) && !dissolvableBody(body);
+        boolean bShape = r.max == Integer.MAX_VALUE && Ast.nullable(body, false) && !dissolvableBody(body);
         if (!aShape && !bShape) {
             return;
         }
@@ -667,20 +660,11 @@ public final class Resolve {
 
     /** Set {@link Ast.Tag#surfaceFinal} on every Tag under {@code e} (see the B-mark). */
     private static void markSubtreeSurface(Ast e) {
-        Deque<Ast> work = new ArrayDeque<>();
-        work.push(e);
-        while (!work.isEmpty()) {
-            Ast a = work.pop();
+        Ast.walk(e, a -> {
             if (a instanceof Ast.Tag) {
                 ((Ast.Tag) a).surfaceFinal = true;
-            } else if (a instanceof Ast.Concat) {
-                work.addAll(((Ast.Concat) a).children);
-            } else if (a instanceof Ast.Alt) {
-                work.addAll(((Ast.Alt) a).children);
-            } else if (a instanceof Ast.Repeat) {
-                work.push(((Ast.Repeat) a).body);
             }
-        }
+        });
     }
 
     /**
@@ -705,86 +689,6 @@ public final class Resolve {
             }
         }
         return true;
-    }
-
-    /**
-     * Whether {@code e} can match the empty string (nullable) — the
-     * sub-family B body test (with {@link #dissolvableBody} false:
-     * emptiness reachable only THROUGH a choice point). The syntactic
-     * twin of the Builder's {@code isNullable}: Concat needs every child,
-     * Alt any branch, a Repeat with {@code min == 0} skips, and one with
-     * {@code min >= 1} inherits the body's nullability. Iterative
-     * post-order AND/OR evaluation — one frame per container, leaf
-     * verdicts inline — so nesting depth costs heap, never JVM stack
-     * (the parser itself is iterative for the same reason).
-     */
-    private static boolean nullableBody(Ast e) {
-        Deque<NFrame> stack = new ArrayDeque<>();
-        NFrame root = new NFrame(e);
-        stack.push(root);
-        while (!stack.isEmpty()) {
-            NFrame f = stack.peek();
-            if (f.children == null) {
-                Ast n = f.node;
-                if (n instanceof Ast.Concat) {
-                    f.children = ((Ast.Concat) n).children;
-                } else if (n instanceof Ast.Alt) {
-                    f.children = ((Ast.Alt) n).children;
-                } else if (n instanceof Ast.Repeat) {
-                    if (((Ast.Repeat) n).min == 0) {
-                        f.finish(true); // can skip the body entirely
-                    } else {
-                        f.children = Collections.singletonList(((Ast.Repeat) n).body);
-                    }
-                } else if (n instanceof Ast.Tag || n instanceof Ast.Empty || n instanceof Ast.Assertion) {
-                    f.finish(true); // zero-width
-                } else {
-                    f.finish(false); // Symbol/CharClass consume
-                }
-            }
-            if (f.children != null && f.idx < f.children.size()) {
-                stack.push(new NFrame(f.children.get(f.idx++)));
-                continue;
-            }
-            if (f.children != null && !f.leaf) {
-                // container fold: Concat/Repeat{min>0} need every child, Alt any
-                f.result = f.node instanceof Ast.Alt ? f.trues > 0 : f.falses == 0;
-            }
-            stack.pop();
-            if (!stack.isEmpty()) {
-                stack.peek().tally(f.result);
-            }
-        }
-        return root.result;
-    }
-
-    /** One nullableBody evaluation frame (see there). */
-    private static final class NFrame {
-        final Ast node;
-        List<Ast> children;
-        int idx;
-        int trues;
-        int falses;
-        boolean result;
-        boolean leaf;
-
-        NFrame(Ast node) {
-            this.node = node;
-        }
-
-        void finish(boolean verdict) {
-            children = Collections.emptyList();
-            leaf = true;
-            result = verdict;
-        }
-
-        void tally(boolean childResult) {
-            if (childResult) {
-                trues++;
-            } else {
-                falses++;
-            }
-        }
     }
 
     /**

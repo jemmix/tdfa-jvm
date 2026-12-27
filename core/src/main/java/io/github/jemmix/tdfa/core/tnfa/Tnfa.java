@@ -420,23 +420,14 @@ public final class Tnfa {
                     "named group '" + e.getKey() + "' names group " + g + " outside 1.." + groupCount);
             }
         }
-        ArrayDeque<Ast> work = new ArrayDeque<>();
-        work.push(parsed.ast());
-        while (!work.isEmpty()) {
-            Ast e = work.pop();
+        Ast.walk(parsed.ast(), e -> {
             if (e instanceof Ast.Tag) {
                 int t = ((Ast.Tag) e).tag;
                 if (t < 1 || t > tagCount) {
                     throw new IllegalArgumentException("tag " + t + " outside 1.." + tagCount);
                 }
-            } else if (e instanceof Ast.Concat) {
-                work.addAll(((Ast.Concat) e).children);
-            } else if (e instanceof Ast.Alt) {
-                work.addAll(((Ast.Alt) e).children);
-            } else if (e instanceof Ast.Repeat) {
-                work.push(((Ast.Repeat) e).body);
             }
-        }
+        });
     }
 
     /** The shared tail of both entries: meaning resolution, the
@@ -468,20 +459,25 @@ public final class Tnfa {
         // match time — meaningless for a tag whose whole point is its
         // per-iteration offset SEQUENCE (and a fixed tag whose base is
         // multi-valued has no single value to derive from).
-        int[] fixedBase;
-        int[] fixedOffset;
-        if (multiValuedTags) {
-            fixedBase = new int[parsed.tagCount() + 1];
-            fixedOffset = new int[parsed.tagCount() + 1];
-        } else {
-            FixedTags.apply(ast);
-            fixedBase = new int[parsed.tagCount() + 1];
-            fixedOffset = new int[parsed.tagCount() + 1];
-            collectFixedAnnotations(ast, fixedBase, fixedOffset);
-        }
         int tagCount = parsed.tagCount();
-        boolean[] dissolved = collectMarked(ast, tagCount, false);
-        boolean[] surfaced = collectMarked(ast, tagCount, true);
+        int[] fixedBase = new int[tagCount + 1];
+        int[] fixedOffset = new int[tagCount + 1];
+        if (!multiValuedTags) {
+            FixedTags.apply(ast);
+            Ast.walk(ast, e -> {
+                if (e instanceof Ast.Tag) {
+                    Ast.Tag t = (Ast.Tag) e;
+                    if (t.fixedOn != 0) {
+                        fixedBase[t.tag] = t.fixedOn;
+                        fixedOffset[t.tag] = t.fixedOffset;
+                    }
+                }
+            });
+        }
+        MarkCollector marks = new MarkCollector(tagCount);
+        Ast.walk(ast, marks);
+        boolean[] dissolved = marks.dissolved;
+        boolean[] surfaced = marks.surfaced;
         if (Boolean.getBoolean("tdfa.debug")) {
             int n = 0;
             for (int t = 1; t <= tagCount; t++) {
@@ -503,63 +499,40 @@ public final class Tnfa {
         return nfa;
     }
 
-    /** Collect {@link Ast.Tag#fixedOn} / {@link Ast.Tag#fixedOffset} annotations into
-     *  1-indexed arrays for forwarding to the TDFA compiler. Iterative
-     *  worklist — the front-end puts no bound on AST depth, so no walk here
-     *  may consume program stack proportional to it. */
-    private static void collectFixedAnnotations(Ast root, int[] fixedBase, int[] fixedOffset) {
-        ArrayDeque<Ast> work = new ArrayDeque<>();
-        work.push(root);
-        while (!work.isEmpty()) {
-            Ast e = work.pop();
-            if (e instanceof Ast.Tag) {
-                Ast.Tag t = (Ast.Tag) e;
-                if (t.fixedOn != 0) {
-                    fixedBase[t.tag] = t.fixedOn;
-                    fixedOffset[t.tag] = t.fixedOffset;
-                }
-            } else if (e instanceof Ast.Concat) {
-                work.addAll(((Ast.Concat) e).children);
-            } else if (e instanceof Ast.Alt) {
-                work.addAll(((Ast.Alt) e).children);
-            } else if (e instanceof Ast.Repeat) {
-                work.push(((Ast.Repeat) e).body);
-            }
-        }
-    }
-
-    /** Collect the meaning-resolution pass's family-6 marks — sub-family A
-     *  ({@link Ast.Tag#dissolved}) or B ({@link Ast.Tag#surfaceFinal})
-     *  per the flag — into a 1-indexed array for the determinizer's
-     *  final-φ overrides; {@code null} when nothing marked (every
+    /** Collects the meaning-resolution pass's family-6 marks — sub-family A
+     *  ({@link Ast.Tag#dissolved}) and B ({@link Ast.Tag#surfaceFinal}) —
+     *  into 1-indexed arrays for the determinizer's final-φ overrides;
+     *  each is {@code null} when nothing is marked (every
      *  maximal-iteration compile (the axis set) — the field stays absent,
-     *  not empty, so identity
-     *  checks are one reference test). Iterative worklist like
-     *  {@link #collectFixedAnnotations}: pre-desugar AST, each Tag
-     *  visited exactly once, no stack recursion.
-     */
-    private static boolean[] collectMarked(Ast root, int tagCount, boolean surface) {
-        boolean[] marked = null;
-        ArrayDeque<Ast> work = new ArrayDeque<>();
-        work.push(root);
-        while (!work.isEmpty()) {
-            Ast e = work.pop();
-            if (e instanceof Ast.Tag) {
-                if (surface ? ((Ast.Tag) e).surfaceFinal : ((Ast.Tag) e).dissolved) {
-                    if (marked == null) {
-                        marked = new boolean[tagCount + 1];
-                    }
-                    marked[((Ast.Tag) e).tag] = true;
+     *  not empty, so identity checks are one reference test). */
+    private static final class MarkCollector implements Ast.Visitor {
+        private final int tagCount;
+        boolean[] dissolved;
+        boolean[] surfaced;
+
+        MarkCollector(int tagCount) {
+            this.tagCount = tagCount;
+        }
+
+        @Override
+        public void visit(Ast e) {
+            if (!(e instanceof Ast.Tag)) {
+                return;
+            }
+            Ast.Tag t = (Ast.Tag) e;
+            if (t.dissolved) {
+                if (dissolved == null) {
+                    dissolved = new boolean[tagCount + 1];
                 }
-            } else if (e instanceof Ast.Concat) {
-                work.addAll(((Ast.Concat) e).children);
-            } else if (e instanceof Ast.Alt) {
-                work.addAll(((Ast.Alt) e).children);
-            } else if (e instanceof Ast.Repeat) {
-                work.push(((Ast.Repeat) e).body);
+                dissolved[t.tag] = true;
+            }
+            if (t.surfaceFinal) {
+                if (surfaced == null) {
+                    surfaced = new boolean[tagCount + 1];
+                }
+                surfaced[t.tag] = true;
             }
         }
-        return marked;
     }
 
     private static final class Builder {
@@ -602,30 +575,60 @@ public final class Tnfa {
             return counter++;
         }
 
-        void eps(int from, int to, int pri) {
+        /** Emit one raw ε-edge record {@code [from, to, pri, tag, emptyMask,
+         *  forkRole+1]}, metered and charged like every builder action (the
+         *  split's duplicates pass tag and mask through verbatim). */
+        private void add(int[] edge, int bytes) {
             meter.tick(BudgetWeights.TNFA_BUILD_ACTION_TICKS);
-            charge(BudgetWeights.TNFA_EPS_EDGE_BYTES);
-            eps.add(new int[]{from, to, pri, NO_TAG, 0, 0});
+            charge(bytes);
+            eps.add(edge);
+        }
+
+        void eps(int from, int to, int pri) {
+            add(new int[]{from, to, pri, NO_TAG, 0, 0}, BudgetWeights.TNFA_EPS_EDGE_BYTES);
         }
 
         void taggedEps(int from, int to, int pri, int tag) {
-            meter.tick(BudgetWeights.TNFA_BUILD_ACTION_TICKS);
-            charge(BudgetWeights.TNFA_EPS_EDGE_BYTES);
-            eps.add(new int[]{from, to, pri, tag, 0, 0});
+            add(new int[]{from, to, pri, tag, 0, 0}, BudgetWeights.TNFA_EPS_EDGE_BYTES);
         }
 
         void anchorEps(int from, int to, int pri, int emptyMask) {
-            meter.tick(BudgetWeights.TNFA_BUILD_ACTION_TICKS);
-            charge(BudgetWeights.TNFA_EPS_EDGE_BYTES);
-            eps.add(new int[]{from, to, pri, NO_TAG, emptyMask, 0});
+            add(new int[]{from, to, pri, NO_TAG, emptyMask, 0}, BudgetWeights.TNFA_EPS_EDGE_BYTES);
         }
 
         /** A possessive fork's ε-edge: {@code role} = (forkId << 1) | rank
          *  (rank 0 BODY, 1 EXIT); stored as role+1 (0 = none). */
         void forkEps(int from, int to, int pri, int role) {
-            meter.tick(BudgetWeights.TNFA_BUILD_ACTION_TICKS);
-            charge(BudgetWeights.TNFA_EPS_EDGE_BYTES);
-            eps.add(new int[]{from, to, pri, NO_TAG, 0, role + 1});
+            add(new int[]{from, to, pri, NO_TAG, 0, role + 1}, BudgetWeights.TNFA_EPS_EDGE_BYTES);
+        }
+
+        /** A fork-stamped ε-edge when {@code fork} is set, the plain ε-edge
+         *  otherwise (an unstamped fork's BODY role is 0, so the callers
+         *  pass the fork verdict, not the role). */
+        private void edge(boolean fork, int from, int to, int pri, int role) {
+            if (fork) {
+                forkEps(from, to, pri, role);
+            } else {
+                eps(from, to, pri);
+            }
+        }
+
+        private static boolean pfork(BuildFrame f) {
+            return f.forkBody != 0 || f.forkExit != 0;
+        }
+
+        /** A loop's iterate/exit pair off {@code from}: through the body's
+         *  own possessive fork when it has one; else the E1/kernel-split
+         *  stamp (docs/fuzz-jur-2026-11-25.md) for a plain greedy loop over
+         *  a forked body — the exit edge carries the body fork's ENTER
+         *  stamp: the exit path reads completed-and-exited (body+exit — the
+         *  BACKTRACK point, immune to the give-back's pure-exit drop), the
+         *  loop's give-back semantics; else plain. */
+        private void loopExit(int from, int bodyStart, BuildFrame f) {
+            boolean forked = pfork(f);
+            edge(forked, from, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
+            edge(forked || possessiveForks > f.forkLo, from, f.entryTo, f.skipPri,
+                forked ? f.forkExit : (f.forkLo << 2) | 3); // or exit (no ntag)
         }
 
         void sym(int from, int to, CharClass cc) {
@@ -754,7 +757,11 @@ public final class Tnfa {
                         BitSet union = new BitSet();
                         for (Ast child : ch) {
                             BitSet g = new BitSet();
-                            collectGroups(child, g);
+                            Ast.walk(child, n -> {
+                                if (n instanceof Ast.Tag) {
+                                    g.set((((Ast.Tag) n).tag + 1) / 2);
+                                }
+                            });
                             branchGroups.add(g);
                             union.or(g);
                         }
@@ -806,6 +813,9 @@ public final class Tnfa {
                     boolean lazy = !r.greedy;
                     int bodyPri = lazy ? 2 : 1;
                     int skipPri = lazy ? 1 : 2;
+                    f.node = body;
+                    f.bodyPri = bodyPri;
+                    f.skipPri = skipPri;
                     if (r.possessive) {
                         if (possessiveForks >= 12) {
                             throw new PatternSyntaxException("too many possessive quantifiers (max 12 per pattern)");
@@ -845,9 +855,6 @@ public final class Tnfa {
                     if (min == 0 && max == 1) {
                         // e? : newStart -(pri bodyPri)-> body -> entryTo ; newStart -(pri skipPri)-> [ntags] -> entryTo
                         f.kind = BuildFrame.QUEST;
-                        f.node = body;
-                        f.bodyPri = bodyPri;
-                        f.skipPri = skipPri;
                         f.s = fresh();
                         frames.push();
                         stack.push(f);
@@ -882,11 +889,8 @@ public final class Tnfa {
                         //     traversed (re2j (a*?)* on "aaa" = [0,0) g1=[0,0)), which a
                         //     plain hub loop cannot: the ε-pass collapses into the hub
                         //     dedup and the surviving accept loses to the body's rune.
-                        if (isNullable(body)) {
+                        if (Ast.nullable(body, true)) {
                             f.kind = BuildFrame.STAR_NULLABLE;
-                            f.node = body;
-                            f.bodyPri = bodyPri;
-                            f.skipPri = skipPri;
                             f.s = fresh(); // plus loop hub (at body exit)
                             f.zweSplit = r.zeroWidthExit; // finding 2's unbounded mirror
                             f.zweLo = counter;
@@ -896,9 +900,6 @@ public final class Tnfa {
                             pushNode(stack, body, f.s);
                         } else {
                             f.kind = BuildFrame.STAR_PLAIN;
-                            f.node = body;
-                            f.bodyPri = bodyPri;
-                            f.skipPri = skipPri;
                             f.s = fresh(); // pre-loop decision: initial skip vs enter
                             f.hub = fresh(); // loop hub: iterate vs exit
                             f.forkLo = possessiveForks;
@@ -911,9 +912,6 @@ public final class Tnfa {
                     if (min == 1 && max == Integer.MAX_VALUE) {
                         // e+ : body followed by e* (the e* uses the lazy/greedy preference)
                         f.kind = BuildFrame.PLUS;
-                        f.node = body;
-                        f.bodyPri = bodyPri;
-                        f.skipPri = skipPri;
                         f.s = fresh();
                         f.zweSplit = r.zeroWidthExit; // finding 2's unbounded mirror
                         f.zweLo = counter;
@@ -931,9 +929,6 @@ public final class Tnfa {
                     // paths java never explores (see BOUNDED_ZWE).
                     if (r.zeroWidthExit) {
                         f.kind = BuildFrame.BOUNDED_ZWE;
-                        f.node = body;
-                        f.bodyPri = bodyPri;
-                        f.skipPri = skipPri;
                         f.zweTail = max == Integer.MAX_VALUE;
                         f.zweMandatory = f.zweTail ? min - 1 : min;
                         f.zweUnits = f.zweMandatory + (f.zweTail ? 1 : max - min);
@@ -1035,12 +1030,7 @@ public final class Tnfa {
                     // Prepend ntags for missing groups (in union but not in this branch).
                     BitSet missing = (BitSet) f.union.clone();
                     missing.andNot(f.branchGroups.get(f.idx));
-                    for (int g = missing.length(); (g = missing.previousSetBit(g - 1)) >= 0;) {
-                        int ntagState = fresh();
-                        int closeTag = 2 * g; // close tag of group g (positive number)
-                        taggedEps(ntagState, altStart, 1, -closeTag); // negative = nil
-                        altStart = ntagState;
-                    }
+                    altStart = ntagPrefix(missing, altStart);
                     eps(f.newStart, altStart, f.idx + 1);
                     f.idx++;
                     if (f.idx < f.ch.size()) {
@@ -1084,18 +1074,10 @@ public final class Tnfa {
                 }
                 if (f.kind == BuildFrame.QUEST) {
                     int bodyStart = result;
-                    if (f.forkBody != 0 || f.forkExit != 0) {
-                        forkEps(f.s, bodyStart, f.bodyPri, f.forkBody);
-                    } else {
-                        eps(f.s, bodyStart, f.bodyPri);
-                    }
+                    edge(pfork(f), f.s, bodyStart, f.bodyPri, f.forkBody);
                     // Initial skip path: prepend ntags for body groups (0 iterations ⇒ no match).
                     int skipTarget = ntagChain(f.node, f.entryTo);
-                    if (f.forkBody != 0 || f.forkExit != 0) {
-                        forkEps(f.s, skipTarget, f.skipPri, f.forkExit);
-                    } else {
-                        eps(f.s, skipTarget, f.skipPri);
-                    }
+                    edge(pfork(f), f.s, skipTarget, f.skipPri, f.forkExit);
                     result = f.s;
                     frames.pop();
                     continue;
@@ -1108,75 +1090,21 @@ public final class Tnfa {
                         // writes at the body's own branch priority
                         bodyStart = zweSplit(result, f.s, f.entryTo, f.zweLo);
                     }
-                    int hub = f.s;
-                    boolean pfork = f.forkBody != 0 || f.forkExit != 0;
-                    if (pfork) {
-                        forkEps(hub, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
-                        forkEps(hub, f.entryTo, f.skipPri, f.forkExit); // or exit (no ntag)
-                    } else if (possessiveForks > f.forkLo) {
-                        // E1/kernel-split (docs/fuzz-jur-2026-11-25.md): a
-                        // plain greedy loop over a forked body — the exit
-                        // edge carries the body fork's ENTER stamp: the exit
-                        // path reads completed-and-exited (body+exit — the
-                        // BACKTRACK point, immune to the give-back's
-                        // pure-exit drop), the loop's give-back semantics.
-                        eps(hub, bodyStart, f.bodyPri);
-                        forkEps(hub, f.entryTo, f.skipPri, (f.forkLo << 2) | 3);
-                    } else {
-                        eps(hub, bodyStart, f.bodyPri);
-                        eps(hub, f.entryTo, f.skipPri);
-                    }
+                    loopExit(f.s, bodyStart, f);
                     int s0 = fresh(); // quest: skip vs enter the plus
-                    if (pfork) {
-                        forkEps(s0, bodyStart, f.bodyPri, f.forkBody);
-                    } else {
-                        eps(s0, bodyStart, f.bodyPri);
-                    }
+                    edge(pfork(f), s0, bodyStart, f.bodyPri, f.forkBody);
                     int skipFromStart = ntagChain(f.node, f.entryTo);
-                    if (pfork) {
-                        forkEps(s0, skipFromStart, f.skipPri, f.forkExit);
-                    } else {
-                        eps(s0, skipFromStart, f.skipPri);
-                    }
+                    edge(pfork(f), s0, skipFromStart, f.skipPri, f.forkExit);
                     result = s0;
                     frames.pop();
                     continue;
                 }
                 if (f.kind == BuildFrame.STAR_PLAIN) {
                     int bodyStart = result;
-                    boolean pfork = f.forkBody != 0 || f.forkExit != 0;
-                    if (pfork) {
-                        // ENTER (rank 3): the initial entry ROUTES THROUGH the
-                        // shared hub (the topology the capture/reset semantics
-                        // need — the re2j loop() shape, see the star comment
-                        // above), so the hub's ITERATE edge is crossed at the
-                        // FIRST body entry too. The rank tells the closure this
-                        // crossing is an entry, not a completed iteration: the
-                        // iterate-fire is suppressed for the fork within this
-                        // closure (enteredNow). A hub config that arrived via
-                        // a symbol step — a genuine completion — sees no rank-3
-                        // crossing and fires.
-                        forkEps(f.s, f.hub, f.bodyPri, f.forkBody | 3); // enter the loop (greedy) / skip (lazy)
-                    } else {
-                        eps(f.s, f.hub, f.bodyPri);
-                    }
+                    edge(pfork(f), f.s, f.hub, f.bodyPri, f.forkBody | 3); // enter the loop (greedy) / skip (lazy)
                     int skipFromStart = ntagChain(f.node, f.entryTo);
-                    if (pfork) {
-                        forkEps(f.s, skipFromStart, f.skipPri, f.forkExit);
-                    } else {
-                        eps(f.s, skipFromStart, f.skipPri);
-                    }
-                    if (pfork) {
-                        forkEps(f.hub, bodyStart, f.bodyPri, f.forkBody | 2); // iterate (no ntag; group already matched)
-                        forkEps(f.hub, f.entryTo, f.skipPri, f.forkExit); // or exit
-                    } else if (possessiveForks > f.forkLo) {
-                        // E1/kernel-split — see the STAR_NULLABLE twin's comment.
-                        eps(f.hub, bodyStart, f.bodyPri);
-                        forkEps(f.hub, f.entryTo, f.skipPri, (f.forkLo << 2) | 3);
-                    } else {
-                        eps(f.hub, bodyStart, f.bodyPri);
-                        eps(f.hub, f.entryTo, f.skipPri);
-                    }
+                    edge(pfork(f), f.s, skipFromStart, f.skipPri, f.forkExit);
+                    loopExit(f.hub, bodyStart, f);
                     result = f.s;
                     frames.pop();
                     continue;
@@ -1189,18 +1117,7 @@ public final class Tnfa {
                         // writes at the body's own branch priority
                         bodyStart = zweSplit(result, f.s, f.entryTo, f.zweLo);
                     }
-                    boolean pfork = f.forkBody != 0 || f.forkExit != 0;
-                    if (pfork) {
-                        forkEps(f.s, bodyStart, f.bodyPri, f.forkBody | 2);
-                        forkEps(f.s, f.entryTo, f.skipPri, f.forkExit);
-                    } else if (possessiveForks > f.forkLo) {
-                        // E1/kernel-split — see the STAR_NULLABLE twin's comment.
-                        eps(f.s, bodyStart, f.bodyPri);
-                        forkEps(f.s, f.entryTo, f.skipPri, (f.forkLo << 2) | 3);
-                    } else {
-                        eps(f.s, bodyStart, f.bodyPri);
-                        eps(f.s, f.entryTo, f.skipPri);
-                    }
+                    loopExit(f.s, bodyStart, f);
                     result = bodyStart;
                     frames.pop();
                     continue;
@@ -1223,11 +1140,7 @@ public final class Tnfa {
                     // the quantifier exit, consuming paths keep the copy exit
                     int pure = zweSplit(result, f.zweExit, f.entryTo, f.zweLo);
                     if (f.zweCtl >= 0) {
-                        if (f.forkBody != 0 || f.forkExit != 0) {
-                            forkEps(f.zweCtl, pure, f.bodyPri, f.forkBody);
-                        } else {
-                            eps(f.zweCtl, pure, f.bodyPri);
-                        }
+                        edge(pfork(f), f.zweCtl, pure, f.bodyPri, f.forkBody);
                         f.zweCtl = -1;
                     }
                     if (f.zweIn >= 0) {
@@ -1360,12 +1273,24 @@ public final class Tnfa {
          *  ahead of {@code target} — descending group number, so a group's
          *  no-match marker sits closer to the body it belongs to — and
          *  return the new chain head. */
+        /** Prepend ntag (negative-tag) states for every group in {@code body}
+         *  ahead of {@code target} — descending group number, so a group's
+         *  no-match marker sits closer to the body it belongs to — and
+         *  return the new chain head. */
         private int ntagChain(Ast body, int target) {
             BitSet bodyGroups = new BitSet();
-            collectGroups(body, bodyGroups);
-            for (int g = bodyGroups.length(); (g = bodyGroups.previousSetBit(g - 1)) >= 0;) {
+            Ast.walk(body, e -> {
+                if (e instanceof Ast.Tag) {
+                    bodyGroups.set((((Ast.Tag) e).tag + 1) / 2);
+                }
+            });
+            return ntagPrefix(bodyGroups, target);
+        }
+
+        private int ntagPrefix(BitSet groups, int target) {
+            for (int g = groups.length(); (g = groups.previousSetBit(g - 1)) >= 0;) {
                 int ntagState = fresh();
-                taggedEps(ntagState, target, 1, -(2 * g));
+                taggedEps(ntagState, target, 1, -(2 * g)); // negative = nil
                 target = ntagState;
             }
             return target;
@@ -1393,11 +1318,7 @@ public final class Tnfa {
             boolean optional = f.zweDone >= f.zweMandatory;
             if (optional) {
                 int c = fresh();
-                if (f.forkBody != 0 || f.forkExit != 0) {
-                    forkEps(c, ntagChain(f.node, f.entryTo), f.skipPri, f.forkExit);
-                } else {
-                    eps(c, ntagChain(f.node, f.entryTo), f.skipPri);
-                }
+                edge(pfork(f), c, ntagChain(f.node, f.entryTo), f.skipPri, f.forkExit);
                 if (f.zweIn >= 0) {
                     eps(f.zweIn, c, 1);
                     f.zweIn = -1;
@@ -1511,7 +1432,7 @@ public final class Tnfa {
                 } else {
                     throw new IllegalStateException("zero-width-exit split: edge leaves the copy fragment");
                 }
-                zwEps(dup[u - lo], tv, e[2], e[3], e[4]);
+                add(new int[]{dup[u - lo], tv, e[2], e[3], e[4], 0}, BudgetWeights.TNFA_EPS_EDGE_BYTES);
             }
             int symSnapshot = syms.size();
             for (int i = 0; i < symSnapshot; i++) {
@@ -1521,129 +1442,6 @@ public final class Tnfa {
                 }
             }
             return dup[entry - lo];
-        }
-
-        /** Raw ε-edge emitter for the split's duplicates (tag + assertion
-         *  mask both preserved from the original edge). */
-        private void zwEps(int from, int to, int pri, int tag, int emptyMask) {
-            meter.tick(BudgetWeights.TNFA_BUILD_ACTION_TICKS);
-            charge(BudgetWeights.TNFA_EPS_EDGE_BYTES);
-            eps.add(new int[]{from, to, pri, tag, emptyMask, 0});
-        }
-
-        /** Collect group numbers (1-based) used anywhere in the AST subtree.
-         *  Iterative worklist — visitation order is irrelevant (set union). */
-        private static void collectGroups(Ast root, BitSet out) {
-            ArrayDeque<Ast> work = new ArrayDeque<>();
-            work.push(root);
-            while (!work.isEmpty()) {
-                Ast e = work.pop();
-                if (e instanceof Ast.Tag) {
-                    Ast.Tag t = (Ast.Tag) e;
-                    int g = (t.tag + 1) / 2;
-                    out.set(g);
-                } else if (e instanceof Ast.Concat) {
-                    work.addAll(((Ast.Concat) e).children);
-                } else if (e instanceof Ast.Alt) {
-                    work.addAll(((Ast.Alt) e).children);
-                } else if (e instanceof Ast.Repeat) {
-                    work.push(((Ast.Repeat) e).body);
-                }
-            }
-        }
-
-        /** One node in the iterative nullable fold. */
-        private static final class NFrame {
-            Ast node;
-            boolean resumed;
-            List<Ast> ch;
-            int idx;
-        }
-
-        /**
-         * Whether {@code e} can match the empty string (the syntactic analogue
-         * of re2j's {@code Frag.nullable}, which drives its
-         * {@code x* → (x+)?} star compilation for nullable bodies). Anchors and
-         * word boundaries are zero-width, hence nullable; symbol-bearing nodes
-         *  are not. Iterative fold: concat is an AND over children,
-         *  alternation an OR, and a repeat with {@code min > 0} passes its
-         *  body's answer through ({@code min == 0} is nullable without
-         *  visiting the body); the AND/OR folds short-circuit, as the
-         *  semantics permit.
-         */
-        private static boolean isNullable(Ast root) {
-            ArrayDeque<NFrame> stack = new ArrayDeque<>();
-            boolean result = true;
-            NFrame f0 = new NFrame();
-            f0.node = root;
-            stack.push(f0);
-            while (!stack.isEmpty()) {
-                NFrame f = stack.pop();
-                Ast e = f.node;
-                if (!f.resumed) {
-                    if (e instanceof Ast.Symbol || e instanceof CharClass) {
-                        result = false;
-                        continue;
-                    }
-                    if (e instanceof Ast.Repeat) {
-                        if (((Ast.Repeat) e).min == 0) {
-                            result = true;
-                            continue;
-                        }
-                        f.resumed = true; // pass-through: result = body's
-                        stack.push(f);
-                        NFrame c = new NFrame();
-                        c.node = ((Ast.Repeat) e).body;
-                        stack.push(c);
-                        continue;
-                    }
-                    if (e instanceof Ast.Concat || e instanceof Ast.Alt) {
-                        boolean isConcat = e instanceof Ast.Concat;
-                        f.ch = isConcat ? ((Ast.Concat) e).children : ((Ast.Alt) e).children;
-                        f.idx = 0;
-                        f.resumed = true;
-                        if (f.ch.isEmpty()) {
-                            result = isConcat;
-                            continue;
-                        }
-                        stack.push(f);
-                        NFrame c = new NFrame();
-                        c.node = f.ch.get(0);
-                        stack.push(c);
-                        continue;
-                    }
-                    result = true; // Empty, Tag, anchors, word boundaries
-                    continue;
-                }
-                if (e instanceof Ast.Concat) {
-                    if (!result) {
-                        continue;
-                    } // AND: one non-nullable child settles it
-                    f.idx++;
-                    if (f.idx < f.ch.size()) {
-                        stack.push(f);
-                        NFrame c = new NFrame();
-                        c.node = f.ch.get(f.idx);
-                        stack.push(c);
-                    }
-                    continue; // result stays true (child was nullable)
-                }
-                if (e instanceof Ast.Alt) {
-                    if (result) {
-                        continue;
-                    } // OR: one nullable child settles it
-                    f.idx++;
-                    if (f.idx < f.ch.size()) {
-                        stack.push(f);
-                        NFrame c = new NFrame();
-                        c.node = f.ch.get(f.idx);
-                        stack.push(c);
-                    }
-                    // else: result stays false (child was non-nullable)
-                }
-                // Repeat pass-through: result already holds the body's answer
-            }
-            return result;
         }
 
         Tnfa build(int start, int accept, int tagCount, int groupCount, boolean multiline, boolean unicodeWordBoundary,
