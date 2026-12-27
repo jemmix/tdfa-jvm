@@ -15,6 +15,18 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class FixedTagsTest {
 
+    /** Group offsets from group 1 on — [g1 start, g1 end, ...] — of the match at 0. */
+    private static void assertGroupOffsets(String pattern, String input, int... want) {
+        assertGroupOffsets(pattern, CompileOptions.of(), input, want);
+    }
+
+    private static void assertGroupOffsets(String pattern, CompileOptions options, String input, int... want) {
+        int[] g = groups(CompiledRegex.compile(pattern, options), input);
+        for (int i = 0; i < want.length; i++) {
+            assertThat(g[i + 2]).as("groups[%d] of /%s/ on %s", i + 2, pattern, input).isEqualTo(want[i]);
+        }
+    }
+
     private static int[] groups(CompiledRegex r, String input) {
         MatchResult m = r.match(input, 0);
         assertThat(m).as("match expected").isNotNull();
@@ -25,43 +37,25 @@ class FixedTagsTest {
      *  Open tag remains the base. Reconstruction: close = open + len. */
     @Test
     void fixedLengthGroupCloseReconstructs() {
-        CompiledRegex r = CompiledRegex.compile("(abc)");
-        int[] g = groups(r, "abc");
-        assertThat(g[2]).isEqualTo(0); // g1 open
-        assertThat(g[3]).isEqualTo(3); // g1 close = open + 3
+        assertGroupOffsets("(abc)", "abc", 0, 3); // g1 open g1 close = open + 3
     }
 
     /** Multiple fixed-length groups: each close fixes on its own open. */
     @Test
     void multipleFixedLengthGroups() {
-        CompiledRegex r = CompiledRegex.compile("(ab)(cd)");
-        int[] g = groups(r, "abcd");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(2); // g1
-        assertThat(g[4]).isEqualTo(2);
-        assertThat(g[5]).isEqualTo(4); // g2
+        assertGroupOffsets("(ab)(cd)", "abcd", 0, 2, 2, 4); // g1 g2
     }
 
     /** Groups separated by fixed text: open of g2 fixes on close of g1 (offset 1). */
     @Test
     void groupsSeparatedByFixedText() {
-        CompiledRegex r = CompiledRegex.compile("(a)x(b)");
-        int[] g = groups(r, "axb");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(1); // g1 = "a"
-        assertThat(g[4]).isEqualTo(2);
-        assertThat(g[5]).isEqualTo(3); // g2 = "b"
+        assertGroupOffsets("(a)x(b)", "axb", 0, 1, 2, 3); // g1 = "a" g2 = "b"
     }
 
     /** Nested groups of fixed length: outer close fixes on inner close (or vice versa). */
     @Test
     void nestedFixedLengthGroups() {
-        CompiledRegex r = CompiledRegex.compile("((ab))");
-        int[] g = groups(r, "ab");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(2); // g1
-        assertThat(g[4]).isEqualTo(0);
-        assertThat(g[5]).isEqualTo(2); // g2
+        assertGroupOffsets("((ab))", "ab", 0, 2, 0, 2); // g1 g2
     }
 
     /** Bounded fixed-count repeat: tags inside fix on each other within one iteration. */
@@ -77,31 +71,20 @@ class FixedTagsTest {
     /** Adjacent fixed-length groups after a fixed-text prefix. */
     @Test
     void fixedPrefixThenGroups() {
-        CompiledRegex r = CompiledRegex.compile("x(ab)y(cd)");
-        int[] g = groups(r, "xabycd");
-        assertThat(g[2]).isEqualTo(1);
-        assertThat(g[3]).isEqualTo(3);
-        assertThat(g[4]).isEqualTo(4);
-        assertThat(g[5]).isEqualTo(6);
+        assertGroupOffsets("x(ab)y(cd)", "xabycd", 1, 3, 4, 6);
     }
 
     /** Variable-length body: tags should NOT fix on each other. */
     @Test
     void variableLengthGroupNoFalseFix() {
         // (a+) is variable length; open and close must NOT fix on each other.
-        CompiledRegex r = CompiledRegex.compile("(a+)");
-        int[] g = groups(r, "aaaa");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(4);
+        assertGroupOffsets("(a+)", "aaaa", 0, 4);
     }
 
     /** Alternation with same-length branches: tags before+after fix across the alt. */
     @Test
     void altSameLengthBranches() {
-        CompiledRegex r = CompiledRegex.compile("(a|b)c");
-        int[] g = groups(r, "bc");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(1);
+        assertGroupOffsets("(a|b)c", "bc", 0, 1);
     }
 
     /** Alternation with different-length branches: tags after do NOT fix across. */
@@ -120,25 +103,13 @@ class FixedTagsTest {
     /** Realistic IP pattern: every group+separator is fixed-length-relative. */
     @Test
     void ipPattern() {
-        CompiledRegex r = CompiledRegex.compile("(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)");
-        int[] g = groups(r, "192.168.1.1");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(3);
-        assertThat(g[4]).isEqualTo(4);
-        assertThat(g[5]).isEqualTo(7);
-        assertThat(g[6]).isEqualTo(8);
-        assertThat(g[7]).isEqualTo(9);
-        assertThat(g[8]).isEqualTo(10);
-        assertThat(g[9]).isEqualTo(11);
+        assertGroupOffsets("(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)", "192.168.1.1", 0, 3, 4, 7, 8, 9, 10, 11);
     }
 
     /** ASM backend path: reconstruction must run in emitted bytecode too. */
     @Test
     void asmBackendReconstruction() {
-        CompiledRegex r = CompiledRegex.compile("(abc)", CompileOptions.of().longestMatch());
-        int[] g = groups(r, "abc");
-        assertThat(g[2]).isEqualTo(0);
-        assertThat(g[3]).isEqualTo(3);
+        assertGroupOffsets("(abc)", CompileOptions.of().longestMatch(), "abc", 0, 3);
     }
 
     /** Non-participating group: the base tag is NIL, so fixed tags must be NIL too. */

@@ -144,7 +144,7 @@ final class QuantifiedClusterGuard {
                 if (found != null) {
                     return found;
                 }
-                if (fixedWidth(child) < 0) {
+                if (width(child, true) < 0) {
                     prefixVariable = true;
                 }
             }
@@ -173,8 +173,11 @@ final class QuantifiedClusterGuard {
     }
 
     /** The construct's width in code points, or -1 when it varies
-     *  (the variable-length test of the second refusal shape). */
-    private static long fixedWidth(Ast node) {
+     *  (the variable-length test of the second refusal shape). A
+     *  {@link Ast.Atomic#cutReject} wrap is one unit when
+     *  {@code clusterIsUnit} (one cluster: its own alternatives commit, one
+     *  thread leaves); its body's width otherwise. */
+    static long width(Ast node, boolean clusterIsUnit) {
         if (node instanceof Ast.Empty || node instanceof Ast.Assertion || node instanceof Ast.Tag) {
             return 0;
         }
@@ -184,15 +187,15 @@ final class QuantifiedClusterGuard {
         }
         if (node instanceof Ast.Atomic) {
             Ast.Atomic a = (Ast.Atomic) node;
-            if (a.cutReject) {
-                return 1; // one cluster: its own alternatives commit, one thread leaves
+            if (a.cutReject && clusterIsUnit) {
+                return 1;
             }
-            return fixedWidth(a.body);
+            return width(a.body, clusterIsUnit);
         }
         if (node instanceof Ast.Concat) {
             long sum = 0;
             for (Ast c : ((Ast.Concat) node).children) {
-                long w = fixedWidth(c);
+                long w = width(c, clusterIsUnit);
                 if (w < 0) {
                     return -1;
                 }
@@ -203,7 +206,7 @@ final class QuantifiedClusterGuard {
         if (node instanceof Ast.Alt) {
             long width = -1;
             for (Ast c : ((Ast.Alt) node).children) {
-                long w = fixedWidth(c);
+                long w = width(c, clusterIsUnit);
                 if (w < 0 || (width >= 0 && w != width)) {
                     return -1;
                 }
@@ -213,7 +216,7 @@ final class QuantifiedClusterGuard {
         }
         if (node instanceof Ast.Repeat) {
             Ast.Repeat r = (Ast.Repeat) node;
-            long w = fixedWidth(r.body);
+            long w = width(r.body, clusterIsUnit);
             if (w == 0) {
                 return 0; // a zero-width body consumes nothing, however often it repeats
             }

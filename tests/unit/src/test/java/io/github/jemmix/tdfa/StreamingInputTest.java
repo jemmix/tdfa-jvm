@@ -3,6 +3,7 @@ package io.github.jemmix.tdfa;
 import io.github.jemmix.tdfa.core.budget.Budgets;
 import io.github.jemmix.tdfa.core.budget.StreamWindowOverflowException;
 import io.github.jemmix.tdfa.core.compile.PatternMatcher;
+import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.dfa.StreamMatcher;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
@@ -48,7 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class StreamingInputTest {
 
     /** The shape corpus: patterns and inputs exercising each pend-rule axis. */
-    private static final Object[][] CORPUS = {{"needle", "haystack needle hay needle"}, // literal rung
+    private static final String[][] CORPUS = {{"needle", "haystack needle hay needle"}, // literal rung
         {"(\\w+)@(\\w+)", "a@b none cd ef@gh"}, // captures across chunks
         {"(a|ab)(c|bcd)", "abcd"}, // leftmost-first priority shapes
         {"(a|ab)(c|bcd)(d*)", "abcd"}, // priority + zero-width tail
@@ -75,9 +76,9 @@ class StreamingInputTest {
     /** Differential: streaming over every single split vs the String surface. */
     @Test
     void everyChunkSplitMatchesTheStringSurface() {
-        for (Object[] row : CORPUS) {
-            String regex = (String) row[0];
-            String input = (String) row[1];
+        for (String[] row : CORPUS) {
+            String regex = row[0];
+            String input = row[1];
             for (int split = 0; split <= input.length(); split++) {
                 assertStreamingEqualsString(regex, 0, input, pieces(input, split));
             }
@@ -88,9 +89,9 @@ class StreamingInputTest {
     @Test
     void multiChunkSplitsMatchTheStringSurface() {
         Random rnd = new Random(0x570DCAFEL);
-        for (Object[] row : CORPUS) {
-            String regex = (String) row[0];
-            String input = (String) row[1];
+        for (String[] row : CORPUS) {
+            String regex = row[0];
+            String input = row[1];
             // every unit its own chunk
             List<String> perChar = new ArrayList<>();
             for (int i = 0; i < input.length(); i++) {
@@ -115,9 +116,9 @@ class StreamingInputTest {
     /** Both engines: the ASM default compile and the interpreter factory agree. */
     @Test
     void bothEnginesStreamIdentically() {
-        for (Object[] row : CORPUS) {
-            String regex = (String) row[0];
-            String input = (String) row[1];
+        for (String[] row : CORPUS) {
+            String regex = row[0];
+            String input = row[1];
             for (int split = 0; split <= input.length(); split += Math.max(1, input.length() / 4)) {
                 List<String> pieces = pieces(input, split);
                 List<int[]> asm = streamAll(Pattern.compile(regex), pieces);
@@ -340,34 +341,29 @@ class StreamingInputTest {
 
     /** All matches as flat [start0,end0,start1,end1,...] arrays (groups included). */
     private static List<int[]> streamAll(Pattern p, List<String> pieces) {
-        return streamAllText0(p.streamingMatcher(source(pieces)));
+        return streamAll((TDFAPattern) p, pieces);
     }
 
     private static List<int[]> streamAll(io.github.jemmix.tdfa.re2j.Pattern p, List<String> pieces) {
+        return streamAll((TDFAPattern) p, pieces);
+    }
+
+    private static List<int[]> streamAll(TDFAPattern p, List<String> pieces) {
         return streamAllText0(p.streamingMatcher(source(pieces)));
     }
 
     private static List<int[]> stringAll(Pattern p, String input) {
-        PatternMatcher m = p.matcher(input);
-        List<int[]> out = new ArrayList<>();
-        while (m.find()) {
-            int gc = m.groupCount();
-            int[] row = new int[2 * (gc + 1)];
-            row[0] = m.start();
-            row[1] = m.end();
-            for (int g = 1; g <= gc; g++) {
-                row[2 * g] = m.start(g);
-                row[2 * g + 1] = m.end(g);
-            }
-            out.add(row);
-        }
-        return out;
+        return stringAll((TDFAPattern) p, input);
     }
 
     private static List<int[]> stringAll(io.github.jemmix.tdfa.re2j.Pattern p, String input) {
-        PatternMatcher m = p.matcher(input);
+        return stringAll((TDFAPattern) p, input);
+    }
+
+    /** Every find as the flat [start0,end0,start1,end1,...] row (groups included). */
+    private static List<int[]> stringAll(TDFAPattern p, String input) {
         List<int[]> out = new ArrayList<>();
-        while (m.find()) {
+        for (PatternMatcher m = p.matcher(input); m.find();) {
             int gc = m.groupCount();
             int[] row = new int[2 * (gc + 1)];
             row[0] = m.start();
@@ -384,7 +380,7 @@ class StreamingInputTest {
     private static List<int[]> streamAllText0(StreamMatcher sm) {
         List<int[]> out = new ArrayList<>();
         while (sm.next()) {
-            out.add(flat(sm.result()));
+            out.add(sm.result().groups());
         }
         return out;
     }
@@ -406,18 +402,6 @@ class StreamingInputTest {
             out.add(m.group());
         }
         return out;
-    }
-
-    private static int[] flat(MatchResult r) {
-        int gc = r.groupCount();
-        int[] row = new int[2 * (gc + 1)];
-        row[0] = r.start(0);
-        row[1] = r.end(0);
-        for (int g = 1; g <= gc; g++) {
-            row[2 * g] = r.start(g);
-            row[2 * g + 1] = r.end(g);
-        }
-        return row;
     }
 
     /** InputStream that returns at most {@code max} bytes per read (straddle forcing). */

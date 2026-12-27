@@ -32,10 +32,6 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  */
 class CaptureGroupAllocationTest {
 
-    private static Stream<RegexEngineFactory> factories() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
-
     private static Matcher find(String pattern, String input, int flags, RegexEngineFactory f) {
         Matcher m = Pattern.compile(pattern, flags, f).matcher(input);
         return m.find() ? m : null;
@@ -44,6 +40,12 @@ class CaptureGroupAllocationTest {
     private static Matcher match(Pattern p, String input) {
         Matcher m = p.matcher(input);
         return m.find() ? m : null;
+    }
+
+    /** Group {@code g} of the match spans exactly {@code [start, end)}. */
+    private static void span(Matcher m, int g, int start, int end) {
+        assertThat(m.start(g)).as("group %d start", g).isEqualTo(start);
+        assertThat(m.end(g)).as("group %d end", g).isEqualTo(end);
     }
 
     private static int participating(Matcher m) {
@@ -59,43 +61,41 @@ class CaptureGroupAllocationTest {
     // ===== Adjacent greedy groups: final-register dedicated-slot invariant =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void adjacentStarGroups(RegexEngineFactory f) {
         assertThatCode(() -> {
             Matcher m = find("(a*)(a*)", "aaa", 0, f);
             assertThat(m).isNotNull();
-            assertThat(m.start(1)).isEqualTo(0);
-            assertThat(m.end(1)).isEqualTo(3);
-            assertThat(m.start(2)).isEqualTo(3);
-            assertThat(m.end(2)).isEqualTo(3);
+            span(m, 1, 0, 3);
+            span(m, 2, 3, 3);
         }).as("(a*)(a*) should not crash — BUG: ArrayIndexOutOfBoundsException in findFinalRegBase")
             .doesNotThrowAnyException();
     }
 
     /** Same crash with (a+)(a*): a+ eats everything, a* gets nothing. */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void adjacentPlusStarGroups(RegexEngineFactory f) {
         assertThatCode(() -> find("(a+)(a*)", "aaa", 0, f)).as("(a+)(a*) should not crash").doesNotThrowAnyException();
     }
 
     /** Same crash with (.*)(.*). */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void adjacentDotStarGroups(RegexEngineFactory f) {
         assertThatCode(() -> find("(.*)(.*)", "abc", 0, f)).as("(.*)(.*) should not crash").doesNotThrowAnyException();
     }
 
     /** Same crash with (a*)(a?): optional second group can be empty. */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void adjacentStarOptionalGroups(RegexEngineFactory f) {
         assertThatCode(() -> find("(a*)(a?)", "aaa", 0, f)).as("(a*)(a?) should not crash").doesNotThrowAnyException();
     }
 
     /** Three adjacent groups: (a*)(a*)(a*). */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void threeAdjacentStarGroups(RegexEngineFactory f) {
         assertThatCode(() -> find("(a*)(a*)(a*)", "aaa", 0, f)).as("(a*)(a*)(a*) should not crash")
             .doesNotThrowAnyException();
@@ -103,7 +103,7 @@ class CaptureGroupAllocationTest {
 
     /** The crash also affects POSIX mode. */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void adjacentStarGroupsPosix(RegexEngineFactory f) {
         assertThatCode(() -> find("(a*)(a*)", "aaa", Pattern.LONGEST_MATCH, f)).as("POSIX (a*)(a*) should not crash")
             .doesNotThrowAnyException();
@@ -111,7 +111,7 @@ class CaptureGroupAllocationTest {
 
     /** Patterns that DON'T crash (second group requires ≥1 char). */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void nonAdjacentGreedyGroupsWork(RegexEngineFactory f) {
         Matcher m1 = find("(a*)(a+)", "aaa", 0, f);
         assertThat(m1).isNotNull();
@@ -127,7 +127,7 @@ class CaptureGroupAllocationTest {
     // ===== Alternation aliasing (§A area) =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void fiveWayAlternationOneGroup(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(a)|(b)|(c)|(d)|(e)", 0, f);
         String[] inputs = {"a", "b", "c", "d", "e"};
@@ -135,26 +135,24 @@ class CaptureGroupAllocationTest {
             Matcher m = match(r, inputs[i]);
             assertThat(m).as("match '%s'", inputs[i]).isNotNull();
             assertThat(participating(m)).as("exactly 1 group").isEqualTo(1);
-            assertThat(m.start(i + 1)).isEqualTo(0);
-            assertThat(m.end(i + 1)).isEqualTo(1);
+            span(m, i + 1, 0, 1);
         }
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void tenWayAlternationVariableLength(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(aa)|(bb)|(cc)|(dd)|(ee)|(ff)|(gg)|(hh)|(ii)|(jj)", 0, f);
         String[] inputs = {"aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii", "jj"};
         for (int i = 0; i < inputs.length; i++) {
             Matcher m = match(r, inputs[i]);
             assertThat(participating(m)).isEqualTo(1);
-            assertThat(m.start(i + 1)).isEqualTo(0);
-            assertThat(m.end(i + 1)).isEqualTo(2);
+            span(m, i + 1, 0, 2);
         }
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void sharedPrefixAlternation(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(abc)|(abd)|(abe)", 0, f);
         String[] inputs = {"abc", "abd", "abe"};
@@ -166,7 +164,7 @@ class CaptureGroupAllocationTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void miniLexerOneTokenPerMatch(RegexEngineFactory f) {
         Pattern r = Pattern.compile("([ \\t]+)|(//[^\\n]*)|([0-9]+)|([a-zA-Z_][a-zA-Z0-9_]*)|(.)", 0, f);
         String input = "foo = 42 // bar";
@@ -179,17 +177,16 @@ class CaptureGroupAllocationTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void alternationDifferentLengthsPosix(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(a)|(abcde)|(xy)", Pattern.LONGEST_MATCH, f);
         Matcher m2 = match(r, "abcde");
         assertThat(participating(m2)).isEqualTo(1);
-        assertThat(m2.start(2)).isEqualTo(0);
-        assertThat(m2.end(2)).isEqualTo(5);
+        span(m2, 2, 0, 5);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void manySequentialMatches(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(cat)|(dog)|(bird)|(fish)", 0, f);
         String[] inputs = {"cat", "dog", "bird", "fish", "cat", "dog", "bird", "fish"};
@@ -204,50 +201,39 @@ class CaptureGroupAllocationTest {
     // ===== COPY-chain and nested groups (6691e97 area) =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void fourSequentialGroupsCopyChain(RegexEngineFactory f) {
         Matcher m = find("(a)(b)(c)(d)", "abcd", 0, f);
-        assertThat(m.start(1)).isEqualTo(0);
-        assertThat(m.end(1)).isEqualTo(1);
-        assertThat(m.start(2)).isEqualTo(1);
-        assertThat(m.end(2)).isEqualTo(2);
-        assertThat(m.start(3)).isEqualTo(2);
-        assertThat(m.end(3)).isEqualTo(3);
-        assertThat(m.start(4)).isEqualTo(3);
-        assertThat(m.end(4)).isEqualTo(4);
+        span(m, 1, 0, 1);
+        span(m, 2, 1, 2);
+        span(m, 3, 2, 3);
+        span(m, 4, 3, 4);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void optionalGroupMiddleCopyChain(RegexEngineFactory f) {
         Matcher m1 = find("(a)(b)?(c)", "ac", 0, f);
-        assertThat(m1.start(1)).isEqualTo(0);
-        assertThat(m1.end(1)).isEqualTo(1);
+        span(m1, 1, 0, 1);
         assertThat(m1.start(2)).isEqualTo(-1);
-        assertThat(m1.start(3)).isEqualTo(1);
-        assertThat(m1.end(3)).isEqualTo(2);
+        span(m1, 3, 1, 2);
 
         Matcher m2 = find("(a)(b)?(c)", "abc", 0, f);
-        assertThat(m2.start(2)).isEqualTo(1);
-        assertThat(m2.end(2)).isEqualTo(2);
+        span(m2, 2, 1, 2);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void nestedGroupsCopyChain(RegexEngineFactory f) {
         Matcher m = find("((a)(b))(c)", "abc", 0, f);
-        assertThat(m.start(1)).isEqualTo(0);
-        assertThat(m.end(1)).isEqualTo(2);
-        assertThat(m.start(2)).isEqualTo(0);
-        assertThat(m.end(2)).isEqualTo(1);
-        assertThat(m.start(3)).isEqualTo(1);
-        assertThat(m.end(3)).isEqualTo(2);
-        assertThat(m.start(4)).isEqualTo(2);
-        assertThat(m.end(4)).isEqualTo(3);
+        span(m, 1, 0, 2);
+        span(m, 2, 0, 1);
+        span(m, 3, 1, 2);
+        span(m, 4, 2, 3);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void alternationDifferentGroupCounts(RegexEngineFactory f) {
         // (abc(def))|(abc) — branch 1 has 2 groups, branch 2 has 1
         Matcher m = find("(abc(def))|(abc)", "abcdef", 0, f);
@@ -258,20 +244,19 @@ class CaptureGroupAllocationTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void emptyAlternationBranch(RegexEngineFactory f) {
         Matcher m = find("(a)|()|(b)", "x", 0, f);
         assertThat(m).isNotNull();
         // PERL: first branch 'a' fails, second '' matches at pos 0
         assertThat(m.start(1)).isEqualTo(-1);
-        assertThat(m.start(2)).isEqualTo(0);
-        assertThat(m.end(2)).isEqualTo(0);
+        span(m, 2, 0, 0);
     }
 
     // ===== Bounded repeat capture =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void boundedRepeatCapture(RegexEngineFactory f) {
         Matcher m = find("(a){2,4}", "aaaa", 0, f);
         assertThat(m).isNotNull();
@@ -281,42 +266,39 @@ class CaptureGroupAllocationTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void nestedAlternationInRepetition(RegexEngineFactory f) {
         Matcher m = find("((a|b)(c|d))+", "abcd", 0, f);
         assertThat(m).isNotNull();
         // Only one iteration matches at [1,3): b then c
-        assertThat(m.start(1)).isEqualTo(1);
-        assertThat(m.end(1)).isEqualTo(3);
+        span(m, 1, 1, 3);
     }
 
     // ===== Fallback states (§6.2 area) =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void fallbackPreservesCapture(RegexEngineFactory f) {
         Pattern r = Pattern.compile("([A-Z][a-z]+)+(,)?", Pattern.LONGEST_MATCH, f);
         Matcher m = match(r, "HelloW");
         assertThat(m).isNotNull();
         assertThat(m.end(0)).isEqualTo(5);
-        assertThat(m.start(1)).isEqualTo(0);
-        assertThat(m.end(1)).isEqualTo(5);
+        span(m, 1, 0, 5);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void optionalGroupFallback(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(a)(b)?", Pattern.LONGEST_MATCH, f);
         Matcher m = match(r, "ax");
         assertThat(m).isNotNull();
         assertThat(m.end(0)).isEqualTo(1);
-        assertThat(m.start(1)).isEqualTo(0);
-        assertThat(m.end(1)).isEqualTo(1);
+        span(m, 1, 0, 1);
         assertThat(m.start(2)).isEqualTo(-1);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void quantifiedGroupFallback(RegexEngineFactory f) {
         Matcher m = find("(\\d+\\.)+\\d+", "1.2.x", Pattern.LONGEST_MATCH, f);
         assertThat(m).isNotNull();

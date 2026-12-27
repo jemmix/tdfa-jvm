@@ -15,10 +15,6 @@ import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.FLAG_CI;
 import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.FLAG_DOTALL;
 import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.FLAG_MULTILINE;
 import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.FLAG_UCC;
-import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.JUR_I;
-import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.JUR_M;
-import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.JUR_S;
-import static io.github.jemmix.tdfa.fuzz.DifferentialFuzzer.JUR_UCC;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -98,10 +94,7 @@ class PerFlagReplayTest {
         // retired — scoped spellings compile under the JUR reading and
         // compare through the u/U letter swap.
         String oraclePattern = DifferentialFuzzer.jurOraclePattern(pattern);
-        int jurFlags = (flags & FLAG_CI) != 0 ? JUR_I : 0;
-        jurFlags |= (flags & FLAG_DOTALL) != 0 ? JUR_S : 0;
-        jurFlags |= (flags & FLAG_MULTILINE) != 0 ? JUR_M : 0;
-        jurFlags |= (flags & FLAG_UCC) != 0 ? JUR_UCC : 0;
+        int jurFlags = DifferentialFuzzer.jurFlags(flags, pattern);
 
         String oracle;
         java.util.regex.Pattern jp;

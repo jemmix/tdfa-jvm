@@ -478,49 +478,6 @@ final class ForkCompositionGuard {
 
     /** The construct's width in code points, or -1 when it varies. */
     private static long width(Ast e) {
-        if (e instanceof Ast.Empty || e instanceof Ast.Assertion || e instanceof Ast.Tag) {
-            return 0;
-        }
-        if (e instanceof Ast.Symbol || e instanceof Ast.Dot || e instanceof Ast.FoldLiteral
-            || e instanceof Ast.Shorthand || e instanceof Ast.ClassExpr) {
-            return 1;
-        }
-        if (e instanceof Ast.Atomic) {
-            return width(((Ast.Atomic) e).body);
-        }
-        if (e instanceof Ast.Concat) {
-            long sum = 0;
-            for (Ast c : ((Ast.Concat) e).children) {
-                long w = width(c);
-                if (w < 0) {
-                    return -1;
-                }
-                sum += w;
-            }
-            return sum;
-        }
-        if (e instanceof Ast.Alt) {
-            long same = -1;
-            for (Ast c : ((Ast.Alt) e).children) {
-                long w = width(c);
-                if (w < 0 || (same >= 0 && w != same)) {
-                    return -1;
-                }
-                same = w;
-            }
-            return same;
-        }
-        if (e instanceof Ast.Repeat) {
-            Ast.Repeat r = (Ast.Repeat) e;
-            long w = width(r.body);
-            if (w == 0) {
-                return 0;
-            }
-            if (w < 0 || r.min != r.max || r.max == Integer.MAX_VALUE) {
-                return -1;
-            }
-            return w * r.min;
-        }
-        return -1;
+        return QuantifiedClusterGuard.width(e, false);
     }
 }

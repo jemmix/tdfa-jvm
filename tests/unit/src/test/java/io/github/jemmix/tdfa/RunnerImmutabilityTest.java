@@ -234,31 +234,30 @@ final class RunnerImmutabilityTest {
         return null;
     }
 
+    /** Every final primitive-array field of the runner and the artifact it holds. */
     private static void hashInstanceArrays(Object o, Map<String, Integer> out) {
-        for (Class<?> c = o.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (f.isSynthetic() || !Modifier.isFinal(f.getModifiers()) || !f.getType().isArray()) {
-                    continue;
-                }
-                f.setAccessible(true);
-                try {
-                    putHash(o.getClass().getSimpleName() + "." + f.getName(), f.get(o), out);
-                } catch (IllegalAccessException e) {
-                    throw new IllegalStateException(e);
-                }
-            }
-        }
+        hashArrays(o.getClass(), o.getClass().getSimpleName(), o, Modifier.FINAL, out);
     }
 
+    /** Every static array field of the emitted class and its emitted supers. */
     private static void hashStaticArrays(Class<?> c, Map<String, Integer> out) {
-        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+        hashArrays(c, null, null, Modifier.STATIC, out);
+    }
+
+    /**
+     * The array fields carrying {@code modifier} on the class chain,
+     * content-hashed under {@code owner.field} (a named owner) or
+     * {@code Class.field}; read from {@code target} (null for statics).
+     */
+    private static void hashArrays(Class<?> type, String owner, Object target, int modifier, Map<String, Integer> out) {
+        for (Class<?> k = type; k != null && k != Object.class; k = k.getSuperclass()) {
             for (Field f : k.getDeclaredFields()) {
-                if (f.isSynthetic() || !Modifier.isStatic(f.getModifiers()) || !f.getType().isArray()) {
+                if (f.isSynthetic() || (f.getModifiers() & modifier) == 0 || !f.getType().isArray()) {
                     continue;
                 }
                 f.setAccessible(true);
                 try {
-                    putHash(k.getSimpleName() + "." + f.getName(), f.get(null), out);
+                    putHash((owner == null ? k.getSimpleName() : owner) + "." + f.getName(), f.get(target), out);
                 } catch (IllegalAccessException e) {
                     throw new IllegalStateException(e);
                 }
@@ -266,27 +265,10 @@ final class RunnerImmutabilityTest {
         }
     }
 
+    /** Content hash of a primitive array; object arrays are not frozen tables. */
     private static void putHash(String name, Object arr, Map<String, Integer> out) {
-        Integer h;
-        if (arr instanceof int[]) {
-            h = Arrays.hashCode((int[]) arr);
-        } else if (arr instanceof long[]) {
-            h = Arrays.hashCode((long[]) arr);
-        } else if (arr instanceof byte[]) {
-            h = Arrays.hashCode((byte[]) arr);
-        } else if (arr instanceof boolean[]) {
-            h = Arrays.hashCode((boolean[]) arr);
-        } else if (arr instanceof char[]) {
-            h = Arrays.hashCode((char[]) arr);
-        } else if (arr instanceof short[]) {
-            h = Arrays.hashCode((short[]) arr);
-        } else if (arr instanceof double[]) {
-            h = Arrays.hashCode((double[]) arr);
-        } else if (arr instanceof float[]) {
-            h = Arrays.hashCode((float[]) arr);
-        } else {
-            return; // object arrays are not frozen tables
+        if (arr != null && arr.getClass().getComponentType().isPrimitive()) {
+            out.put(name, Arrays.deepHashCode(new Object[]{arr}));
         }
-        out.put(name, h);
     }
 }

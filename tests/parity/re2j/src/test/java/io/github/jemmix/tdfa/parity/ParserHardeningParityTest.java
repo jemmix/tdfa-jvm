@@ -2,7 +2,10 @@ package io.github.jemmix.tdfa.parity;
 
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.stream.Stream;
 
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameCompileReject;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameCompileSuccess;
@@ -29,249 +32,62 @@ import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
  * names we accept.
  */
 class ParserHardeningParityTest {
-
-    // ---- 1. group-scoped inline flags ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedIInsideGroupFoldsOnlyGroup(RegexEngineFactory factory) {
-        assertSameFind("((?i)a)b", "Ab", factory); // b NOT folded
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedIInsideGroupDoesNotFoldAfter(RegexEngineFactory factory) {
-        assertSameFind("((?i)a)b", "AB", factory); // no match
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedIInNonCapturingGroup(RegexEngineFactory factory) {
-        assertSameFind("(?:(?i)a)b", "AB", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void flagFormColonStillScopes(RegexEngineFactory factory) {
-        assertSameFind("(?i:a)b", "AB", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nestedThreeDeep(RegexEngineFactory factory) {
-        assertSameFind("(((?i)a))b", "AB", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void flagOutsideGroupPersists(RegexEngineFactory factory) {
-        assertSameFind("(?i)(a)b", "AB", factory); // set before group: applies after too
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void negatedFlagInsideGroupRestores(RegexEngineFactory factory) {
-        assertSameFind("(?i)((?-i)a)b", "Ab", factory);
-        assertSameFind("(?i)((?-i)a)b", "aB", factory); // b still folded (outer i)
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedMultilineDollar(RegexEngineFactory factory) {
-        assertSameFind("((?m)a)b$", "ab\n", factory); // $ absolute: no match
-        assertSameFind("(?m:(a)b)$", "ab\ncd", factory); // $ line-flavored inside
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void scopedDotall(RegexEngineFactory factory) {
-        assertSameFind("((?s).)x", "\nx", factory);
-        assertSameFind("((?s)\\w)x", "\nx", factory); // \w unaffected by s; \n can't match
-    }
-
-    // ---- 2. missing argument to repetition operator ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void leadingStarRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("*a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void leadingPlusRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("+a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void leadingQuestionRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("?a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void afterOpenParenRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("(+a)", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void afterAltRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a|*b", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void leadingBraceQuantRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("{2}a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void invalidBraceStaysLiteral(RegexEngineFactory factory) {
-        assertSameFind("a{,2}", "a{,2}", factory); // not a quantifier: literal
-        assertSameFind("a{", "a{", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void emptyGroupStillQuantifiable(RegexEngineFactory factory) {
-        assertSameFind("()*", "", factory);
-        assertSameFind("(?:)*", "", factory);
-    }
-
-    // ---- 3. invalid nested repetition operator ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void doubleStarRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a**", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void starBraceRejectedNotLiteral(RegexEngineFactory factory) {
-        assertSameCompileReject("a*{2}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void braceBraceRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a{2}{3}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void possessivePlusRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a*+", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void doublePossessiveRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a++", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void tripleQuestionRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a???", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void quantThenStarRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a?*", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void lazyStillLegal(RegexEngineFactory factory) {
-        assertSameFind("ab??", "ab", factory);
-        assertSameFind("a{2,4}?", "aaaa", factory);
-    }
-
-    // ---- 4. repeat-count cap, digit/brace/named-capture/hex hygiene ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void repeatCapAt1000Accepted(RegexEngineFactory factory) {
-        assertSameCompileSuccess("a{1000}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void repeatCapOpenUpperAccepted(RegexEngineFactory factory) {
-        assertSameCompileSuccess("a{1000,}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void repeatCap1001Rejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a{1001}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void repeatCapMaxRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a{0,1001}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void repeatOverflowTextRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("a{2147483648}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nonAsciiDigitsAreLiteral(RegexEngineFactory factory) {
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+    *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+    *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {
+        // ---- 1. group-scoped inline flags ----
+        {"scopedIInsideGroupFoldsOnlyGroup", "((?i)a)b", "Ab", "find", "-"}, // b NOT folded
+        {"scopedIInsideGroupDoesNotFoldAfter", "((?i)a)b", "AB", "find", "-"}, // no match
+        {"scopedIInNonCapturingGroup", "(?:(?i)a)b", "AB", "find", "-"},
+        {"flagFormColonStillScopes", "(?i:a)b", "AB", "find", "-"},
+        {"nestedThreeDeep", "(((?i)a))b", "AB", "find", "-"},
+        {"flagOutsideGroupPersists", "(?i)(a)b", "AB", "find", "-"}, // set before group: applies after too
+        {"negatedFlagInsideGroupRestores#1", "(?i)((?-i)a)b", "Ab", "find", "-"},
+        {"negatedFlagInsideGroupRestores#2", "(?i)((?-i)a)b", "aB", "find", "-"}, // b still folded (outer i)
+        {"scopedMultilineDollar#1", "((?m)a)b$", "ab\n", "find", "-"}, // $ absolute: no match
+        {"scopedMultilineDollar#2", "(?m:(a)b)$", "ab\ncd", "find", "-"}, // $ line-flavored inside
+        {"scopedDotall#1", "((?s).)x", "\nx", "find", "-"}, {"scopedDotall#2", "((?s)\\w)x", "\nx", "find", "-"}, // \w unaffected by s; \n can't match
+        // ---- 2. missing argument to repetition operator ----
+        {"leadingStarRejected", "*a", "", "reject", "-"}, {"leadingPlusRejected", "+a", "", "reject", "-"},
+        {"leadingQuestionRejected", "?a", "", "reject", "-"}, {"afterOpenParenRejected", "(+a)", "", "reject", "-"},
+        {"afterAltRejected", "a|*b", "", "reject", "-"}, {"leadingBraceQuantRejected", "{2}a", "", "reject", "-"},
+        {"invalidBraceStaysLiteral#1", "a{,2}", "a{,2}", "find", "-"}, // not a quantifier: literal
+        {"invalidBraceStaysLiteral#2", "a{", "a{", "find", "-"},
+        {"emptyGroupStillQuantifiable#1", "()*", "", "find", "-"},
+        {"emptyGroupStillQuantifiable#2", "(?:)*", "", "find", "-"},
+        // ---- 3. invalid nested repetition operator ----
+        {"doubleStarRejected", "a**", "", "reject", "-"}, {"starBraceRejectedNotLiteral", "a*{2}", "", "reject", "-"},
+        {"braceBraceRejected", "a{2}{3}", "", "reject", "-"}, {"possessivePlusRejected", "a*+", "", "reject", "-"},
+        {"doublePossessiveRejected", "a++", "", "reject", "-"}, {"tripleQuestionRejected", "a???", "", "reject", "-"},
+        {"quantThenStarRejected", "a?*", "", "reject", "-"}, {"lazyStillLegal#1", "ab??", "ab", "find", "-"},
+        {"lazyStillLegal#2", "a{2,4}?", "aaaa", "find", "-"},
+        // ---- 4. repeat-count cap, digit/brace/named-capture/hex hygiene ----
+        {"repeatCapAt1000Accepted", "a{1000}", "", "ok", "-"},
+        {"repeatCapOpenUpperAccepted", "a{1000,}", "", "ok", "-"},
+        {"repeatCap1001Rejected", "a{1001}", "", "reject", "-"},
+        {"repeatCapMaxRejected", "a{0,1001}", "", "reject", "-"},
+        {"repeatOverflowTextRejected", "a{2147483648}", "", "reject", "-"},
         // re2j: {٥} is not a quantifier (ASCII digits only) — matches literally
-        assertSameFind("a{٥}", "a{٥}", factory);
-        assertSameFind("a{٥}", "aaaaa", factory);
+        {"nonAsciiDigitsAreLiteral#1", "a{٥}", "a{٥}", "find", "-"},
+        {"nonAsciiDigitsAreLiteral#2", "a{٥}", "aaaaa", "find", "-"},
+        {"groupNameSpaceRejected", "(?<a b>x)", "", "reject", "-"},
+        {"groupNameDashRejected", "(?<a-b>x)", "", "reject", "-"},
+        {"groupNameEmptyRejected", "(?<>x)", "", "reject", "-"},
+        {"groupNameDigitFirstAccepted", "(?<1a>x)y", "xy", "find", "-"},
+        {"hexAboveCodepointRejected", "\\x{110000}", "", "reject", "-"},
+        {"hexOverflowRejected", "\\x{1100000}", "", "reject", "-"},
+        {"hexMaxCodepointAccepted", "\\x{10FFFF}", "", "ok", "-"},};
+
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void groupNameSpaceRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("(?<a b>x)", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void groupNameDashRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("(?<a-b>x)", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void groupNameEmptyRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("(?<>x)", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void groupNameDigitFirstAccepted(RegexEngineFactory factory) {
-        assertSameFind("(?<1a>x)y", "xy", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void hexAboveCodepointRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("\\x{110000}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void hexOverflowRejected(RegexEngineFactory factory) {
-        assertSameCompileReject("\\x{1100000}", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void hexMaxCodepointAccepted(RegexEngineFactory factory) {
-        assertSameCompileSuccess("\\x{10FFFF}", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
     // ---- 5. deep nesting: the iterative parser accepts what re2j accepts ----

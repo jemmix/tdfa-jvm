@@ -1,5 +1,6 @@
 package io.github.jemmix.tdfa.parity;
 
+import io.github.jemmix.tdfa.Pattern;
 import io.github.jemmix.tdfa.core.budget.PatternTooLargeException;
 import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.compile.PatternMatcher;
@@ -8,6 +9,7 @@ import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.engine.MatchSnapshot;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
@@ -16,6 +18,7 @@ import java.util.function.BiPredicate;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameCompileReject;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +55,40 @@ class JurApiParityTest {
             {"a\\B", "xa"}, {"(?:ab)*", "xxab"}, {"(?:ab)+", "xxab"}, {"[ab]+", "xxab"}, {"a{2,}", "xaa"},
             {"(?:a|b)+", "xxab"}, {"zzz", "abc"}, {"a\\d", "xxab"}, {"^abc", "xxabc"}, {"x\\bfoo", "xfoo"},
             {"(?m)a$", "ba"}, {"(?m)a$", "ba\nx"}, {"a\\Z", "ba"}, {"a\\Z", "ba\n"}, {"abc", ""}, {"\\bx", "ab"},};
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+    *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+    *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {
+        /** The RE2 lineage has no \G: the re2j facade rejects the spelling
+        *  like its oracle (the escape alphabet's closed set). */
+        {"re2jFacadeRejectsGAnchor#1", "\\Gab", "", "reject", "-"},
+        {"re2jFacadeRejectsGAnchor#2", "a\\Gb", "", "reject", "-"},
+        /** The RE2 lineage has no possessive quantifiers: the re2j facade
+        *  keeps rejecting every spelling like its oracle. */
+        {"re2jFacadeRejectsPossessiveQuantifiers#1", "a++", "", "reject", "-"},
+        {"re2jFacadeRejectsPossessiveQuantifiers#2", "a*+", "", "reject", "-"},
+        {"re2jFacadeRejectsPossessiveQuantifiers#3", "a?+", "", "reject", "-"},
+        {"re2jFacadeRejectsPossessiveQuantifiers#4", "a{2,3}+", "", "reject", "-"},
+        {"re2jFacadeRejectsPossessiveQuantifiers#5", "(a|ab)++c", "", "reject", "-"},
+        {"re2jFacadeRejectsAtomicGroups#1", "(?>a)", "", "reject", "-"},
+        {"re2jFacadeRejectsAtomicGroups#2", "a(?>b|bc)d", "", "reject", "-"},
+        /** The RE2 lineage has no {@code d} letter: the re2j facade keeps
+        *  rejecting the scoped spellings like its oracle. */
+        {"re2jFacadeRejectsTheDLetter#1", "(?dm:^b)", "", "reject", "-"},
+        {"re2jFacadeRejectsTheDLetter#2", "(?d)b$", "", "reject", "-"},
+        {"re2jFacadeRejectsTheDLetter#3", "(?d:a.c)", "", "reject", "-"},
+        {"re2jFacadeRejectsTheDLetter#4", "(?-d:^b)", "", "reject", "-"},};
+
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
+    }
 
     private static PatternMatcher ours(String p, String in, RegexEngineFactory f, int flags) {
         return io.github.jemmix.tdfa.Pattern.compile(p, flags, f).matcher(in);
@@ -91,18 +128,6 @@ class JurApiParityTest {
         return sb.toString();
     }
 
-    interface Dual {
-        void run(Matcher j, PatternMatcher o);
-    }
-
-    private void parity(String note, String p, String in, int ourFlags, int jurFlags, RegexEngineFactory f, Dual op) {
-        Matcher jm = jur(p, in, jurFlags);
-        PatternMatcher om = ours(p, in, f, ourFlags);
-        op.run(jm, om);
-        // assertJ note-annotated cells: assertJ lambdas can't capture, so
-        // the op asserts directly; this wrapper exists for the note trail.
-    }
-
     // ---- region / bounds ----
 
     @ParameterizedTest
@@ -110,8 +135,7 @@ class JurApiParityTest {
     void regionConfinesAndKeepsAbsoluteIndices(RegexEngineFactory f) {
         Matcher jm = jur("bc", "abcd", 0);
         PatternMatcher om = ours("bc", "abcd", f, 0);
-        jm.region(1, 4);
-        om.region(1, 4);
+        region(jm, om, 1, 4);
         assertThat(om.find()).isEqualTo(jm.find());
         assertThat(om.start()).isEqualTo(jm.start());
         assertThat(om.end()).isEqualTo(jm.end());
@@ -125,8 +149,7 @@ class JurApiParityTest {
     void anchoringBoundsAnchorAtTheRegionEdges(RegexEngineFactory f) {
         Matcher jm = jur("^bc", "abcd", 0);
         PatternMatcher om = ours("^bc", "abcd", f, 0);
-        jm.region(1, 4);
-        om.region(1, 4);
+        region(jm, om, 1, 4);
         assertThat(om.find()).isTrue();
         assertThat(om.group()).isEqualTo("bc");
         // Non-anchoring: ^ anchors at the TRUE text edges only — no match.
@@ -154,13 +177,11 @@ class JurApiParityTest {
     void absoluteAnchorsRespectAnchoringBounds(RegexEngineFactory f) {
         Matcher jm = jur("\\Ax", "abx", 0);
         PatternMatcher om = ours("\\Ax", "abx", f, 0);
-        jm.region(1, 3);
-        om.region(1, 3);
+        region(jm, om, 1, 3);
         assertThat(om.find()).isEqualTo(jm.find()); // \A at region start, 'b' ≠ x
         Matcher jm2 = jur("a$", "xab", 0);
         PatternMatcher om2 = ours("a$", "xab", f, 0);
-        jm2.region(0, 2);
-        om2.region(0, 2);
+        region(jm2, om2, 0, 2);
         assertThat(om2.find()).isEqualTo(jm2.find()); // $ at region end
         assertThat(om2.group()).isEqualTo(jm2.group());
         jm2.reset().region(0, 2).useAnchoringBounds(false);
@@ -173,8 +194,7 @@ class JurApiParityTest {
     void transparentBoundsLetWordBoundariesSeeBeyondTheRegion(RegexEngineFactory f) {
         Matcher jm = jur("x\\b", "xa", 0);
         PatternMatcher om = ours("x\\b", "xa", f, 0);
-        jm.region(0, 1);
-        om.region(0, 1);
+        region(jm, om, 0, 1);
         assertThat(om.find()).isTrue(); // opaque: region end is the text end
         assertThat(jm.find()).isTrue();
         jm.reset().region(0, 1).useTransparentBounds(true);
@@ -188,8 +208,7 @@ class JurApiParityTest {
     void resetClearsTheRegionAndKeepsTheBoundsFlags(RegexEngineFactory f) {
         PatternMatcher om = ours("b", "abc", f, 0);
         Matcher jm = jur("b", "abc", 0);
-        om.region(1, 2);
-        jm.region(1, 2);
+        region(jm, om, 1, 2);
         om.useTransparentBounds(true);
         jm.useTransparentBounds(true);
         om.reset();
@@ -205,8 +224,7 @@ class JurApiParityTest {
     void findFromIndexResetsTheRegionLikeTheJdk(RegexEngineFactory f) {
         PatternMatcher om = ours("b", "abc", f, 0);
         Matcher jm = jur("b", "abc", 0);
-        om.region(2, 3);
-        jm.region(2, 3);
+        region(jm, om, 2, 3);
         om.find(1);
         jm.find(1);
         assertThat(om.regionEnd()).isEqualTo(jm.regionEnd());
@@ -217,14 +235,12 @@ class JurApiParityTest {
     void wholeMatchAndLookingAtOverARegion(RegexEngineFactory f) {
         Matcher jm = jur("bc", "abcd", 0);
         PatternMatcher om = ours("bc", "abcd", f, 0);
-        jm.region(1, 3);
-        om.region(1, 3);
+        region(jm, om, 1, 3);
         assertThat(om.matches()).isEqualTo(jm.matches());
         assertThat(om.group()).isEqualTo(jm.group());
         Matcher jm2 = jur("b", "abc", 0);
         PatternMatcher om2 = ours("b", "abc", f, 0);
-        jm2.region(1, 3);
-        om2.region(1, 3);
+        region(jm2, om2, 1, 3);
         assertThat(om2.lookingAt()).isEqualTo(jm2.lookingAt());
         assertThat(om2.start()).isEqualTo(jm2.start());
     }
@@ -234,8 +250,7 @@ class JurApiParityTest {
     void findIterationInsideARegionIncludingEmptyMatchesAtTheEdge(RegexEngineFactory f) {
         Matcher jm = jur("a*", "bbb", 0);
         PatternMatcher om = ours("a*", "bbb", f, 0);
-        jm.region(0, 2);
-        om.region(0, 2);
+        region(jm, om, 0, 2);
         List<String> os = new ArrayList<>(), js = new ArrayList<>();
         while (om.find()) {
             os.add(om.start() + "," + om.end());
@@ -440,8 +455,7 @@ class JurApiParityTest {
     void hitEndOverARegionUsesTheRegionEnd(RegexEngineFactory f) {
         Matcher jm = jur("ab", "xxabz", 0);
         PatternMatcher om = ours("ab", "xxabz", f, 0);
-        jm.region(2, 4);
-        om.region(2, 4);
+        region(jm, om, 2, 4);
         assertThat(om.find()).isEqualTo(jm.find());
         assertThat(om.hitEnd()).isEqualTo(jm.hitEnd()); // the walk ran to the region end
         assertThat(om.requireEnd()).isEqualTo(jm.requireEnd());
@@ -518,8 +532,8 @@ class JurApiParityTest {
     void graphemeBoundaryClausesRejectLoudlyOnTheJurFacade(RegexEngineFactory f) {
         // \X LANDED (graphemeClusterAtomMirrorsTheJdk below): the atom
         // translates; a\\Xb and (?:\\X)+ ride it.
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("a\\Xb", 0, f).matcher("a\u0301b").find()).isTrue();
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("(?:\\X)+", 0, f).matcher("x").find()).isTrue();
+        assertThat(ours("a\\Xb", "a\u0301b", f, 0).find()).isTrue();
+        assertThat(ours("(?:\\X)+", "x", f, 0).find()).isTrue();
         // the \b{...}/\B{...} property clauses still reject (the boundary
         // family beyond \b{g}); \B{g} does not exist in java either
         for (String p : new String[]{"\\b{gc=L}", "\\b{w}", "\\B{g}", "\\b{}"}) {
@@ -530,7 +544,7 @@ class JurApiParityTest {
         // \b{g} LANDED — the bare clause compiles (a zero-width assertion)
         io.github.jemmix.tdfa.Pattern.compile("\\b{g}", 0, f);
         // the quantifier spelling is legal java in both readings
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("\\b{2,3}", 0, f).matcher("xx").find()).isTrue();
+        assertThat(ours("\\b{2,3}", "xx", f, 0).find()).isTrue();
     }
 
     /** {@code \X} — one extended grapheme cluster — against the live JDK
@@ -562,7 +576,7 @@ class JurApiParityTest {
             while (jm.find()) {
                 js.append('[').append(jm.group().codePointCount(0, jm.group().length())).append(']');
             }
-            PatternMatcher om = io.github.jemmix.tdfa.Pattern.compile("\\X", 0, f).matcher(in);
+            PatternMatcher om = ours("\\X", in, f, 0);
             while (om.find()) {
                 os.append('[').append(om.group().codePointCount(0, om.group().length())).append(']');
             }
@@ -709,22 +723,13 @@ class JurApiParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void clusterCompositionRefusalKeepsTheExactShapes(RegexEngineFactory f) {
-        JurOracle.assertSameFind("ab\\Xb", "abb", f);
-        JurOracle.assertSameFind("\\b\\Xb", "ab", f);
-        JurOracle.assertSameFind("(?:a|b)\\Xb", "ab", f);
-        JurOracle.assertSameFind("(?:ab|cd)\\Xx", "abx", f);
-        JurOracle.assertSameFind(".\\Xb", "ab", f);
-        JurOracle.assertSameFind(".{2}\\Xb", "abb", f);
-        JurOracle.assertSameFind("[ab]\\Xb", "ab", f);
-        JurOracle.assertSameFind("a(\\b)*\\Xb", "ab", f);
-        JurOracle.assertSameFind("\\X\\Xb", "ab\u0301", f);
-        JurOracle.assertSameFind("\\X\\X\\X", "a\u0301bc", f);
-        JurOracle.assertSameFind("\\X+", "cafe\u0301", f);
-        JurOracle.assertSameFind("(?:\\X)+", "cafe\u0301", f);
-        JurOracle.assertSameFind("\\X\\X+", "a\u0301bc", f);
-        JurOracle.assertSameFind("\\X\\X?", "a\u0301bc", f);
-        JurOracle.assertSameFind("\\X{1,2}", "a\u0301bc", f);
-        JurOracle.assertSameFind("\\X\\.\\X", "a\u0301", f);
+        for (String[] c : new String[][]{{"ab\\Xb", "abb"}, {"\\b\\Xb", "ab"}, {"(?:a|b)\\Xb", "ab"},
+            {"(?:ab|cd)\\Xx", "abx"}, {".\\Xb", "ab"}, {".{2}\\Xb", "abb"}, {"[ab]\\Xb", "ab"}, {"a(\\b)*\\Xb", "ab"},
+            {"\\X\\Xb", "ab\u0301"}, {"\\X\\X\\X", "a\u0301bc"}, {"\\X+", "cafe\u0301"}, {"(?:\\X)+", "cafe\u0301"},
+            {"\\X\\X+", "a\u0301bc"}, {"\\X\\X?", "a\u0301bc"}, {"\\X{1,2}", "a\u0301bc"}, {"\\X\\.\\X", "a\u0301"},}) {
+            JurOracle.assertSameFind(c[0], c[1], f);
+        }
+
     }
 
     /** The refusal's type contract: the pattern is not malformed — other
@@ -859,7 +864,7 @@ class JurApiParityTest {
         assertThat(ours("ab", "AB", f, lit | io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE).find())
             .isEqualTo(jur("ab", "AB", J_LITERAL | J_CI).find());
         // pattern()/flags() round-trip the ORIGINAL text and flag.
-        io.github.jemmix.tdfa.Pattern p =
+        Pattern p =
             io.github.jemmix.tdfa.Pattern.compile("a.b", lit | io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE, f);
         assertThat(p.pattern()).isEqualTo("a.b");
         assertThat(p.flags()).isEqualTo(lit | io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE);
@@ -1077,13 +1082,11 @@ class JurApiParityTest {
             for (boolean[] cb : combos) {
                 String where = String.format("%s on %s region(%d,%d) %s", c[0], vis(c[1]), from, to,
                     (cb[0] ? "a" : "A") + (cb[1] ? "t" : "T"));
-                Matcher jm = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                io.github.jemmix.tdfa.core.engine.Matcher om =
-                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                Matcher jm = bounded(jur(c[0], c[1], 0), from, to, cb[0], cb[1]);
+                io.github.jemmix.tdfa.core.engine.Matcher om = bounded(ours(c[0], c[1], f, 0), from, to, cb[0], cb[1]);
                 assertThat(endFlagRun(ops(om), 0)).as("find(): " + where).isEqualTo(endFlagRun(ops(jm), 0));
-                Matcher jl = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                io.github.jemmix.tdfa.core.engine.Matcher ol =
-                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
+                Matcher jl = bounded(jur(c[0], c[1], 0), from, to, cb[0], cb[1]);
+                io.github.jemmix.tdfa.core.engine.Matcher ol = bounded(ours(c[0], c[1], f, 0), from, to, cb[0], cb[1]);
                 assertThat(endFlagRun(ops(ol), 1)).as("lookingAt(): " + where).isEqualTo(endFlagRun(ops(jl), 1));
                 if (cb[0] && !cb[1]) {
                     Matcher gm = jur(c[0], c[1], 0).region(from, to);
@@ -1133,10 +1136,9 @@ class JurApiParityTest {
                     for (boolean anch : new boolean[]{true, false}) {
                         for (boolean tr : new boolean[]{false, true}) {
                             cells++;
-                            Matcher jm =
-                                jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                            Matcher jm = bounded(jp.matcher(in), from, to, anch, tr);
                             io.github.jemmix.tdfa.core.engine.Matcher om =
-                                compiled.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                bounded(compiled.matcher(in), from, to, anch, tr);
                             assertThat(endFlagRun(ops(om), 2)).as("%s matches() on %s region(%d,%d) %s%s", p, vis(in),
                                 from, to, anch ? "a" : "A", tr ? "t" : "T").isEqualTo(endFlagRun(ops(jm), 2));
                         }
@@ -1182,8 +1184,7 @@ class JurApiParityTest {
                     for (boolean anch : new boolean[]{true, false}) {
                         for (boolean tr : new boolean[]{false, true}) {
                             cells++;
-                            Matcher jm =
-                                jp.matcher(in).region(reg[0], reg[1]).useAnchoringBounds(anch).useTransparentBounds(tr);
+                            Matcher jm = bounded(jp.matcher(in), reg[0], reg[1], anch, tr);
                             io.github.jemmix.tdfa.core.engine.Matcher om = compiled.matcher(in).region(reg[0], reg[1])
                                 .useAnchoringBounds(anch).useTransparentBounds(tr);
                             assertThat(endFlagRun(ops(om), 0)).as("%s on %s region(%d,%d) %s%s", p, vis(in), reg[0],
@@ -1230,8 +1231,7 @@ class JurApiParityTest {
                                 cells++;
                                 String why = "%s on %s region(%d,%d) %s%s";
                                 String ctx = String.format(why, p, vis(in), from, to, anch ? "a" : "A", tr ? "t" : "T");
-                                Matcher jm =
-                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                Matcher jm = bounded(jp.matcher(in), from, to, anch, tr);
                                 io.github.jemmix.tdfa.core.engine.Matcher om = compiled.matcher(in).region(from, to)
                                     .useAnchoringBounds(anch).useTransparentBounds(tr);
                                 StringBuilder js = new StringBuilder();
@@ -1243,15 +1243,13 @@ class JurApiParityTest {
                                     os.append('[').append(om.start()).append("..").append(om.end()).append(')');
                                 }
                                 assertThat(os.toString()).as("find " + ctx).isEqualTo(js.toString());
-                                Matcher jl =
-                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                Matcher jl = bounded(jp.matcher(in), from, to, anch, tr);
                                 io.github.jemmix.tdfa.core.engine.Matcher ol = compiled.matcher(in).region(from, to)
                                     .useAnchoringBounds(anch).useTransparentBounds(tr);
                                 assertThat(ol.lookingAt() ? ol.start() + ".." + ol.end() : "none")
                                     .as("lookingAt " + ctx)
                                     .isEqualTo(jl.lookingAt() ? jl.start() + ".." + jl.end() : "none");
-                                Matcher jmm =
-                                    jp.matcher(in).region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+                                Matcher jmm = bounded(jp.matcher(in), from, to, anch, tr);
                                 io.github.jemmix.tdfa.core.engine.Matcher omm = compiled.matcher(in).region(from, to)
                                     .useAnchoringBounds(anch).useTransparentBounds(tr);
                                 assertThat(omm.matches() ? omm.start() + ".." + omm.end() : "none").as("matches " + ctx)
@@ -1301,14 +1299,12 @@ class JurApiParityTest {
         String in = "ab\uD835\uDD04cd";
         Matcher jm = jur(".", in, 0);
         PatternMatcher om = ours(".", in, f, 0);
-        jm.region(2, 3);
-        om.region(2, 3);
+        region(jm, om, 2, 3);
         assertThat(om.find()).as("cut pair: the high half alone never matches").isEqualTo(jm.find()).isFalse();
         assertThat(om.hitEnd()).isEqualTo(jm.hitEnd());
         Matcher jl = jur("[^x]+", in, 0);
         PatternMatcher ol = ours("[^x]+", in, f, 0);
-        jl.region(2, 3);
-        ol.region(2, 3);
+        region(jl, ol, 2, 3);
         // A JDK bug, pinned both ways (JDK-8394894, the greedy half): the
         // greedy loop over a bare property reads the LONE high half as one
         // unit where the same atom unquantified reads the full codepoint
@@ -1351,25 +1347,8 @@ class JurApiParityTest {
         for (String[] c : cells) {
             int from = Integer.parseInt(c[2]);
             int to = Integer.parseInt(c[3]);
-            Matcher jm = jur(c[0], c[1], 0);
-            PatternMatcher om = ours(c[0], c[1], f, 0);
-            jm.region(from, to);
-            om.region(from, to);
-            String where = String.format("%s on %s region(%d,%d)", c[0], vis(c[1]), from, to);
-            assertThat(spans(om)).as("\\b{g} spans under region(%d,%d): %s on %s", from, to, c[0], vis(c[1]))
-                .isEqualTo(spans(jm));
-            assertThat(om.hitEnd()).as("hitEnd after find(): " + where).isEqualTo(jm.hitEnd());
-            assertThat(om.requireEnd()).as("requireEnd after find(): " + where).isEqualTo(jm.requireEnd());
-            Matcher jl = jur(c[0], c[1], 0).region(from, to);
-            io.github.jemmix.tdfa.core.engine.Matcher ol = ours(c[0], c[1], f, 0).region(from, to);
-            assertThat(ol.lookingAt()).as("lookingAt %s on %s", c[0], vis(c[1])).isEqualTo(jl.lookingAt());
-            assertThat(ol.hitEnd()).as("hitEnd after lookingAt(): " + where).isEqualTo(jl.hitEnd());
-            assertThat(ol.requireEnd()).as("requireEnd after lookingAt(): " + where).isEqualTo(jl.requireEnd());
-            Matcher gm = jur(c[0], c[1], 0).region(from, to);
-            io.github.jemmix.tdfa.core.engine.Matcher og = ours(c[0], c[1], f, 0).region(from, to);
-            assertThat(og.matches()).as("matches %s on %s", c[0], vis(c[1])).isEqualTo(gm.matches());
-            assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
-            assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
+            threeOps(c[0], c[1], String.format("%s on %s region(%d,%d)", c[0], vis(c[1]), from, to), f, from, to, true,
+                false);
         }
     }
 
@@ -1400,26 +1379,8 @@ class JurApiParityTest {
             int to = Integer.parseInt(c[3]);
             for (boolean[] cb : combos) {
                 String combo = (cb[0] ? "a" : "A") + (cb[1] ? "t" : "T");
-                Matcher jm = jur(c[0], c[1], 0);
-                PatternMatcher om = ours(c[0], c[1], f, 0);
-                jm.region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                om.region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                String where = String.format("%s on %s region(%d,%d) %s", c[0], vis(c[1]), from, to, combo);
-                assertThat(spans(om)).as("spans: " + where).isEqualTo(spans(jm));
-                assertThat(om.hitEnd()).as("hitEnd after find(): " + where).isEqualTo(jm.hitEnd());
-                assertThat(om.requireEnd()).as("requireEnd after find(): " + where).isEqualTo(jm.requireEnd());
-                Matcher jl = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                io.github.jemmix.tdfa.core.engine.Matcher ol =
-                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                assertThat(ol.lookingAt()).as("lookingAt(): " + where).isEqualTo(jl.lookingAt());
-                assertThat(ol.hitEnd()).as("hitEnd after lookingAt(): " + where).isEqualTo(jl.hitEnd());
-                assertThat(ol.requireEnd()).as("requireEnd after lookingAt(): " + where).isEqualTo(jl.requireEnd());
-                Matcher gm = jur(c[0], c[1], 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                io.github.jemmix.tdfa.core.engine.Matcher og =
-                    ours(c[0], c[1], f, 0).region(from, to).useAnchoringBounds(cb[0]).useTransparentBounds(cb[1]);
-                assertThat(og.matches()).as("matches(): " + where).isEqualTo(gm.matches());
-                assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
-                assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
+                threeOps(c[0], c[1], String.format("%s on %s region(%d,%d) %s", c[0], vis(c[1]), from, to, combo), f,
+                    from, to, cb[0], cb[1]);
             }
         }
     }
@@ -1432,7 +1393,7 @@ class JurApiParityTest {
         return sb.toString();
     }
 
-    private static String spans(PatternMatcher m) {
+    private static String spans(io.github.jemmix.tdfa.core.engine.Matcher m) {
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
             sb.append('[').append(m.start()).append("..").append(m.end()).append(')');
@@ -1450,8 +1411,7 @@ class JurApiParityTest {
         // found from the continuation position 3) never matched.
         Matcher jm = jur("(?m)a$", "za\na", 0);
         PatternMatcher om = ours("(?m)a$", "za\na", f, 0);
-        jm.region(1, 4);
-        om.region(1, 4);
+        region(jm, om, 1, 4);
         assertThat(om.find()).as("first find").isEqualTo(jm.find());
         assertThat(om.group()).isEqualTo(jm.group());
         assertThat(om.find()).as("continuation find (bases at the region head)").isEqualTo(jm.find());
@@ -1466,7 +1426,7 @@ class JurApiParityTest {
         // and route through the machinery implementations (the retarget
         // bail); plain machinery matchers just rebind.
         Matcher jm = jur("ab", "xabqb", 0);
-        PatternMatcher om = io.github.jemmix.tdfa.Pattern.compile("ab", 0, f).matcher("xabqb");
+        PatternMatcher om = ours("ab", "xabqb", f, 0);
         assertThat(om.find()).isTrue();
         assertThat(jm.find()).isTrue();
         assertThat(om.group()).isEqualTo("ab");
@@ -1492,7 +1452,7 @@ class JurApiParityTest {
         // The generated shell's fast paths bake the compile-time artifact:
         // before the retarget they serve it; after usePattern the shell
         // serves the NEW pattern through the machinery implementations.
-        PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile("a+", 0, f).matcher("xaaxa");
+        PatternMatcher m = ours("a+", "xaaxa", f, 0);
         if (m.getClass() == PatternMatcher.class) {
             return; // plain machinery matcher — nothing shell-specific to pin
         }
@@ -1519,7 +1479,7 @@ class JurApiParityTest {
     void gAnchorMirrorsTheJdkProtocol(RegexEngineFactory f) {
         // The tokenizer loop: base follows each match's end.
         Matcher jm = jur("\\Gab", "ababxab", 0);
-        PatternMatcher om = io.github.jemmix.tdfa.Pattern.compile("\\Gab", 0, f).matcher("ababxab");
+        PatternMatcher om = ours("\\Gab", "ababxab", f, 0);
         StringBuilder js = new StringBuilder(), os = new StringBuilder();
         while (jm.find()) {
             js.append(jm.group()).append('@').append(jm.start()).append(' ');
@@ -1534,17 +1494,17 @@ class JurApiParityTest {
         assertThat(oursFind("\\Gax", "xxax", f)).isFalse();
 
         // A failed search keeps the base (m3 stays false forever).
-        PatternMatcher m3 = io.github.jemmix.tdfa.Pattern.compile("\\Gab", 0, f).matcher("xxab");
+        PatternMatcher m3 = ours("\\Gab", "xxab", f, 0);
         assertThat(m3.find()).isFalse();
         assertThat(m3.find()).isFalse();
 
         // find(int) resets the base to the given start.
-        PatternMatcher m5 = io.github.jemmix.tdfa.Pattern.compile("\\Ga", 0, f).matcher("aabcaa");
+        PatternMatcher m5 = ours("\\Ga", "aabcaa", f, 0);
         assertThat(m5.find(1)).isTrue();
         assertThat(m5.start()).isEqualTo(1);
 
         // A fresh region bases \G at the region head (absolute).
-        PatternMatcher m6 = io.github.jemmix.tdfa.Pattern.compile("\\Gb+", 0, f).matcher("aaabbb");
+        PatternMatcher m6 = ours("\\Gb+", "aaabbb", f, 0);
         m6.region(3, 6);
         assertThat(m6.find()).isTrue();
         assertThat(m6.start()).isEqualTo(3);
@@ -1553,18 +1513,18 @@ class JurApiParityTest {
         assertThat(oursFind("a\\Gb", "ab", f)).isFalse();
 
         // The anchored ops evaluate \G at 0.
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("\\Gam", 0, f).matcher("amp").lookingAt()).isTrue();
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("\\Gam.*", 0, f).matcher("amp").matches()).isTrue();
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("\\Gam", 0, f).matcher("amp").matches()).isFalse();
+        assertThat(ours("\\Gam", "amp", f, 0).lookingAt()).isTrue();
+        assertThat(ours("\\Gam.*", "amp", f, 0).matches()).isTrue();
+        assertThat(ours("\\Gam", "amp", f, 0).matches()).isFalse();
 
         // reset() restores the fresh base (no \Gab at 0 here).
-        PatternMatcher m8 = io.github.jemmix.tdfa.Pattern.compile("\\Gab", 0, f).matcher("xxabxxab");
+        PatternMatcher m8 = ours("\\Gab", "xxabxxab", f, 0);
         assertThat(m8.find()).isFalse();
         m8.reset();
         assertThat(m8.find()).isFalse();
 
         // usePattern keeps the base: the ab AT the old match's end serves.
-        PatternMatcher m9 = io.github.jemmix.tdfa.Pattern.compile("ab", 0, f).matcher("xxabab");
+        PatternMatcher m9 = ours("ab", "xxabab", f, 0);
         assertThat(m9.find()).isTrue();
         assertThat(m9.start()).isEqualTo(2);
         m9.usePattern((TDFAPattern) io.github.jemmix.tdfa.Pattern.compile("\\Gab", 0, f));
@@ -1575,7 +1535,7 @@ class JurApiParityTest {
         // base stays 2 while the scan bumps past — \G dies, exactly like
         // the JDK's oldLast.
         Matcher jm11 = jur("\\Ga*", "aab", 0);
-        PatternMatcher m11 = io.github.jemmix.tdfa.Pattern.compile("\\Ga*", 0, f).matcher("aab");
+        PatternMatcher m11 = ours("\\Ga*", "aab", f, 0);
         assertThat(jm11.find()).isTrue();
         assertThat(m11.find()).isTrue();
         assertThat(m11.group()).isEqualTo(jm11.group()).isEqualTo("aa");
@@ -1588,16 +1548,44 @@ class JurApiParityTest {
     }
 
     private static boolean oursFind(String p, String in, RegexEngineFactory f) {
-        return io.github.jemmix.tdfa.Pattern.compile(p, 0, f).matcher(in).find();
+        return ours(p, in, f, 0).find();
     }
 
-    /** The RE2 lineage has no \G: the re2j facade rejects the spelling
-     *  like its oracle (the escape alphabet's closed set). */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2jFacadeRejectsGAnchor(RegexEngineFactory factory) {
-        assertSameCompileReject("\\Gab", factory);
-        assertSameCompileReject("a\\Gb", factory);
+    /** Both matchers over the same region. */
+    private static void region(Matcher j, PatternMatcher o, int from, int to) {
+        j.region(from, to);
+        o.region(from, to);
+    }
+
+    /** The region plus one bounds combo (anchoring, transparent). */
+    private static io.github.jemmix.tdfa.core.engine.Matcher bounded(PatternMatcher m, int from, int to, boolean anch,
+        boolean tr) {
+        return m.region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+    }
+
+    private static Matcher bounded(Matcher m, int from, int to, boolean anch, boolean tr) {
+        return m.region(from, to).useAnchoringBounds(anch).useTransparentBounds(tr);
+    }
+
+    /** Both sides over the region: the find-all spans and the end flags, then
+     *  {@code lookingAt()} and {@code matches()} with their flags. */
+    private static void threeOps(String p, String in, String where, RegexEngineFactory f, int from, int to,
+        boolean anch, boolean tr) {
+        Matcher jm = bounded(jur(p, in, 0), from, to, anch, tr);
+        io.github.jemmix.tdfa.core.engine.Matcher om = bounded(ours(p, in, f, 0), from, to, anch, tr);
+        assertThat(spans(om)).as("spans: " + where).isEqualTo(spans(jm));
+        assertThat(om.hitEnd()).as("hitEnd after find(): " + where).isEqualTo(jm.hitEnd());
+        assertThat(om.requireEnd()).as("requireEnd after find(): " + where).isEqualTo(jm.requireEnd());
+        Matcher jl = bounded(jur(p, in, 0), from, to, anch, tr);
+        io.github.jemmix.tdfa.core.engine.Matcher ol = bounded(ours(p, in, f, 0), from, to, anch, tr);
+        assertThat(ol.lookingAt()).as("lookingAt(): " + where).isEqualTo(jl.lookingAt());
+        assertThat(ol.hitEnd()).as("hitEnd after lookingAt(): " + where).isEqualTo(jl.hitEnd());
+        assertThat(ol.requireEnd()).as("requireEnd after lookingAt(): " + where).isEqualTo(jl.requireEnd());
+        Matcher gm = bounded(jur(p, in, 0), from, to, anch, tr);
+        io.github.jemmix.tdfa.core.engine.Matcher og = bounded(ours(p, in, f, 0), from, to, anch, tr);
+        assertThat(og.matches()).as("matches(): " + where).isEqualTo(gm.matches());
+        assertThat(og.hitEnd()).as("hitEnd after matches(): " + where).isEqualTo(gm.hitEnd());
+        assertThat(og.requireEnd()).as("requireEnd after matches(): " + where).isEqualTo(gm.requireEnd());
     }
 
     // ---- possessive quantifiers (docs/possessive-quantifiers.md) ----
@@ -1613,56 +1601,41 @@ class JurApiParityTest {
         // The bounded {min,max}+ shapes ride the possessive wrap's exit hub
         // (x{m,n}+ == (?>x{m,n}), the atomic shape) so the give-back sees
         // their continuations too.
-        JurOracle.assertSameFind("a++a", "aa", f);
-        JurOracle.assertSameFind("a*+a", "aa", f);
-        JurOracle.assertSameFind("a*+a", "b", f);
-        JurOracle.assertSameFind("a?+a", "a", f);
-        JurOracle.assertSameFind("a{1,2}+a", "aa", f);
-        JurOracle.assertSameFind("a{2,3}+a", "aaa", f);
-        // The generative fork-grammar battery (docs/atomic-groups.md, the
-        // 2026-12-06 short-burst pass) — three compositional defects the
-        // single-construct cells above cannot see:
-        // (1) the possessive flag rides Resolve's Repeat rebuild (class and
-        //     group bodies resolve; literal bodies never do, which is why
-        //     only these shapes were silently plain):
-        JurOracle.assertSameFind("[ab]++a", "aa", f);
-        JurOracle.assertSameFind("[b]++a", "ab", f);
-        JurOracle.assertSameFind("(?:[ab])++a", "aa", f);
-        JurOracle.assertSameFind("[ab]*+a", "aa", f);
-        JurOracle.assertSameFind("[ab]{1,2}+a", "aa", f);
-        JurOracle.assertSameFind("[ab]{0,2}+b", "b", f);
-        JurOracle.assertSameFind("\\d++\\d", "11", f);
-        // (2) the fork bits ride the register rebuild in TdfaFinalVariants —
-        //     a capture anywhere in the pattern makes the compile tagged,
-        //     and the rebuilt configs must keep forkArr or the rule runs on
-        //     zeroed bits (tagless patterns return before that code):
-        JurOracle.assertSameFind("((?>ab|a))b", "abab", f);
-        JurOracle.assertSameFind("((?>ab|a))c", "ac", f);
-        // (3) the loop give-back fires on iteration COMPLETION (the ITERATE
-        //     crossing), not on a body member stepping — iteration 2's
-        //     atomic steps 'b' but fails mid-way, and java's match rides
-        //     the exit; and STAR_PLAIN's shared-hub entry must not fire
-        //     (the ENTER suppression):
-        JurOracle.assertSameFind("(?:(?>[ab])a)++b", "aab", f);
-        JurOracle.assertSameFind("a*b*+a", "aa", f);
-        JurOracle.assertSameFind("a*b*+a", "ab", f);
-        // Pass-through: no give-back required, the possessive form agrees.
-        JurOracle.assertSameFind("a*+b", "aaab", f);
-        JurOracle.assertSameFind("a?+b", "b", f);
-        JurOracle.assertSameFind("a{1,2}+b", "aab", f);
-        JurOracle.assertSameFind("[ab]++c", "abc", f);
-        // The per-iteration alternation commit + the loop that never re-tries.
-        JurOracle.assertSameFind("(a|ab)++c", "abc", f);
-        JurOracle.assertSameFind("(a|ab)+c", "abc", f); // the greedy twin still translates
-        JurOracle.assertSameFind("(?:a|b)*+b", "ab", f);
-        JurOracle.assertSameFind("(?:a|b)*b", "ab", f);
+        for (String[] c : new String[][]{{"a++a", "aa"}, {"a*+a", "aa"}, {"a*+a", "b"}, {"a?+a", "a"},
+            {"a{1,2}+a", "aa"}, {"a{2,3}+a", "aaa"},
+            // The generative fork-grammar battery (docs/atomic-groups.md, the
+            // 2026-12-06 short-burst pass) — three compositional defects the
+            // single-construct cells above cannot see:
+            // (1) the possessive flag rides Resolve's Repeat rebuild (class and
+            //     group bodies resolve; literal bodies never do, which is why
+            //     only these shapes were silently plain):
+            {"[ab]++a", "aa"}, {"[b]++a", "ab"}, {"(?:[ab])++a", "aa"}, {"[ab]*+a", "aa"}, {"[ab]{1,2}+a", "aa"},
+            {"[ab]{0,2}+b", "b"}, {"\\d++\\d", "11"},
+            // (2) the fork bits ride the register rebuild in TdfaFinalVariants —
+            //     a capture anywhere in the pattern makes the compile tagged,
+            //     and the rebuilt configs must keep forkArr or the rule runs on
+            //     zeroed bits (tagless patterns return before that code):
+            {"((?>ab|a))b", "abab"}, {"((?>ab|a))c", "ac"},
+            // (3) the loop give-back fires on iteration COMPLETION (the ITERATE
+            //     crossing), not on a body member stepping — iteration 2's
+            //     atomic steps 'b' but fails mid-way, and java's match rides
+            //     the exit; and STAR_PLAIN's shared-hub entry must not fire
+            //     (the ENTER suppression):
+            {"(?:(?>[ab])a)++b", "aab"}, {"a*b*+a", "aa"}, {"a*b*+a", "ab"},
+            // Pass-through: no give-back required, the possessive form agrees.
+            {"a*+b", "aaab"}, {"a?+b", "b"}, {"a{1,2}+b", "aab"}, {"[ab]++c", "abc"},
+            // The per-iteration alternation commit + the loop that never re-tries.
+            {"(a|ab)++c", "abc"}, {"(a|ab)+c", "abc"}, // the greedy twin still translates
+            {"(?:a|b)*+b", "ab"}, {"(?:a|b)*b", "ab"},}) {
+            JurOracle.assertSameFind(c[0], c[1], f);
+        }
         // Tags are greedy-coincident: the first-preference path reports.
         Matcher jt = jur("(a++)b", "aab", 0);
-        PatternMatcher ot = io.github.jemmix.tdfa.Pattern.compile("(a++)b", 0, f).matcher("aab");
+        PatternMatcher ot = ours("(a++)b", "aab", f, 0);
         assertThat(ot.find()).isEqualTo(jt.find()).isTrue();
         assertThat(ot.group(1)).isEqualTo(jt.group(1)).isEqualTo("aa");
         Matcher jt2 = jur("(a|b)++", "ab", 0);
-        PatternMatcher ot2 = io.github.jemmix.tdfa.Pattern.compile("(a|b)++", 0, f).matcher("ab");
+        PatternMatcher ot2 = ours("(a|b)++", "ab", f, 0);
         assertThat(ot2.find()).isEqualTo(jt2.find()).isTrue();
         assertThat(ot2.group()).isEqualTo(jt2.group()).isEqualTo("ab");
         assertThat(ot2.group(1)).isEqualTo(jt2.group(1)).isEqualTo("b"); // the LAST iteration
@@ -1670,18 +1643,6 @@ class JurApiParityTest {
         JurOracle.assertSameCompileReject("a++?", f);
         JurOracle.assertSameCompileReject("a+++", f);
         JurOracle.assertSameCompileReject("a*++", f);
-    }
-
-    /** The RE2 lineage has no possessive quantifiers: the re2j facade
-     *  keeps rejecting every spelling like its oracle. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2jFacadeRejectsPossessiveQuantifiers(RegexEngineFactory factory) {
-        assertSameCompileReject("a++", factory);
-        assertSameCompileReject("a*+", factory);
-        assertSameCompileReject("a?+", factory);
-        assertSameCompileReject("a{2,3}+", factory);
-        assertSameCompileReject("(a|ab)++c", factory);
     }
 
     /** The {@code \b{g}} grapheme-cluster boundary against the live JDK
@@ -1742,7 +1703,7 @@ class JurApiParityTest {
         Matcher jl = jur("(?:\\b{g}a)+", "aa", 0);
         assertThat(jl.find()).as("stock JDK: the boundary anchors at the iteration position").isTrue();
         assertThat(jl.group()).isEqualTo("a");
-        PatternMatcher loop = io.github.jemmix.tdfa.Pattern.compile("(?:\\b{g}a)+", 0, f).matcher("aa");
+        PatternMatcher loop = ours("(?:\\b{g}a)+", "aa", f, 0);
         assertThat(loop.find()).isTrue();
         assertThat(loop.group()).isEqualTo("aa");
         // in a class the clause is illegal in java too — both reject
@@ -1760,8 +1721,7 @@ class JurApiParityTest {
                 Matcher jm = jur(c[0], c[1], 0);
                 PatternMatcher om = ours(c[0], c[1], f, 0);
                 if (reg[0] >= 0) {
-                    jm.region(reg[0], reg[1]);
-                    om.region(reg[0], reg[1]);
+                    region(jm, om, reg[0], reg[1]);
                 }
                 String where = String.format("%s on %s%s", c[0], vis(c[1]),
                     reg[0] < 0 ? "" : " region(" + reg[0] + "," + reg[1] + ")");
@@ -1774,8 +1734,7 @@ class JurApiParityTest {
         // index, so java sets nothing there either
         Matcher je = jur("\\b{g}", "x", 0);
         PatternMatcher oe = ours("\\b{g}", "x", f, 0);
-        je.region(1, 1);
-        oe.region(1, 1);
+        region(je, oe, 1, 1);
         assertThat(oe.matches()).isEqualTo(je.matches());
         assertThat(oe.hitEnd()).as("hitEnd: matches() on an empty region").isEqualTo(je.hitEnd());
         assertThat(oe.requireEnd()).as("requireEnd: matches() on an empty region").isEqualTo(je.requireEnd());
@@ -1797,8 +1756,8 @@ class JurApiParityTest {
     void canonEqMirrorsTheJdk(RegexEngineFactory f) {
         BiPredicate<String, String> jdk =
             (p, in) -> java.util.regex.Pattern.compile(p, java.util.regex.Pattern.CANON_EQ).matcher(in).find();
-        BiPredicate<String, String> ours = (p, in) -> io.github.jemmix.tdfa.Pattern
-            .compile(p, io.github.jemmix.tdfa.Pattern.CANON_EQ, f).matcher(in).find();
+        BiPredicate<String, String> ours =
+            (p, in) -> Pattern.compile(p, io.github.jemmix.tdfa.Pattern.CANON_EQ, f).matcher(in).find();
         String[][] cells = {{"e\u0301", "é"}, {"é", "e\u0301"}, {"[e\u0301]", "é"}, {"[é]", "e\u0301"}, {"e", "é"},
             {"\u0301e", "é"}, {"e\u0301x", "éx"}, {"e\u0301", "e\u0301"}, {"é", "é"}, {"a\u0308", "ä"},
             {"\u0308a", "ä"}, {"q\u0301", "qué"}};
@@ -1807,7 +1766,7 @@ class JurApiParityTest {
                 .isEqualTo(jdk.test(c[0], c[1]));
         }
         // The flag OFF keeps the literal reading.
-        io.github.jemmix.tdfa.Pattern noFlag = io.github.jemmix.tdfa.Pattern.compile("e\u0301", 0, f);
+        Pattern noFlag = io.github.jemmix.tdfa.Pattern.compile("e\u0301", 0, f);
         assertThat(noFlag.matcher("é").find()).isFalse();
         assertThat(noFlag.matcher("e\u0301").find()).isTrue();
     }
@@ -1822,24 +1781,18 @@ class JurApiParityTest {
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void atomicGroupsMirrorTheJdk(RegexEngineFactory f) {
         // The alternation commit and its greedy twin
-        JurOracle.assertSameFind("(?>a|ab)c", "abc", f);
-        JurOracle.assertSameFind("(a|ab)c", "abc", f);
-        // The loop commit: the maximal run never gives back
-        JurOracle.assertSameFind("(?>a+)a", "aa", f);
-        JurOracle.assertSameFind("(?>a+)b", "aab", f);
-        JurOracle.assertSameFind("(?>a{1,2})a", "aa", f);
-        JurOracle.assertSameFind("(?>a{1,2})b", "aab", f);
-        // Mid-pattern commit
-        JurOracle.assertSameFind("a(?>b|bc)d", "abcd", f);
-        JurOracle.assertSameFind("(?>a(?>b|bc)c|d)", "abcd", f);
-        JurOracle.assertSameFind("(?>a(?>b|bc)c|d)x", "abcd", f);
-        // Zero-width-capable body
-        JurOracle.assertSameFind("(?>a*)b", "ab", f);
-        JurOracle.assertSameFind("(?>a?)b", "b", f);
-        JurOracle.assertSameFind("(?>a?)b", "ab", f);
+        for (String[] c : new String[][]{{"(?>a|ab)c", "abc"}, {"(a|ab)c", "abc"},
+            // The loop commit: the maximal run never gives back
+            {"(?>a+)a", "aa"}, {"(?>a+)b", "aab"}, {"(?>a{1,2})a", "aa"}, {"(?>a{1,2})b", "aab"},
+            // Mid-pattern commit
+            {"a(?>b|bc)d", "abcd"}, {"(?>a(?>b|bc)c|d)", "abcd"}, {"(?>a(?>b|bc)c|d)x", "abcd"},
+            // Zero-width-capable body
+            {"(?>a*)b", "ab"}, {"(?>a?)b", "b"}, {"(?>a?)b", "ab"},}) {
+            JurOracle.assertSameFind(c[0], c[1], f);
+        }
         // Captures through the lock report normally
         Matcher jt = jur("(?>(a+))b", "aab", 0);
-        PatternMatcher ot = io.github.jemmix.tdfa.Pattern.compile("(?>(a+))b", 0, f).matcher("aab");
+        PatternMatcher ot = ours("(?>(a+))b", "aab", f, 0);
         assertThat(ot.find()).isEqualTo(jt.find()).isTrue();
         assertThat(ot.group(1)).isEqualTo(jt.group(1)).isEqualTo("aa");
     }
@@ -1870,16 +1823,12 @@ class JurApiParityTest {
         }
         // The controls: a fixed-length prefix, a single-step body, and
         // the possessive loops keep exact answers.
-        JurOracle.assertSameFind("b(?>..)xy", "babxy", f);
-        JurOracle.assertSameFind("(?>..)xy", "abxy", f);
-        JurOracle.assertSameFind("(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a?(?>a|b)x", "abx", f);
-        JurOracle.assertSameFind(".?a++bcd", "aabcd", f);
-        JurOracle.assertSameFind(".?a*+bcd", "abcd", f);
-        JurOracle.assertSameFind("a?b*+c", "abbc", f);
-        JurOracle.assertSameFind("(?>a+)a", "aa", f);
-        JurOracle.assertSameFind("a?+a", "a", f);
-        JurOracle.assertSameFind("a*+a", "aa", f);
+        for (String[] c : new String[][]{{"b(?>..)xy", "babxy"}, {"(?>..)xy", "abxy"}, {"(?>a|..)b", "abb"},
+            {"a?(?>a|b)x", "abx"}, {".?a++bcd", "aabcd"}, {".?a*+bcd", "abcd"}, {"a?b*+c", "abbc"}, {"(?>a+)a", "aa"},
+            {"a?+a", "a"}, {"a*+a", "aa"},}) {
+            JurOracle.assertSameFind(c[0], c[1], f);
+        }
+
     }
 
     /**
@@ -1915,30 +1864,13 @@ class JurApiParityTest {
             "(?>a..|\\w)x", "(?>ab.\\w|ab)x"}) {
             cutRefuse(p, f);
         }
-        JurOracle.assertSameFind("a?+$", "ab", f);
-        JurOracle.assertSameFind("a?+\\z", "a", f);
-        JurOracle.assertSameFind("a?+\\Z", "a\r\n", f);
-        JurOracle.assertSameFind("(?>a|)\\Z", "a\r\n", f);
-        JurOracle.assertSameFind("a?+x?", "ab", f);
-        JurOracle.assertSameFind("(?>\\b)x", "ax", f);
-        JurOracle.assertSameFind("(?>\\b+)x", "ax", f);
-        JurOracle.assertSameFind("(?>^)x", "x", f);
-        JurOracle.assertSameFind("(?>\\b\\B)x", "ax", f);
-        JurOracle.assertSameFind("(?>|\\b)x", "ax", f);
-        JurOracle.assertSameFind("(?>ab|a)c", "ac", f);
-        JurOracle.assertSameFind("(?>ab|a)c", "abc", f);
-        JurOracle.assertSameFind("(?>a|ab)c", "abc", f);
-        JurOracle.assertSameFind("(?>ab|a.)x", "abc", f);
-        JurOracle.assertSameFind("(?>a(?>b|bc)c|d)x", "abcd", f);
-        JurOracle.assertSameFind("(?>a|..)b", "abb", f);
-        JurOracle.assertSameFind("a(?>b|bc)d", "abcd", f);
-    }
+        for (String[] c : new String[][]{{"a?+$", "ab"}, {"a?+\\z", "a"}, {"a?+\\Z", "a\r\n"}, {"(?>a|)\\Z", "a\r\n"},
+            {"a?+x?", "ab"}, {"(?>\\b)x", "ax"}, {"(?>\\b+)x", "ax"}, {"(?>^)x", "x"}, {"(?>\\b\\B)x", "ax"},
+            {"(?>|\\b)x", "ax"}, {"(?>ab|a)c", "ac"}, {"(?>ab|a)c", "abc"}, {"(?>a|ab)c", "abc"}, {"(?>ab|a.)x", "abc"},
+            {"(?>a(?>b|bc)c|d)x", "abcd"}, {"(?>a|..)b", "abb"}, {"a(?>b|bc)d", "abcd"},}) {
+            JurOracle.assertSameFind(c[0], c[1], f);
+        }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2jFacadeRejectsAtomicGroups(RegexEngineFactory factory) {
-        assertSameCompileReject("(?>a)", factory);
-        assertSameCompileReject("a(?>b|bc)d", factory);
     }
 
     /** Scoped inline {@code (?d)} — the parallel unix bit families
@@ -1958,14 +1890,11 @@ class JurApiParityTest {
         JurOracle.assertSameFind("(?m)^c", s, f);
         JurOracle.assertSameFind("(?m)b$", s, f);
         JurOracle.assertSameFind("(?dm)b$", s, f);
-        JurOracle.assertSameFind("b$", "b\r", f);
-        JurOracle.assertSameFind("(?d)b$", "b\r", f);
-        JurOracle.assertSameFind("(?d)b$", "b\r\n", f);
-        JurOracle.assertSameFind("(?dm:a.c)", "a\rc", f);
-        JurOracle.assertSameFind("(?m:a.c)", "a\rc", f);
-        JurOracle.assertSameFind("a.c", "a\rc", f);
-        JurOracle.assertSameFind("(?ds:a.c)", "a\rc", f);
-        JurOracle.assertSameFind("(?d)^b", "a\nb", f);
+        for (String[] c : new String[][]{{"b$", "b\r"}, {"(?d)b$", "b\r"}, {"(?d)b$", "b\r\n"}, {"(?dm:a.c)", "a\rc"},
+            {"(?m:a.c)", "a\rc"}, {"a.c", "a\rc"}, {"(?ds:a.c)", "a\rc"}, {"(?d)^b", "a\nb"},}) {
+            JurOracle.assertSameFind(c[0], c[1], f);
+        }
+
         JurOracle.assertSameFind("(?dm:^b)(?m:^c)", s, f);
         JurOracle.assertSameFind("((?dm:^b))", s, f);
         JurOracle.assertSameFind("(?dm:^b)x", s, f);
@@ -1990,20 +1919,8 @@ class JurApiParityTest {
         assertThat(of.find()).as("UNIX_LINES (?m)^b").isEqualTo(jf.find()).isTrue();
         // flag on, scoped off: the JDK set — ^ after \r fires
         Matcher jo = java.util.regex.Pattern.compile("(?m)(?-d:^c)", java.util.regex.Pattern.UNIX_LINES).matcher(s);
-        PatternMatcher oo = io.github.jemmix.tdfa.Pattern
-            .compile("(?m)(?-d:^c)", io.github.jemmix.tdfa.Pattern.UNIX_LINES, f).matcher(s);
+        PatternMatcher oo = Pattern.compile("(?m)(?-d:^c)", io.github.jemmix.tdfa.Pattern.UNIX_LINES, f).matcher(s);
         assertThat(oo.find()).as("UNIX_LINES + (?-d:^c)").isEqualTo(jo.find()).isTrue();
-    }
-
-    /** The RE2 lineage has no {@code d} letter: the re2j facade keeps
-     *  rejecting the scoped spellings like its oracle. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void re2jFacadeRejectsTheDLetter(RegexEngineFactory factory) {
-        assertSameCompileReject("(?dm:^b)", factory);
-        assertSameCompileReject("(?d)b$", factory);
-        assertSameCompileReject("(?d:a.c)", factory);
-        assertSameCompileReject("(?-d:^b)", factory);
     }
 
     @ParameterizedTest
@@ -2028,31 +1945,30 @@ class JurApiParityTest {
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void functionReplacementsMirrorTheJdk(RegexEngineFactory f) {
-        io.github.jemmix.tdfa.Pattern p = io.github.jemmix.tdfa.Pattern.compile("(a)(b)", 0, f);
+        Pattern p = io.github.jemmix.tdfa.Pattern.compile("(a)(b)", 0, f);
         assertThat(p.matcher("abab").replaceAll(r -> "<" + r.group(2) + ">")).isEqualTo("<b><b>");
         assertThat(p.matcher("abab").replaceFirst(r -> "[" + r.group(1) + "]")).isEqualTo("[a]ab");
-        assertThatThrownBy(() -> io.github.jemmix.tdfa.Pattern.compile("a", 0, f).matcher("aa").replaceAll(x -> null))
-            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> ours("a", "aa", f, 0).replaceAll(x -> null)).isInstanceOf(NullPointerException.class);
     }
 
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void resultsStreamsTheMatches(RegexEngineFactory f) {
-        List<String> all = io.github.jemmix.tdfa.Pattern.compile("\\d+", 0, f).matcher("a1b22c333").results()
-            .map(MatchResult::group).collect(Collectors.toList());
+        List<String> all =
+            ours("\\d+", "a1b22c333", f, 0).results().map(MatchResult::group).collect(Collectors.toList());
         assertThat(all).containsExactly("1", "22", "333");
     }
 
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void splitWithDelimitersAndTheStreamSpellingsMirrorTheJdk(RegexEngineFactory f) {
-        io.github.jemmix.tdfa.Pattern p = io.github.jemmix.tdfa.Pattern.compile(":", 0, f);
+        Pattern p = io.github.jemmix.tdfa.Pattern.compile(":", 0, f);
         assertThat(p.splitWithDelimiters("a:b:c", 0)).containsExactly("a", ":", "b", ":", "c");
         assertThat(p.splitWithDelimiters("a:b:c", 2)).containsExactly("a", ":", "b:c");
         assertThat(p.splitWithDelimiters(":a:", 0)).containsExactly("", ":", "a", ":");
         assertThat(p.splitWithDelimiters("", 0)).isEmpty();
         assertThat(p.splitWithDelimiters("abc", 0)).containsExactly("abc");
-        io.github.jemmix.tdfa.Pattern pc = io.github.jemmix.tdfa.Pattern.compile(",", 0, f);
+        Pattern pc = io.github.jemmix.tdfa.Pattern.compile(",", 0, f);
         assertThat(pc.splitWithDelimiters("a,b,,", 0))
             .containsExactly(java.util.regex.Pattern.compile(",").splitWithDelimiters("a,b,,", 0));
         assertThat(p.asMatchPredicate().test(":")).isTrue();

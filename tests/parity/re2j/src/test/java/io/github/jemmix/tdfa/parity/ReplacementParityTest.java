@@ -18,6 +18,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class ReplacementParityTest {
 
+    /** [name, pattern, input, replacement]: the replaceAll cells. */
+    private static final String[][] REPLACE_ALL = {{"replaceAllLiteral", "a", "banana", "X"},
+        {"replaceAllWithGroup", "(\\w+)", "hello world", "[$1]"}, {"replaceAllMultipleMatches", "\\d", "a1b2c3", "#"},
+        {"replaceAllNoMatch", "xyz", "abc", "Y"}, {"replaceAllWithDollarSign", "x", "axb", "\\$"},
+        {"replaceAllZeroDollar", "(\\w+)", "test", "<$0>"}, {"replaceAllEscapedBackslash", "a", "aaa", "\\\\"},
+        {"replaceAllNamedGroupRef", "(?<word>\\w+)", "hello world", "[${word}]"},
+        {"replaceAllMultiDigitGroupRef", "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$10"},
+        {"replaceAllDollarAtEnd", "a", "banana", "x$"}, {"replaceAllNonParticipatingGroup", "(a)|(b)", "b", "$1-$2"},
+        {"replaceAllEmptyInput", "a", "", "X"}, {"replaceAllNoMatchKeepsInput", "xyz", "abc", "Y"},
+        {"replaceAllDollarNonDigit", "a", "banana", "x$y"}, {"replaceAllBackslashZero", "a", "banana", "\\0"},};
+
+    /** [name, pattern, input, replacement]: the replaceFirst cells. */
+    private static final String[][] REPLACE_FIRST = {{"replaceFirstLiteral", "a", "banana", "X"},
+        {"replaceFirstWithGroup", "(\\w)(\\w)", "abcd", "$2$1"}, {"replaceFirstNoMatch", "xyz", "abc", "Y"},};
+
     private static String re2jReplaceAll(String pattern, String input, String repl) {
         com.google.re2j.Pattern p = com.google.re2j.Pattern.compile(pattern);
         com.google.re2j.Matcher m = p.matcher(input);
@@ -57,58 +72,27 @@ class ReplacementParityTest {
 
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllLiteral(RegexEngineFactory factory) {
-        String p = "a", in = "banana", repl = "X";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
+    void replaceAllCells(RegexEngineFactory factory) {
+        for (String[] c : REPLACE_ALL) {
+            assertThat(tdfaReplaceAll(c[1], c[2], c[3], factory)).as(c[0]).isEqualTo(re2jReplaceAll(c[1], c[2], c[3]));
+        }
     }
 
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllWithGroup(RegexEngineFactory factory) {
-        String p = "(\\w+)", in = "hello world", repl = "[$1]";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
+    void replaceFirstCells(RegexEngineFactory factory) {
+        for (String[] c : REPLACE_FIRST) {
+            assertThat(tdfaReplaceFirst(c[1], c[2], c[3], factory)).as(c[0])
+                .isEqualTo(re2jReplaceFirst(c[1], c[2], c[3]));
+        }
     }
 
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllMultipleMatches(RegexEngineFactory factory) {
-        String p = "\\d", in = "a1b2c3", repl = "#";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllNoMatch(RegexEngineFactory factory) {
-        String p = "xyz", in = "abc", repl = "Y";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllWithDollarSign(RegexEngineFactory factory) {
-        String p = "x", in = "axb", repl = "\\$";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceFirstLiteral(RegexEngineFactory factory) {
-        String p = "a", in = "banana", repl = "X";
-        assertThat(tdfaReplaceFirst(p, in, repl, factory)).isEqualTo(re2jReplaceFirst(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceFirstWithGroup(RegexEngineFactory factory) {
-        String p = "(\\w)(\\w)", in = "abcd", repl = "$2$1";
-        assertThat(tdfaReplaceFirst(p, in, repl, factory)).isEqualTo(re2jReplaceFirst(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceFirstNoMatch(RegexEngineFactory factory) {
-        String p = "xyz", in = "abc", repl = "Y";
-        assertThat(tdfaReplaceFirst(p, in, repl, factory)).isEqualTo(re2jReplaceFirst(p, in, repl));
+    void replaceAllGroupRefOutOfRange(RegexEngineFactory factory) {
+        assertThatThrownBy(() -> tdfaReplaceAll("(a)", "a", "$2", factory))
+            .isInstanceOf(IndexOutOfBoundsException.class);
+        assertThatThrownBy(() -> re2jReplaceAll("(a)", "a", "$2")).isInstanceOf(IndexOutOfBoundsException.class);
     }
 
     @ParameterizedTest
@@ -141,57 +125,6 @@ class ReplacementParityTest {
 
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllZeroDollar(RegexEngineFactory factory) {
-        String p = "(\\w+)", in = "test", repl = "<$0>";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllEscapedBackslash(RegexEngineFactory factory) {
-        String p = "a", in = "aaa", repl = "\\\\";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllNamedGroupRef(RegexEngineFactory factory) {
-        String p = "(?<word>\\w+)", in = "hello world", repl = "[${word}]";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllMultiDigitGroupRef(RegexEngineFactory factory) {
-        String p = "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)";
-        String in = "abcdefghij", repl = "$10";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllDollarAtEnd(RegexEngineFactory factory) {
-        String p = "a", in = "banana", repl = "x$";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllNonParticipatingGroup(RegexEngineFactory factory) {
-        String p = "(a)|(b)", in = "b", repl = "$1-$2";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllGroupRefOutOfRange(RegexEngineFactory factory) {
-        assertThatThrownBy(() -> tdfaReplaceAll("(a)", "a", "$2", factory))
-            .isInstanceOf(IndexOutOfBoundsException.class);
-        assertThatThrownBy(() -> re2jReplaceAll("(a)", "a", "$2")).isInstanceOf(IndexOutOfBoundsException.class);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void stringBufferAppendReplacement(RegexEngineFactory factory) {
         String p = "(\\w+)", in = "hello world", repl = "[$1]";
         var rSb = new StringBuffer();
@@ -211,46 +144,22 @@ class ReplacementParityTest {
         assertThat(tSb.toString()).isEqualTo(rSb.toString());
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllEmptyInput(RegexEngineFactory factory) {
-        assertThat(tdfaReplaceAll("a", "", "X", factory)).isEqualTo(re2jReplaceAll("a", "", "X"));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllNoMatchKeepsInput(RegexEngineFactory factory) {
-        assertThat(tdfaReplaceAll("xyz", "abc", "Y", factory)).isEqualTo(re2jReplaceAll("xyz", "abc", "Y"));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllDollarNonDigit(RegexEngineFactory factory) {
-        String p = "a", in = "banana", repl = "x$y";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void replaceAllBackslashZero(RegexEngineFactory factory) {
-        String p = "a", in = "banana", repl = "\\0";
-        assertThat(tdfaReplaceAll(p, in, repl, factory)).isEqualTo(re2jReplaceAll(p, in, repl));
-    }
-
     /** Jur twin: the shared replacement grammar against the live java.util.regex oracle. */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void jurTwin(RegexEngineFactory factory) {
-        assertThat(facadeReplaceAll("a", "banana", "X", factory)).isEqualTo(jurReplaceAll("a", "banana", "X"));
-        assertThat(facadeReplaceAll("(\\w+)", "hello world", "[$1]", factory))
-            .isEqualTo(jurReplaceAll("(\\w+)", "hello world", "[$1]"));
-        assertThat(facadeReplaceAll("\\d", "a1b2c3", "#", factory)).isEqualTo(jurReplaceAll("\\d", "a1b2c3", "#"));
-        assertThat(facadeReplaceAll("xyz", "abc", "Y", factory)).isEqualTo(jurReplaceAll("xyz", "abc", "Y"));
-        assertThat(facadeReplaceAll("x", "axb", "\\$", factory)).isEqualTo(jurReplaceAll("x", "axb", "\\$"));
-        assertThat(facadeReplaceFirst("a", "banana", "X", factory)).isEqualTo(jurReplaceFirst("a", "banana", "X"));
-        assertThat(facadeReplaceFirst("(\\w)(\\w)", "abcd", "$2$1", factory))
-            .isEqualTo(jurReplaceFirst("(\\w)(\\w)", "abcd", "$2$1"));
-        assertThat(facadeReplaceFirst("xyz", "abc", "Y", factory)).isEqualTo(jurReplaceFirst("xyz", "abc", "Y"));
+        for (String[] c : REPLACE_ALL) {
+            if (c[0].startsWith("replaceAllDollar")) {
+                continue; // the lenient dangling-$ divergence, pinned below
+            }
+            assertThat(facadeReplaceAll(c[1], c[2], c[3], factory)).as(c[0]).isEqualTo(jurReplaceAll(c[1], c[2], c[3]));
+        }
+        assertThat(facadeReplaceAll("xyz", "abc", "Y", factory)).as("the twin's repeat of replaceAllNoMatch")
+            .isEqualTo(jurReplaceAll("xyz", "abc", "Y"));
+        for (String[] c : REPLACE_FIRST) {
+            assertThat(facadeReplaceFirst(c[1], c[2], c[3], factory)).as(c[0])
+                .isEqualTo(jurReplaceFirst(c[1], c[2], c[3]));
+        }
         // appendReplacement/appendTail loop
         var jSb = new StringBuilder();
         var jM = java.util.regex.Pattern.compile("(\\w+)").matcher("hello world");
@@ -267,19 +176,6 @@ class ReplacementParityTest {
         assertThat(tSb.toString()).isEqualTo(jSb.toString());
         assertThat(io.github.jemmix.tdfa.core.engine.Matcher.quoteReplacement("$1\\2"))
             .isEqualTo(java.util.regex.Matcher.quoteReplacement("$1\\2"));
-        assertThat(facadeReplaceAll("(\\w+)", "test", "<$0>", factory))
-            .isEqualTo(jurReplaceAll("(\\w+)", "test", "<$0>"));
-        assertThat(facadeReplaceAll("a", "aaa", "\\\\", factory)).isEqualTo(jurReplaceAll("a", "aaa", "\\\\"));
-        assertThat(facadeReplaceAll("(?<word>\\w+)", "hello world", "[${word}]", factory))
-            .isEqualTo(jurReplaceAll("(?<word>\\w+)", "hello world", "[${word}]"));
-        assertThat(facadeReplaceAll("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$10", factory))
-            .isEqualTo(jurReplaceAll("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$10"));
-        assertThat(facadeReplaceAll("(a)|(b)", "b", "$1-$2", factory))
-            .isEqualTo(jurReplaceAll("(a)|(b)", "b", "$1-$2"));
-        assertThat(facadeReplaceAll("a", "", "X", factory)).isEqualTo(jurReplaceAll("a", "", "X"));
-        assertThat(facadeReplaceAll("xyz", "abc", "Y", factory)).isEqualTo(jurReplaceAll("xyz", "abc", "Y"));
-        assertThat(facadeReplaceAll("a", "banana", "\\0", factory)).isEqualTo(jurReplaceAll("a", "banana", "\\0"));
-        // group-ref out of range: both throw
         assertThatThrownBy(() -> facadeReplaceAll("(a)", "a", "$2", factory))
             .isInstanceOf(IndexOutOfBoundsException.class);
         assertThatThrownBy(() -> jurReplaceAll("(a)", "a", "$2")).isInstanceOf(IndexOutOfBoundsException.class);

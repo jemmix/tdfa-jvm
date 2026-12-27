@@ -248,19 +248,7 @@ public interface Pattern extends Serializable {
      * Quote regexp metacharacters in {@code s}.
      */
     static String quote(String s) {
-        if (s.isEmpty()) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder(s.length() << 1);
-        for (int i = 0; i < s.length();) {
-            int c = s.codePointAt(i);
-            i += Character.charCount(c);
-            if ("\\.+*?()|[]{}^$".indexOf(c) >= 0) {
-                out.append('\\');
-            }
-            out.appendCodePoint(c);
-        }
-        return out.toString();
+        return PatternCompiler.quoteLiteral(s);
     }
 
     /**

@@ -2,7 +2,10 @@ package io.github.jemmix.tdfa.parity;
 
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.stream.Stream;
 
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameAllMatches;
 import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
@@ -24,29 +27,38 @@ class DotAllParityTest {
     private static final String[] NO_FRAME = {"a.", "[a].", "\\Qa\\E."};
 
     private static final String[] NEWLINE_INPUTS = {"a\n", "\na", "a\nb", "\n", "ab", "\n\n"};
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+    *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+    *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS =
+        {{"dotNoNewline", "a.c", "abc", "find"}, {"dotNoMatchNewline", "a.c", "a\nc", "find"},
+            {"dotAllInline", "(?s)a.c", "a\nc", "find"}, {"dotAllInlineMultiple", "(?s).+", "a\nb\nc", "find"},
+            {"dotAllScoped", "a(?s:.)c", "a\nc", "find"}, {"dotAllNoLeak", "(?s)a.c|def", "a\nc", "find"},
+            {"toggleDotAllOff", "(?s)a(?-s).c", "a\nc", "find"}, {"findAllDotAll", "(?s).", "ab\ncd", "all"},
+            // ---- Edge cases ----
+            {"dotAllWithCarriageReturn", "(?s)a.c", "a\rc", "find"}, {"dotAllMultiline", "(?ms)^.$", "a\nb", "find"},
+            {"dotAllScopedMultiline", "(?m)^(?s:.)$", "a\nb", "find"},};
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotNoNewline(RegexEngineFactory factory) {
-        assertSameFind("a.c", "abc", factory);
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotNoMatchNewline(RegexEngineFactory factory) {
-        assertSameFind("a.c", "a\nc", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllInline(RegexEngineFactory factory) {
-        assertSameFind("(?s)a.c", "a\nc", factory);
+    /** Every {@link #CELLS} row pinned on the jur lane, each on both engine factories. */
+    static Stream<Arguments> jurCells() {
+        return ParityCells.grid(CELLS, true);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllInlineMultiple(RegexEngineFactory factory) {
-        assertSameFind("(?s).+", "a\nb\nc", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("jurCells")
+    void jurLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(true, kind, pattern, input, factory);
     }
 
     @ParameterizedTest
@@ -60,66 +72,11 @@ class DotAllParityTest {
         assertThat(tm.group()).isEqualTo(rm.group());
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllScoped(RegexEngineFactory factory) {
-        assertSameFind("a(?s:.)c", "a\nc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllNoLeak(RegexEngineFactory factory) {
-        assertSameFind("(?s)a.c|def", "a\nc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void toggleDotAllOff(RegexEngineFactory factory) {
-        assertSameFind("(?s)a(?-s).c", "a\nc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void findAllDotAll(RegexEngineFactory factory) {
-        assertSameAllMatches("(?s).", "ab\ncd", factory);
-    }
-
-    // ---- Edge cases ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllWithCarriageReturn(RegexEngineFactory factory) {
-        assertSameFind("(?s)a.c", "a\rc", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllMultiline(RegexEngineFactory factory) {
-        assertSameFind("(?ms)^.$", "a\nb", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void dotAllScopedMultiline(RegexEngineFactory factory) {
-        assertSameFind("(?m)^(?s:.)$", "a\nb", factory);
-    }
-
     /** Jur twin: the whole suite against the live java.util.regex oracle. */
     @ParameterizedTest
     @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
     void jurTwinAllCases(RegexEngineFactory factory) {
-        JurOracle.assertSameFind("a.c", "abc", factory);
-        JurOracle.assertSameFind("a.c", "a\nc", factory);
-        JurOracle.assertSameFind("(?s)a.c", "a\nc", factory);
-        JurOracle.assertSameFind("(?s).+", "a\nb\nc", factory);
         JurOracle.assertSameFind("(?s).", "\n", io.github.jemmix.tdfa.Pattern.DOTALL, factory);
-        JurOracle.assertSameFind("a(?s:.)c", "a\nc", factory);
-        JurOracle.assertSameFind("(?s)a.c|def", "a\nc", factory);
-        JurOracle.assertSameFind("(?s)a(?-s).c", "a\nc", factory);
-        JurOracle.assertSameAllMatches("(?s).", "ab\ncd", factory);
-        JurOracle.assertSameFind("(?s)a.c", "a\rc", factory);
-        JurOracle.assertSameFind("(?ms)^.$", "a\nb", factory);
-        JurOracle.assertSameFind("(?m)^(?s:.)$", "a\nb", factory);
     }
 
     /** Every match as {@code start..end} spans — the oracle's iteration. */

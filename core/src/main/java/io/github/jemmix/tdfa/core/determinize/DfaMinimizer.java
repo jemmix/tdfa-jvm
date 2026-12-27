@@ -16,9 +16,9 @@ import java.util.Map;
  * <ol>
  *   <li>Same accept bit, entry mask, accept mask, Perl stop-on-accept mask
  *       (behavioral attributes that affect runtime control flow);</li>
- *   <li>Same final-ops content (capture effects on accept);</li>
+ *   <li>Same final-flat.ops content (capture effects on accept);</li>
  *   <li>For every input range, transitions go to equivalent states with
- *       bit-identical transition-ops content (and, when the pattern has a
+ *       bit-identical transition-flat.ops content (and, when the pattern has a
  *       {@code \X}, the same E9 per-entry silencing flag — the flag
  *       probes are readers of the merged state too).</li>
  * </ol>
@@ -48,45 +48,9 @@ import java.util.Map;
  */
 final class DfaMinimizer {
     final int n;
-    final int[] stateMeta, stateBase, stateFinalOpsOff, ranges, ops;
-    final int[] stateEntryMask, stateAcceptMask, stateStopOnAcceptMask;
-    final int[] stateFinalOpsByMask;
-    /**
-     * E3/E9: the accept winner's gate mask per posFlags cell (see
-     * FlatDfa.finalGateByMask). Null = no variants (the state-level
-     * acceptMask is exact). Two states whose gate rows differ must never
-     * merge: the accept probes are readers of the merged state, and a
-     * conflated row silently changes their flags (a held gate's end bits
-     * lost, or a clean accept read as gated).
-     */
-    final int[] stateFinalGateByMask;
-    /**
-     * Partial-whole side table (null = none): wholeBase/wholeCount/
-     * wholeRanges mirror the pruned arrays' layout for the whole-walk
-     * relation. Two states may only merge when their WHOLE behavior
-     * matches too — the whole walk is a reader of the merged state — so
-     * the whole entries join both the attribute and transition
-     * signatures (same per-range rows as the pruned transitions).
-     */
-    final int[] wholeBase, wholeCount, wholeRanges;
-    /**
-     * E9: per-entry silencing flags, parallel to {@link #ranges} /
-     * {@link #wholeRanges} (null = no {@code \X} — every flag false).
-     * Two states whose rows differ in the flag must never merge: the
-     * flag probes are readers of the merged state, and a conflated flag
-     * silently changes their answers (a silenced read that java makes,
-     * or the reverse). The flag joins the per-range rows of
-     * {@link #transSig} — a row difference blocks the merge (false
-     * negatives only, never incorrect).
-     */
-    final byte[] rangeSil, wholeRangeSil;
     final boolean longest;
-    /**
-     * Cells per state in the posFlags-indexed tables (stop rows, final-φ
-     * rows) — the stride of {@link #stateStopOnAcceptMask} and
-     * {@link #stateFinalOpsByMask}, from the determinized value.
-     */
-    final int posFlagCells;
+    final FlatDfa flat;
+
     /**
      * Compile work meter (shared with determinization/regopt): the
      * Moore fixpoint is O((n+R)·I) — I rounds of n signature builds —
@@ -107,30 +71,12 @@ final class DfaMinimizer {
      */
     final int[] opsIdAt;
 
-    DfaMinimizer(int n, int[] stateMeta, int[] stateBase, int[] stateFinalOpsOff, int[] ranges, int[] ops,
-        int[] stateEntryMask, int[] stateAcceptMask, int[] stateStopOnAcceptMask, int[] stateFinalOpsByMask,
-        int[] stateFinalGateByMask, int[] wholeBase, int[] wholeCount, int[] wholeRanges, byte[] rangeSil,
-        byte[] wholeRangeSil, boolean longest, int posFlagCells, WorkMeter meter) {
-        this.n = n;
-        this.stateMeta = stateMeta;
-        this.stateBase = stateBase;
-        this.stateFinalOpsOff = stateFinalOpsOff;
-        this.ranges = ranges;
-        this.ops = ops;
-        this.stateEntryMask = stateEntryMask;
-        this.stateAcceptMask = stateAcceptMask;
-        this.stateStopOnAcceptMask = stateStopOnAcceptMask;
-        this.stateFinalOpsByMask = stateFinalOpsByMask;
-        this.stateFinalGateByMask = stateFinalGateByMask;
-        this.wholeBase = wholeRanges == null ? null : wholeBase;
-        this.wholeCount = wholeRanges == null ? null : wholeCount;
-        this.wholeRanges = wholeRanges;
-        this.rangeSil = rangeSil;
-        this.wholeRangeSil = wholeRangeSil;
+    DfaMinimizer(FlatDfa flat, boolean longest, WorkMeter meter) {
+        this.n = flat.stateCount;
+        this.flat = flat;
         this.longest = longest;
-        this.posFlagCells = posFlagCells;
         this.meter = meter;
-        this.opsIdAt = new int[ops.length];
+        this.opsIdAt = new int[flat.ops.length];
         Arrays.fill(this.opsIdAt, -1);
     }
 
@@ -147,10 +93,10 @@ final class DfaMinimizer {
             return cached;
         }
         int p = off;
-        while (p < ops.length && ops[p] != Tdfa.OP_END) {
+        while (p < flat.ops.length && flat.ops[p] != Tdfa.OP_END) {
             p += 3;
         }
-        OpSeq key = new OpSeq(ops, off, p);
+        OpSeq key = new OpSeq(flat.ops, off, p);
         Integer id = opSeqIds.get(key);
         if (id == null) {
             id = opSeqIds.size() + 1;
@@ -201,7 +147,7 @@ final class DfaMinimizer {
     }
 
     /**
-     * Initial partition: group states by per-state attributes (accept, final-ops, masks).
+     * Initial partition: group states by per-state attributes (accept, final-flat.ops, masks).
      */
     private int[] initialPartition() {
         int[] partition = new int[n];
@@ -220,15 +166,15 @@ final class DfaMinimizer {
     }
 
     /**
-     * Per-state attribute signature: accept bit, final-ops id, masks,
+     * Per-state attribute signature: accept bit, final-flat.ops id, masks,
      * and — when the partial-whole side table exists — the whole-side
      * entry count (a state carrying a whole list must never merge with
      * one that doesn't, whatever its pruned behavior).
      */
     SigKey attrSig(int s) {
-        int[] sig = new int[8 + attrExtra() + (wholeRanges != null ? 1 : 0)];
+        int[] sig = new int[8 + attrExtra() + (flat.wholeRanges != null ? 1 : 0)];
         fillAttrs(sig, s, 0);
-        // E7/E9: stateMeta bits 17/18/19 (the cut-reject marks) — a marked
+        // E7/E9: flat.meta bits 17/18/19 (the cut-reject marks) — a marked
         // state must never merge with an unmarked one: the runner's
         // cluster-cut reject, the flag probes' read silencing and the
         // boundary check's exit pin key on them. Slot 7 carries bits 19
@@ -236,11 +182,11 @@ final class DfaMinimizer {
         // (bits 20-31 — the flag and the seed node) rides the same
         // signature, so a gated state's accept consult survives merging
         // intact.
-        sig[5] = (stateMeta[s] >>> 17) & 1;
-        sig[6] = (stateMeta[s] >>> 18) & 1;
-        sig[7] = stateMeta[s] >>> 19;
-        if (wholeRanges != null) {
-            sig[sig.length - 1] = wholeBase != null && wholeBase[s] >= 0 ? wholeCount[s] : 0;
+        sig[5] = (flat.meta[s] >>> 17) & 1;
+        sig[6] = (flat.meta[s] >>> 18) & 1;
+        sig[7] = flat.meta[s] >>> 19;
+        if (flat.wholeRanges != null) {
+            sig[sig.length - 1] = flat.wholeBase != null && flat.wholeBase[s] >= 0 ? flat.wholeCount[s] : 0;
         }
         return new SigKey(sig);
     }
@@ -253,41 +199,35 @@ final class DfaMinimizer {
      * states. Exact cells close that hole by construction.)
      */
     int attrExtra() {
-        return (!longest ? posFlagCells : 0) + (stateFinalOpsByMask != null ? posFlagCells : 0)
-            + (stateFinalGateByMask != null ? posFlagCells : 0);
+        return (!longest ? flat.posFlagCells : 0) + (flat.finalOpsByMask != null ? flat.posFlagCells : 0)
+            + (flat.finalGateByMask != null ? flat.posFlagCells : 0);
     }
 
     /**
      * Fill the per-state attribute prefix into sig starting at index i. Returns new index.
      */
     int fillAttrs(int[] sig, int s, int i) {
-        sig[i++] = stateMeta[s] & 1;
-        sig[i++] = opSeqId(stateFinalOpsOff[s]);
-        sig[i++] = stateEntryMask[s];
-        sig[i++] = stateAcceptMask[s];
-        sig[i++] = (stateMeta[s] >>> 1) & 0xFFFF; // range count (structural disambiguator)
-        if (!longest) {
-            int baseSM = s * posFlagCells;
-            for (int j = 0; j < posFlagCells; j++) {
-                sig[i++] = stateStopOnAcceptMask[baseSM + j];
-            }
-        }
-        if (stateFinalOpsByMask != null) {
-            // Variant rows: states with different per-mask φ selections
-            // (or different accept suppression) must never merge.
-            int baseFM = s * posFlagCells;
-            for (int j = 0; j < posFlagCells; j++) {
-                sig[i++] = stateFinalOpsByMask[baseFM + j];
-            }
-        }
-        if (stateFinalGateByMask != null) {
-            // E3/E9 gate rows: a difference changes the accept probes'
-            // flags (a held gate's end bits vs a quiet clean accept) —
-            // the probes are readers of the merged state.
-            int baseGM = s * posFlagCells;
-            for (int j = 0; j < posFlagCells; j++) {
-                sig[i++] = stateFinalGateByMask[baseGM + j];
-            }
+        sig[i++] = flat.meta[s] & 1;
+        sig[i++] = opSeqId(flat.finalOpsOff[s]);
+        sig[i++] = flat.entryMask[s];
+        sig[i++] = flat.acceptMask[s];
+        sig[i++] = (flat.meta[s] >>> 1) & 0xFFFF; // range count (structural disambiguator)
+        // Variant rows: states with different per-mask φ selections (or
+        // different accept suppression) must never merge. E3/E9 gate rows:
+        // a difference changes the accept probes' flags (a held gate's end
+        // bits vs a quiet clean accept) — the probes are readers of the
+        // merged state.
+        i = copyRow(sig, i, longest ? null : flat.stopOnAcceptMask, s);
+        i = copyRow(sig, i, flat.finalOpsByMask, s);
+        return copyRow(sig, i, flat.finalGateByMask, s);
+    }
+
+    /** Append state {@code s}'s {@code posFlagCells}-wide row of
+     *  {@code table} (nothing when null); returns the next free index. */
+    private int copyRow(int[] sig, int i, int[] table, int s) {
+        if (table != null) {
+            System.arraycopy(table, s * flat.posFlagCells, sig, i, flat.posFlagCells);
+            i += flat.posFlagCells;
         }
         return i;
     }
@@ -302,42 +242,42 @@ final class DfaMinimizer {
      */
     SigKey transSig(int s, int[] partition) {
         int extra = attrExtra();
-        int base = stateBase[s];
-        int count = Tdfa.rangeCount(stateMeta[s]);
+        int base = flat.base[s];
+        int count = Tdfa.rangeCount(flat.meta[s]);
         int wCount = wholeRows(s);
         // Per-range rows: (lo, hi, target_partition, opSeqId, requiredMask),
         // plus the E9 silencing flag per row when the pattern has a \X.
-        int stride = rangeSil != null ? 6 : 5;
-        int wStride = wholeRangeSil != null ? 6 : 5;
-        int[] sig = new int[5 + extra + (wholeRanges != null ? 1 : 0) + count * stride + wCount * wStride];
+        int stride = flat.rangeSil != null ? 6 : 5;
+        int wStride = flat.wholeRangeSil != null ? 6 : 5;
+        int[] sig = new int[5 + extra + (flat.wholeRanges != null ? 1 : 0) + count * stride + wCount * wStride];
         int i = fillAttrs(sig, s, 0);
-        if (wholeRanges != null) {
-            sig[i++] = wholeBase != null && wholeBase[s] >= 0 ? wholeCount[s] : 0;
+        if (flat.wholeRanges != null) {
+            sig[i++] = flat.wholeBase != null && flat.wholeBase[s] >= 0 ? flat.wholeCount[s] : 0;
         }
         for (int r = 0; r < count; r++) {
             int o = (base + r) * 5;
-            int t = ranges[o + 2];
-            sig[i++] = ranges[o]; // lo
-            sig[i++] = ranges[o + 1]; // hi
+            int t = flat.ranges[o + 2];
+            sig[i++] = flat.ranges[o]; // lo
+            sig[i++] = flat.ranges[o + 1]; // hi
             sig[i++] = (t == -1) ? -1 : partition[t]; // target's current partition
-            sig[i++] = opSeqId(ranges[o + 3]); // transition-ops content id
-            sig[i++] = ranges[o + 4]; // requiredMask
-            if (rangeSil != null) {
-                sig[i++] = rangeSil[base + r]; // E9: the per-entry silencing flag
+            sig[i++] = opSeqId(flat.ranges[o + 3]); // transition-flat.ops content id
+            sig[i++] = flat.ranges[o + 4]; // requiredMask
+            if (flat.rangeSil != null) {
+                sig[i++] = flat.rangeSil[base + r]; // E9: the per-entry silencing flag
             }
         }
         if (wCount > 0) {
-            int wbase = wholeBase[s];
+            int wbase = flat.wholeBase[s];
             for (int r = 0; r < wCount; r++) {
                 int o = (wbase + r) * 5;
-                int t = wholeRanges[o + 2];
-                sig[i++] = wholeRanges[o];
-                sig[i++] = wholeRanges[o + 1];
+                int t = flat.wholeRanges[o + 2];
+                sig[i++] = flat.wholeRanges[o];
+                sig[i++] = flat.wholeRanges[o + 1];
                 sig[i++] = (t == -1) ? -1 : partition[t];
-                sig[i++] = opSeqId(wholeRanges[o + 3]);
-                sig[i++] = wholeRanges[o + 4];
-                if (wholeRangeSil != null) {
-                    sig[i++] = wholeRangeSil[wbase + r]; // E9: the per-entry silencing flag
+                sig[i++] = opSeqId(flat.wholeRanges[o + 3]);
+                sig[i++] = flat.wholeRanges[o + 4];
+                if (flat.wholeRangeSil != null) {
+                    sig[i++] = flat.wholeRangeSil[wbase + r]; // E9: the per-entry silencing flag
                 }
             }
         }
@@ -349,9 +289,9 @@ final class DfaMinimizer {
      * none for the state).
      */
     private int wholeRows(int s) {
-        if (wholeRanges == null || wholeBase == null || wholeBase[s] < 0) {
+        if (flat.wholeRanges == null || flat.wholeBase == null || flat.wholeBase[s] < 0) {
             return 0;
         }
-        return wholeCount[s];
+        return flat.wholeCount[s];
     }
 }

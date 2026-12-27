@@ -2,12 +2,10 @@ package io.github.jemmix.tdfa.parity;
 
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameAllMatches;
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameCompileReject;
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFind;
-import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFindPosix;
+import java.util.stream.Stream;
 
 /**
  * Quantifier parity: greedy, lazy, bounded repetition, alternation priority.
@@ -21,377 +19,93 @@ import static io.github.jemmix.tdfa.parity.Re2jOracle.assertSameFindPosix;
  */
 class QuantifierParityTest {
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void starGreedy(RegexEngineFactory factory) {
-        assertSameFind("a*", "aaa", factory);
+    /** [name, pattern, input, re2j lane, jur lane]: each lane names the
+     *  assertion the cell runs there (see {@link ParityCells#check}), {@code "-"} when
+     *  the cell is not pinned on that lane; no jur column = both lanes alike. */
+    static final String[][] CELLS = {{"starGreedy", "a*", "aaa", "find"}, {"starGreedyNone", "a*", "bbb", "find"},
+        {"plusGreedy", "a+", "aaa", "find"}, {"plusGreedyNone", "a+", "bbb", "find"}, {"question", "ab?", "ab", "find"},
+        {"questionNoMatch", "ab?", "ac", "find"}, {"starLazy", "a*?", "aaa", "find"},
+        {"plusLazy", "a+?", "aaa", "find"}, {"questionLazy", "ab??", "ab", "find"},
+        {"boundedExact", "a{3}", "aaaa", "find"}, {"boundedExactFail", "a{3}", "aa", "find"},
+        {"boundedMin", "a{2,}", "aaaaa", "find"}, {"boundedRange", "a{2,4}", "aaaaaa", "find"},
+        {"boundedRangeGreedy", "a{2,4}a", "aaaaaa", "find"},
+        // ---- open counted repetition on a NULLABLE body: final-capture parity ----
+        // re2j's Simplify desugars x{n,} as x{n-1}x+ (not x{n}x*): a plus tail
+        // guarantees one real iteration and the nullable body's empty
+        // RE-iteration is cut by pike pc-dedup, so the last NON-EMPTY capture
+        // survives. An x* tail would let the greedy empty iteration write an
+        // empty capture (g1=""), diverging on every (X?){n,} shape. These pin
+        // the family across both engines.
+        {"openCountedNullableBodyLastCapture#1", "(a?){2,}", "aa", "find"}, // g1="a", not ""
+        {"openCountedNullableBodyLastCapture#2", "(a?){2,}", "aab", "find"},
+        {"openCountedNullableBodyLastCapture#3", "(.?){2,}", "xy", "find"}, // g1="y"
+        {"openCountedNullableBodyLastCapture#4", "(.{0,2}){2,}", "abc", "find"}, // g1="c"
+        {"openCountedNullableBodyLastCapture#5", "(a?){3,}", "aaaa", "find"},
+        {"openCountedNullableBodyLastCapture#6", "((a)?){2,}", "aa", "find"}, // nested group
+        {"openCountedNullableBodyLastCapture#7", "(a?){2,}b", "aab", "find", "-"}, // trailing context
+        {"openCountedNullableBodyLastCapture#8", "x(a?){2,}", "xaa", "find"}, // leading context
+        {"openCountedNullableBodyLastCapture#9", "(a{0,}){2,}", "aa", "find"}, // star body: g1="" in BOTH
+        {"openCountedNullableBodyLastCapture#10", "(a??){2,}", "aa", "find"},
+        {"openCountedNullableBodyLastCapture#11", "(a?){2,}?", "aab", "find"}, // lazy open counted
+        {"openCountedNullableBodyLastCapture#12", "(.{0,2}){2,}?", "abcd", "find"},
+        {"openCountedNullableBodyLastCapture#13", "(\\W?){2,}", "!!", "find"}, // class body: g1="!" (last non-empty)
+        {"openCountedNullableBodyNoInputMatch", "(a?){2,}", "b", "find"}, // empty match, g1="" in both
+        {"boundedRangeLazy", "a{2,4}?a", "aaaaaa", "find"}, {"zeroQuantifier", "a{0}", "aaa", "find"},
+        {"boundedOnGroup", "(ab){2}", "abab", "find"}, {"boundedOnGroupPartial", "(ab){2}", "aba", "find"},
+        {"greedyVsLazyWithSuffix", "a.*b", "aXbYb", "find"}, {"greedyVsLazyWithSuffix2", "a.*?b", "aXbYb", "find"},
+        {"alternationGreedy", "(a|ab)", "ab", "find"}, {"alternationGreedy2", "(ab|a)", "ab", "find"},
+        {"alternationPosix", "(a|ab)", "ab", "posix", "-"}, {"alternationPosixLongest", "(ab|a)", "ab", "posix", "-"},
+        {"nestedStarPlus", "(a*)+", "aaa", "find"}, {"quantifiedAlternation", "(cat|dog)+", "catdogcat", "find"},
+        {"starOnClass", "[0-9]+", "abc123def", "find"}, {"lazyStarFindAll", "a+?", "aaa", "all"},
+        {"greedyStarFindAll", "a+", "aaa", "all"}, {"alternationEmptyFirst", "(|a)", "a", "find"},
+        {"alternationEmptySecond", "(a|)", "a", "find"}, {"repeatWithAnchor", "^a*", "aaa", "find"},
+        {"complexBacktrack", "(a+)+b", "aaab", "find"},
+        // ---- Pending parity / edge cases ----
+        {"commaShorthandBounded", "a{,3}", "aaaa", "find", "-"}, {"zeroZeroQuantifier", "a{0,0}", "aaa", "find"},
+        {"largeCount", "a{5}", "aaaaa", "find"}, {"possessivePlusRejects", "a++", "", "reject", "-"},
+        {"possessiveQuestionRejects", "a?+", "", "reject", "-"},
+        {"possessiveBoundedRejects", "a{2,3}+", "", "reject", "-"}, {"invertedRangeRejects", "a{3,2}", "", "reject"}, // inverted range: both reject
+        // ---- {n,m} right-nested suffix + capture persistence ----
+
+        /** The flat B?B?B? tail for lazy {n,m} must resolve "enter next
+        *  optional copy" vs "extend current copy's inner lazy body" the way
+        *  re2j/JDK do — group 2 is the next copy's span, not the extended
+        *  one — which is why {n,m} mirrors re2j Simplify's right-nested
+        *  (x(x(x)?)?)? suffix. */
+        {"nestedLazyCountedPrefersNextCopyOverExtension", "((a{1,2}?c?){0,5}?)d", "aad", "find"},
+        /** The whole-ladder cap calibration case: its anchored whole build
+        *  lands one tick-class over the first eager cap (134.22 M ticks ≈ ⅓
+        *  of the 500 M default compile CPU budget) and compiles under the ⅔
+        *  last-chance cap. */
+        {"nestedLazyCountedOriginalOvernightShape", "((.{1,5}?[ \n\ud807\udc07\\s]?){0,5}?)z", "\u6f22\u03a9z", "find"},
+        /** re2j's pike prog never writes empty captures on skip edges: a group's
+        *  value persists once set across later iterations that skip it. The sim
+        *  must not apply ntags destructively here — that clears earlier
+        *  captures. */
+        {"capturePersistsAcrossSkippedIterations#1", "((a)?x){2}", "axax", "find"},
+        {"capturePersistsAcrossSkippedIterations#2", "((a)|b)+", "ab", "find"},
+        /** Jur twin: the translatable cases against the live java.util.regex oracle. */
+    };
+
+    /** Every {@link #CELLS} row pinned on the re2j lane, each on both engine factories. */
+    static Stream<Arguments> re2jCells() {
+        return ParityCells.grid(CELLS, false);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void starGreedyNone(RegexEngineFactory factory) {
-        assertSameFind("a*", "bbb", factory);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("re2jCells")
+    void re2jLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(false, kind, pattern, input, factory);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void plusGreedy(RegexEngineFactory factory) {
-        assertSameFind("a+", "aaa", factory);
+    /** Every {@link #CELLS} row pinned on the jur lane, each on both engine factories. */
+    static Stream<Arguments> jurCells() {
+        return ParityCells.grid(CELLS, true);
     }
 
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void plusGreedyNone(RegexEngineFactory factory) {
-        assertSameFind("a+", "bbb", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void question(RegexEngineFactory factory) {
-        assertSameFind("ab?", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void questionNoMatch(RegexEngineFactory factory) {
-        assertSameFind("ab?", "ac", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void starLazy(RegexEngineFactory factory) {
-        assertSameFind("a*?", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void plusLazy(RegexEngineFactory factory) {
-        assertSameFind("a+?", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void questionLazy(RegexEngineFactory factory) {
-        assertSameFind("ab??", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedExact(RegexEngineFactory factory) {
-        assertSameFind("a{3}", "aaaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedExactFail(RegexEngineFactory factory) {
-        assertSameFind("a{3}", "aa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedMin(RegexEngineFactory factory) {
-        assertSameFind("a{2,}", "aaaaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedRange(RegexEngineFactory factory) {
-        assertSameFind("a{2,4}", "aaaaaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedRangeGreedy(RegexEngineFactory factory) {
-        assertSameFind("a{2,4}a", "aaaaaa", factory);
-    }
-
-    // ---- open counted repetition on a NULLABLE body: final-capture parity ----
-    // re2j's Simplify desugars x{n,} as x{n-1}x+ (not x{n}x*): a plus tail
-    // guarantees one real iteration and the nullable body's empty
-    // RE-iteration is cut by pike pc-dedup, so the last NON-EMPTY capture
-    // survives. An x* tail would let the greedy empty iteration write an
-    // empty capture (g1=""), diverging on every (X?){n,} shape. These pin
-    // the family across both engines.
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void openCountedNullableBodyLastCapture(RegexEngineFactory factory) {
-        assertSameFind("(a?){2,}", "aa", factory); // g1="a", not ""
-        assertSameFind("(a?){2,}", "aab", factory);
-        assertSameFind("(.?){2,}", "xy", factory); // g1="y"
-        assertSameFind("(.{0,2}){2,}", "abc", factory); // g1="c"
-        assertSameFind("(a?){3,}", "aaaa", factory);
-        assertSameFind("((a)?){2,}", "aa", factory); // nested group
-        assertSameFind("(a?){2,}b", "aab", factory); // trailing context
-        assertSameFind("x(a?){2,}", "xaa", factory); // leading context
-        assertSameFind("(a{0,}){2,}", "aa", factory); // star body: g1="" in BOTH
-        assertSameFind("(a??){2,}", "aa", factory);
-        assertSameFind("(a?){2,}?", "aab", factory); // lazy open counted
-        assertSameFind("(.{0,2}){2,}?", "abcd", factory);
-        assertSameFind("(\\W?){2,}", "!!", factory); // class body: g1="!" (last non-empty)
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void openCountedNullableBodyNoInputMatch(RegexEngineFactory factory) {
-        assertSameFind("(a?){2,}", "b", factory); // empty match, g1="" in both
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedRangeLazy(RegexEngineFactory factory) {
-        assertSameFind("a{2,4}?a", "aaaaaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void zeroQuantifier(RegexEngineFactory factory) {
-        assertSameFind("a{0}", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedOnGroup(RegexEngineFactory factory) {
-        assertSameFind("(ab){2}", "abab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void boundedOnGroupPartial(RegexEngineFactory factory) {
-        assertSameFind("(ab){2}", "aba", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void greedyVsLazyWithSuffix(RegexEngineFactory factory) {
-        assertSameFind("a.*b", "aXbYb", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void greedyVsLazyWithSuffix2(RegexEngineFactory factory) {
-        assertSameFind("a.*?b", "aXbYb", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationGreedy(RegexEngineFactory factory) {
-        assertSameFind("(a|ab)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationGreedy2(RegexEngineFactory factory) {
-        assertSameFind("(ab|a)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationPosix(RegexEngineFactory factory) {
-        assertSameFindPosix("(a|ab)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationPosixLongest(RegexEngineFactory factory) {
-        assertSameFindPosix("(ab|a)", "ab", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nestedStarPlus(RegexEngineFactory factory) {
-        assertSameFind("(a*)+", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void quantifiedAlternation(RegexEngineFactory factory) {
-        assertSameFind("(cat|dog)+", "catdogcat", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void starOnClass(RegexEngineFactory factory) {
-        assertSameFind("[0-9]+", "abc123def", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void lazyStarFindAll(RegexEngineFactory factory) {
-        assertSameAllMatches("a+?", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void greedyStarFindAll(RegexEngineFactory factory) {
-        assertSameAllMatches("a+", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationEmptyFirst(RegexEngineFactory factory) {
-        assertSameFind("(|a)", "a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void alternationEmptySecond(RegexEngineFactory factory) {
-        assertSameFind("(a|)", "a", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void repeatWithAnchor(RegexEngineFactory factory) {
-        assertSameFind("^a*", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void complexBacktrack(RegexEngineFactory factory) {
-        assertSameFind("(a+)+b", "aaab", factory);
-    }
-
-    // ---- Pending parity / edge cases ----
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void commaShorthandBounded(RegexEngineFactory factory) {
-        assertSameFind("a{,3}", "aaaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void zeroZeroQuantifier(RegexEngineFactory factory) {
-        assertSameFind("a{0,0}", "aaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void largeCount(RegexEngineFactory factory) {
-        assertSameFind("a{5}", "aaaaa", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void possessivePlusRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("a++", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void possessiveQuestionRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("a?+", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void possessiveBoundedRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("a{2,3}+", factory);
-    }
-
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void invertedRangeRejects(RegexEngineFactory factory) {
-        assertSameCompileReject("a{3,2}", factory);
-    }
-
-    // ---- {n,m} right-nested suffix + capture persistence ----
-
-    /** The flat B?B?B? tail for lazy {n,m} must resolve "enter next
-     *  optional copy" vs "extend current copy's inner lazy body" the way
-     *  re2j/JDK do — group 2 is the next copy's span, not the extended
-     *  one — which is why {n,m} mirrors re2j Simplify's right-nested
-     *  (x(x(x)?)?)? suffix. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nestedLazyCountedPrefersNextCopyOverExtension(RegexEngineFactory factory) {
-        assertSameFind("((a{1,2}?c?){0,5}?)d", "aad", factory);
-    }
-
-    /** The whole-ladder cap calibration case: its anchored whole build
-     *  lands one tick-class over the first eager cap (134.22 M ticks ≈ ⅓
-     *  of the 500 M default compile CPU budget) and compiles under the ⅔
-     *  last-chance cap. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void nestedLazyCountedOriginalOvernightShape(RegexEngineFactory factory) {
-        assertSameFind("((.{1,5}?[ \n\ud807\udc07\\s]?){0,5}?)z", "\u6f22\u03a9z", factory);
-    }
-
-    /** re2j's pike prog never writes empty captures on skip edges: a group's
-     *  value persists once set across later iterations that skip it. The sim
-     *  must not apply ntags destructively here — that clears earlier
-     *  captures. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
-    void capturePersistsAcrossSkippedIterations(RegexEngineFactory factory) {
-        assertSameFind("((a)?x){2}", "axax", factory);
-        assertSameFind("((a)|b)+", "ab", factory);
-    }
-
-    /** Jur twin: the translatable cases against the live java.util.regex oracle. */
-    @ParameterizedTest
-    @MethodSource("io.github.jemmix.tdfa.parity.JurOracle#engineFactories")
-    void jurTwinTranslatableCases(RegexEngineFactory factory) {
-        JurOracle.assertSameFind("a*", "aaa", factory);
-        JurOracle.assertSameFind("a*", "bbb", factory);
-        JurOracle.assertSameFind("a+", "aaa", factory);
-        JurOracle.assertSameFind("a+", "bbb", factory);
-        JurOracle.assertSameFind("ab?", "ab", factory);
-        JurOracle.assertSameFind("ab?", "ac", factory);
-        JurOracle.assertSameFind("a*?", "aaa", factory);
-        JurOracle.assertSameFind("a+?", "aaa", factory);
-        JurOracle.assertSameFind("ab??", "ab", factory);
-        JurOracle.assertSameFind("a{3}", "aaaa", factory);
-        JurOracle.assertSameFind("a{3}", "aa", factory);
-        JurOracle.assertSameFind("a{2,}", "aaaaa", factory);
-        JurOracle.assertSameFind("a{2,4}", "aaaaaa", factory);
-        JurOracle.assertSameFind("a{2,4}a", "aaaaaa", factory);
-        JurOracle.assertSameFind("(a?){2,}", "aa", factory); // g1="a", not ""
-        JurOracle.assertSameFind("(a?){2,}", "aab", factory);
-        JurOracle.assertSameFind("(.?){2,}", "xy", factory); // g1="y"
-        JurOracle.assertSameFind("(.{0,2}){2,}", "abc", factory); // g1="c"
-        JurOracle.assertSameFind("(a?){3,}", "aaaa", factory);
-        JurOracle.assertSameFind("((a)?){2,}", "aa", factory); // nested group
-        // (a?){2,}b on "aab": the consuming-TAIL residual (JDK reports the
-        // empty final iteration's g1 2..2) — documented in
-        // NestedQuantifierParityTest's jur twin; the no-tail cells agree:
-        JurOracle.assertSameFind("x(a?){2,}", "xaa", factory); // leading context
-        JurOracle.assertSameFind("(a{0,}){2,}", "aa", factory); // star body: g1="" in BOTH
-        JurOracle.assertSameFind("(a??){2,}", "aa", factory);
-        JurOracle.assertSameFind("(a?){2,}?", "aab", factory); // lazy open counted
-        JurOracle.assertSameFind("(.{0,2}){2,}?", "abcd", factory);
-        JurOracle.assertSameFind("(\\W?){2,}", "!!", factory); // class body: g1="!" (last non-empty)
-        JurOracle.assertSameFind("(a?){2,}", "b", factory); // empty match, g1="" in both
-        JurOracle.assertSameFind("a{2,4}?a", "aaaaaa", factory);
-        JurOracle.assertSameFind("a{0}", "aaa", factory);
-        JurOracle.assertSameFind("(ab){2}", "abab", factory);
-        JurOracle.assertSameFind("(ab){2}", "aba", factory);
-        JurOracle.assertSameFind("a.*b", "aXbYb", factory);
-        JurOracle.assertSameFind("a.*?b", "aXbYb", factory);
-        JurOracle.assertSameFind("(a|ab)", "ab", factory);
-        JurOracle.assertSameFind("(ab|a)", "ab", factory);
-        JurOracle.assertSameFind("(a*)+", "aaa", factory);
-        JurOracle.assertSameFind("(cat|dog)+", "catdogcat", factory);
-        JurOracle.assertSameFind("[0-9]+", "abc123def", factory);
-        JurOracle.assertSameAllMatches("a+?", "aaa", factory);
-        JurOracle.assertSameAllMatches("a+", "aaa", factory);
-        JurOracle.assertSameFind("(|a)", "a", factory);
-        JurOracle.assertSameFind("(a|)", "a", factory);
-        JurOracle.assertSameFind("^a*", "aaa", factory);
-        JurOracle.assertSameFind("(a+)+b", "aaab", factory);
-        JurOracle.assertSameFind("a{0,0}", "aaa", factory);
-        JurOracle.assertSameFind("a{5}", "aaaaa", factory);
-        JurOracle.assertSameFind("((a{1,2}?c?){0,5}?)d", "aad", factory);
-        JurOracle.assertSameFind("((.{1,5}?[ \n\ud807\udc07\\s]?){0,5}?)z", "\u6f22\u03a9z", factory);
-        JurOracle.assertSameFind("((a)?x){2}", "axax", factory);
-        JurOracle.assertSameFind("((a)|b)+", "ab", factory);
-        // RE2-lane-pinned (no jur reading): a{,3} — the JDK rejects the
-        // spelling; the facade parses it as the literal "a{,3}" (divergence
-        // pinned in ParserHardeningParityTest's jur twin)
-        // Possessive quantifiers LANDED (docs/possessive-quantifiers.md):
-        // the jur facade now translates them — oracle-pinned cells moved to
-        // JurApiParityTest.possessiveQuantifiersMirrorTheJdk.
-        JurOracle.assertSameCompileReject("a{3,2}", factory); // inverted range: both reject
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("jurCells")
+    void jurLane(String name, String pattern, String input, String kind, RegexEngineFactory factory) {
+        ParityCells.check(true, kind, pattern, input, factory);
     }
 }

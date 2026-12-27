@@ -30,10 +30,6 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  */
 class UnicodePropertyClassTest {
 
-    private static Stream<RegexEngineFactory> factories() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
-
     private static Matcher match(Pattern p, String input) {
         Matcher m = p.matcher(input);
         return m.find() ? m : null;
@@ -42,14 +38,14 @@ class UnicodePropertyClassTest {
     // ===== stateBase overflow =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void letterClassRepeat25Compiles(RegexEngineFactory f) {
         assertThatCode(() -> Pattern.compile("\\p{L}{25}", 0, f))
             .as("\\p{L}{25} should compile without stateBase overflow").doesNotThrowAnyException();
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void letterClassRepeat25Matches(RegexEngineFactory f) {
         Pattern r = Pattern.compile("\\p{L}{25}", 0, f);
         Matcher m = match(r, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
@@ -59,14 +55,14 @@ class UnicodePropertyClassTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void letterClassRepeat25NoMatch(RegexEngineFactory f) {
         Pattern r = Pattern.compile("\\p{L}{25}", 0, f);
         assertThat(match(r, "1234567890123456789012345")).isNull();
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void letterClassRepeat50(RegexEngineFactory f) {
         Pattern r = Pattern.compile("\\p{L}{50}", 0, f);
         StringBuilder sb = new StringBuilder();

@@ -9,7 +9,7 @@ import java.io.Serializable;
 
 /**
  * The re2j facade's serialization proxy — the minted shells' anchor.
- * The minted shells ({@code Shells}) live in child classloaders that
+ * The minted shells ({@code asm.ApiShells}) live in child classloaders that
  * will not exist in the reading process, so each serializes as this
  * proxy: pattern + flags + lane + provider identity. Read back through
  * this facade's own compile funnel — a direct call, no reflection — so

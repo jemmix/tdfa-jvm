@@ -35,10 +35,6 @@ class WordBoundaryTest {
 
     private static final String SUP_LETTER_B = "\uD835\uDD05"; // 𝔅
 
-    private static Stream<RegexEngineFactory> factories() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
-
     private static Matcher find(String pattern, String input, RegexEngineFactory f) {
         Matcher m = Pattern.compile(pattern, 0, f).matcher(input);
         return m.find() ? m : null;
@@ -61,7 +57,7 @@ class WordBoundaryTest {
 
     /** Minimal dead-end case: keyword prefix that doesn't complete must fall through to identifier. */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void keywordPrefixFallsThroughToIdentifier(RegexEngineFactory f) {
         Matcher m = find("(\\bas\\b)|(a)", "a", f);
         assertThat(m).as("should match 'a' via identifier branch").isNotNull();
@@ -70,7 +66,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void keywordBranchMatchesWhenComplete(RegexEngineFactory f) {
         Matcher m = find("(\\bas\\b)|(a)", "as", f);
         assertThat(m).isNotNull();
@@ -78,7 +74,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void lexerStylePrefixOfKeywordMatchesAsIdentifier(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(\\balways\\b)|([a-zA-Z_][a-zA-Z0-9_]*)", 0, f);
         Matcher m = match(r, "alwa");
@@ -89,7 +85,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void manyKeywordPrefixCharsAllMatch(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(\\bcat\\b)|(\\bdog\\b)|(\\bbird\\b)|([a-z]+)", 0, f);
         for (String input : new String[]{"c", "d", "b", "ca", "do", "bi"}) {
@@ -102,7 +98,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void keywordPrefixInLongerWordDoesNotTrigger(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(\\bcat\\b)|([a-z]+)", 0, f);
         Matcher m = match(r, "catalog");
@@ -112,7 +108,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void multiTokenStream(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(\\bas\\b)|(\\balways\\b)|([a-zA-Z_]+)", 0, f);
         int[] expectedEnds = {1, 4, 11, 13};
@@ -126,7 +122,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void bothBranchesHaveWordBoundary(RegexEngineFactory f) {
         // (\bfoo\b)|(\bfoobar\b) on "foobar": \bfoo\b fails (no trailing \b),
         // \bfoobar\b matches all.
@@ -139,7 +135,7 @@ class WordBoundaryTest {
     // ===== \B (negated word boundary) in alternation =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void negatedBoundaryInAlternation(RegexEngineFactory f) {
         // \Bab\B fails at word starts; [a-z]+ catches all
         Pattern r = Pattern.compile("(\\Bab\\B)|([a-z]+)", 0, f);
@@ -157,7 +153,7 @@ class WordBoundaryTest {
      * decodes the surrogate pair before the word-char search.
      */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void noBoundaryBetweenBmpAndSupplementaryWordChar(RegexEngineFactory f) {
         Matcher m = find("(?u).\\b.", "a" + SUP_LETTER_A + "b", f);
         assertThat(m).as(".\b. on a𝔄b — \b should not fire between two word chars (BUG: returns non-null)").isNull();
@@ -168,7 +164,7 @@ class WordBoundaryTest {
      * start-of-text before a supplementary letter.
      */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void boundaryAtStartOfSupplementaryWordChars(RegexEngineFactory f) {
         Matcher m = find("(?u)\\b\\w", SUP_LETTER_A + SUP_LETTER_B, f);
         assertThat(m).as("\\b\\w on 𝔄𝔅 — \b should fire at start (BUG: returns null)").isNotNull();
@@ -177,7 +173,7 @@ class WordBoundaryTest {
     // ===== BMP non-ASCII word chars under (?u) =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void wordBoundaryOnCyrillic(RegexEngineFactory f) {
         // Cyrillic "абв" — all word chars under (?u)
         Matcher m = find("(?u)\\b\\w+\\b", "\u0430\u0431\u0432", f);
@@ -186,7 +182,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void wordBoundaryOnCjk(RegexEngineFactory f) {
         // CJK 漢字 — word chars under (?u), BMP so isWordChar works
         assertThat(find("(?u)\\b.", "\u6F22\u5B57", f)).isNotNull();
@@ -195,7 +191,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void wordBoundaryAtEndOfWord(RegexEngineFactory f) {
         Matcher m = find("(\\w+)\\b", "hello", f);
         assertThat(m).isNotNull();
@@ -203,14 +199,14 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void noBoundaryBeforeNonWord(RegexEngineFactory f) {
         // \b. on "!!!" — position 0 is start-of-text (non-word) → non-word: no \b
         assertThat(find("\\b.", "!!!", f)).isNull();
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void boundaryAtStartOfInput(RegexEngineFactory f) {
         Matcher m = find("(\\bas)", "as", f);
         assertThat(m).isNotNull();
@@ -218,7 +214,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void caretAndBoundaryBothHold(RegexEngineFactory f) {
         Matcher m = find("^\\bword", "word", f);
         assertThat(m).isNotNull();
@@ -226,7 +222,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void countBoundaryDelimitedWords(RegexEngineFactory f) {
         Pattern r = Pattern.compile("\\bcat\\b", 0, f);
         assertThat(countMatches(r, "cat cat cat")).isEqualTo(3);
@@ -235,7 +231,7 @@ class WordBoundaryTest {
     // ===== Anchors in alternation =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void anchorsInAlternation(RegexEngineFactory f) {
         Matcher m1 = find("(^a)|(a$)", "a", f);
         assertThat(m1).isNotNull();
@@ -249,7 +245,7 @@ class WordBoundaryTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void multilineAnchorInAlternation(RegexEngineFactory f) {
         Matcher m = find("(?m)(^x)|(^y)", "y\nx", f);
         assertThat(m).isNotNull();

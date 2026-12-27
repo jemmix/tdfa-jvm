@@ -41,6 +41,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 
 /**
@@ -287,6 +291,20 @@ public final class DifferentialFuzzer {
      *  count a ≤30-char input can produce, so a healthy case never clips. */
     static final int MAX_MATCHES = 64;
 
+    /** The engine tier's, re2j's and the jur oracle's matcher surfaces
+     *  (see {@link Surface}) — the three five-probe protocol columns. */
+    static final Surface<TDFAPattern, io.github.jemmix.tdfa.core.engine.Matcher> TDFA =
+        new Surface<>(TDFAPattern::matcher, m -> m.find(), (m, from) -> m.find(from), m -> m.matches(),
+            m -> m.lookingAt(), (sb, m, probe) -> spans(sb, m.start(), m.end(), m.groupCount(), m::start, m::end));
+
+    static final Surface<com.google.re2j.Pattern, com.google.re2j.Matcher> RE2J =
+        new Surface<>(com.google.re2j.Pattern::matcher, m -> m.find(), (m, from) -> m.find(from), m -> m.matches(),
+            m -> m.lookingAt(), (sb, m, probe) -> spans(sb, m.start(), m.end(), m.groupCount(), m::start, m::end));
+
+    static final Surface<java.util.regex.Pattern, java.util.regex.Matcher> JUR =
+        new Surface<>(java.util.regex.Pattern::matcher, m -> m.find(), (m, from) -> m.find(from), m -> m.matches(),
+            m -> m.lookingAt(), (sb, m, probe) -> spans(sb, m.start(), m.end(), m.groupCount(), m::start, m::end));
+
     /** Cross-rung differential on/off (Gradle: -Pfuzz.crossRung=0). */
     static final boolean CROSS_RUNG = Long.getLong("fuzz.crossRung", 1) != 0;
 
@@ -511,9 +529,7 @@ public final class DifferentialFuzzer {
             // misrepresenting their in-soak behavior (a slow replay gets
             // labeled "clean"). -Dfuzz.max.work=0 restores the
             // library budget.
-            long fuzzWork = fuzzWorkBudget();
-            String prevWork =
-                fuzzWork > 0 ? System.setProperty("tdfa.budget.compile.compute", Long.toString(fuzzWork)) : null;
+            String prevWork = scopeWorkBudget();
             try {
                 Case c = replay != null ? replay : generate(one);
                 System.out.println("pattern: " + escape(c.pattern()));
@@ -553,13 +569,7 @@ public final class DifferentialFuzzer {
                     printShrink(c, o);
                 }
             } finally {
-                if (fuzzWork > 0) {
-                    if (prevWork != null) {
-                        System.setProperty("tdfa.budget.compile.compute", prevWork);
-                    } else {
-                        System.clearProperty("tdfa.budget.compile.compute");
-                    }
-                }
+                restoreWorkBudget(prevWork);
             }
             return;
         }
@@ -672,12 +682,25 @@ public final class DifferentialFuzzer {
         return Long.getLong("fuzz.max.work", 8L << 20);
     }
 
+    /** Pin the fuzz-scoped compile budget for a run; the value to hand to
+     *  {@link #restoreWorkBudget} afterwards (null = nothing was set). */
+    static String scopeWorkBudget() {
+        long fuzzWork = fuzzWorkBudget();
+        return fuzzWork > 0 ? System.setProperty("tdfa.budget.compile.compute", Long.toString(fuzzWork)) : null;
+    }
+
+    static void restoreWorkBudget(String prevWork) {
+        if (prevWork != null) {
+            System.setProperty("tdfa.budget.compile.compute", prevWork);
+        } else if (fuzzWorkBudget() > 0) {
+            System.clearProperty("tdfa.budget.compile.compute");
+        }
+    }
+
     /** Core entry reusable from the smoke test. */
     public static Results run(long masterSeed, long minutes, long maxCases, Path outDir) throws IOException {
         Files.createDirectories(outDir);
-        long fuzzWork = fuzzWorkBudget();
-        String prevWork =
-            fuzzWork > 0 ? System.setProperty("tdfa.budget.compile.compute", Long.toString(fuzzWork)) : null;
+        String prevWork = scopeWorkBudget();
         try (Logs logs = new Logs(outDir)) {
             SplittableRandom master = new SplittableRandom(masterSeed);
             long deadline = System.nanoTime() + minutes * 60_000_000_000L;
@@ -757,11 +780,7 @@ public final class DifferentialFuzzer {
             r.writeSummary(logs);
             return r;
         } finally {
-            if (prevWork != null) {
-                System.setProperty("tdfa.budget.compile.compute", prevWork);
-            } else if (fuzzWork > 0) {
-                System.clearProperty("tdfa.budget.compile.compute");
-            }
+            restoreWorkBudget(prevWork);
         }
     }
 
@@ -1302,21 +1321,7 @@ public final class DifferentialFuzzer {
         // END_FLAG_CELLS + the region'd/failed-anchored cells). This
         // axis's domain is the SPAN family: region/bounds semantics over
         // find/iterate/lookingAt/matches, both tiers + the live oracle.
-        boolean found = m.find();
-        if (found) {
-            spanTdfa(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            spanTdfa(sb, m);
-            while (++n < MAX_MATCHES && m.find()) {
-                spanTdfa(sb, m);
-            }
-        }
-        sb.append(n == MAX_MATCHES ? "]+$" : "]");
+        findIterate(sb, m, TDFA.find(), TDFA.span());
         io.github.jemmix.tdfa.core.engine.Matcher ml = p.matcher(in);
         regionize(ml, d);
         if (ml.lookingAt()) {
@@ -1348,21 +1353,7 @@ public final class DifferentialFuzzer {
         sb.append("r").append(d).append(' ');
         java.util.regex.Matcher m = p.matcher(in);
         regionizeJur(m, d);
-        boolean found = m.find();
-        if (found) {
-            CampaignFuzzer.spanJur(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            CampaignFuzzer.spanJur(sb, m);
-            while (++n < MAX_MATCHES && m.find()) {
-                CampaignFuzzer.spanJur(sb, m);
-            }
-        }
-        sb.append(n == MAX_MATCHES ? "]+$" : "]");
+        findIterate(sb, m, JUR.find(), JUR.span());
         java.util.regex.Matcher ml = p.matcher(in);
         regionizeJur(ml, d);
         if (ml.lookingAt()) {
@@ -1571,42 +1562,8 @@ public final class DifferentialFuzzer {
      * on the baseline walk.
      */
     static String computeMulti(TDFAPattern p, CharSequence in, String tier, List<String> findings) {
-        StringBuilder sb = new StringBuilder(128);
-        io.github.jemmix.tdfa.core.engine.Matcher m = p.matcher(in);
-        boolean found = m.find();
-        if (found) {
-            spanMulti(sb.append("F=true "), m, tier, 'F', findings);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            spanMulti(sb, m, tier, 'I', findings);
-            while (++n < MAX_MATCHES && m.find()) {
-                spanMulti(sb, m, tier, 'I', findings);
-            }
-        }
-        sb.append(n == MAX_MATCHES ? "]+$" : "]");
-        io.github.jemmix.tdfa.core.engine.Matcher mm = p.matcher(in);
-        if (mm.matches()) {
-            spanMulti(sb.append(" M=true "), mm, tier, 'M', findings);
-        } else {
-            sb.append(" M=false");
-        }
-        io.github.jemmix.tdfa.core.engine.Matcher ml = p.matcher(in);
-        if (ml.lookingAt()) {
-            spanMulti(sb.append(" L=true "), ml, tier, 'L', findings);
-        } else {
-            sb.append(" L=false");
-        }
-        io.github.jemmix.tdfa.core.engine.Matcher mr = p.matcher(in);
-        if (mr.find(in.length() / 2)) {
-            spanMulti(sb.append(" R=true "), mr, tier, 'R', findings);
-        } else {
-            sb.append(" R=false");
-        }
-        return sb.toString();
+        return new Surface<>(TDFA.matcher(), TDFA.find(), TDFA.findFrom(), TDFA.matches(), TDFA.lookingAt(),
+            (sb, m, probe) -> spanMulti(sb, m, tier, probe, findings)).protocol(p, in);
     }
 
     /** {@link #spanTdfa}'s blob plus every group's spans list; groups-only,
@@ -1704,29 +1661,47 @@ public final class DifferentialFuzzer {
      * rung — and route within the forced rung's fall-through family.
      */
     static void runForcedMulti(TDFAPattern vm, CharSequence in, String base, Outcome o, String tag) {
-        // E5 — see runForced's graphArtifact note.
+        forcedRungs(vm, in, base, o, tag, true);
+    }
+
+    /** {@link #runForced} and its multi-valued twin: one forced rung per
+     *  loop pass — a forced run must reproduce the natural protocol exactly
+     *  and route within the rung's fall-through family. */
+    static void forcedRungs(TDFAPattern vm, CharSequence in, String base, Outcome o, String tag, boolean multi) {
+        // E5: graph artifacts over a String legitimately route the search
+        // ladder (graphLadderRungs); the forced-entry contract for the
+        // other families is unchanged.
         boolean graphArtifact = vm.engine() instanceof TdfaRunner tr && tr.usesGraphemeBounds();
+        // Idempotent-on; the per-case snapshots below (same worker thread as
+        // the normal probes) bound every thread's trace buffer.
         TdfaRunner.setTracing(true);
+        List<String> out = multi ? o.mvt : o.cross;
+        String pfx = multi ? "MVT_RUNG " : "";
         for (TdfaRunner.Strategy f : FORCED_RUNGS) {
-            TdfaRunner.traceSnapshot();
+            TdfaRunner.traceSnapshot(); // residue: this case's natural-probe traces
             TdfaRunner.setForcedStrategy(f);
             String forced;
             List<TdfaRunner.Strategy> routed;
             try {
-                forced = computeMulti(vm, in, null, null);
+                forced = multi ? computeMulti(vm, in, null, null) : compute(vm, in);
                 routed = TdfaRunner.traceSnapshot();
             } catch (RuntimeException e) {
                 TdfaRunner.traceSnapshot();
-                o.mvt.add("MVT_RUNG THREW " + tag + f + " " + e.getClass().getSimpleName() + ": "
-                    + firstLine(e.getMessage()));
+                out.add(
+                    pfx + "THREW " + tag + f + " " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
                 continue;
             } finally {
                 TdfaRunner.setForcedStrategy(null);
             }
             if (!forced.equals(base)) {
-                o.mvt.add("MVT_RUNG MISMATCH " + tag + f + ": forced [" + forced + "] ladder [" + base + "]");
+                out.add(pfx + "MISMATCH " + tag + f + ": forced [" + forced + "] ladder [" + base + "]");
             } else if (!allowedUnder(f).containsAll(routed) && !(graphArtifact && graphLadder(routed))) {
-                o.mvt.add("MVT_RUNG ROUTED " + tag + f + " served by " + routed);
+                // Result agreed but the ladder served it from an unexpected
+                // rung family — the structural drift the trace hook exists
+                // to catch (identical results, different algorithm).
+                // E5's graph-ladder rungs are the sanctioned exception (see
+                // graphLadderRungs).
+                out.add(pfx + "ROUTED " + tag + f + " served by " + routed);
             }
         }
     }
@@ -1755,24 +1730,21 @@ public final class DifferentialFuzzer {
         if (!DOUBLE_RUN) {
             return;
         }
-        if (pr.asm != null && o.asm != null && !o.asm.startsWith("<")) {
-            try {
-                String again = compute(pr.asm, c.input());
-                if (!again.equals(o.asm)) {
-                    o.memo.add("MISMATCH asm warm [" + again + "] cold [" + o.asm + "]");
+        for (int i = 0; i < 2; i++) {
+            boolean asm = i == 0;
+            TDFAPattern p = asm ? pr.asm : pr.vm;
+            String cold = asm ? o.asm : o.vm;
+            String tier = asm ? "asm" : "vm";
+            if (p != null && cold != null && !cold.startsWith("<")) {
+                try {
+                    String again = compute(p, c.input());
+                    if (!again.equals(cold)) {
+                        o.memo.add("MISMATCH " + tier + " warm [" + again + "] cold [" + cold + "]");
+                    }
+                } catch (RuntimeException | StackOverflowError e) {
+                    o.memo.add("THREW " + tier + " double-run " + e.getClass().getSimpleName() + ": "
+                        + firstLine(e.getMessage()));
                 }
-            } catch (RuntimeException | StackOverflowError e) {
-                o.memo.add("THREW asm double-run " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
-            }
-        }
-        if (pr.vm != null && o.vm != null && !o.vm.startsWith("<")) {
-            try {
-                String again = compute(pr.vm, c.input());
-                if (!again.equals(o.vm)) {
-                    o.memo.add("MISMATCH vm warm [" + again + "] cold [" + o.vm + "]");
-                }
-            } catch (RuntimeException | StackOverflowError e) {
-                o.memo.add("THREW vm double-run " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
             }
         }
     }
@@ -1852,39 +1824,7 @@ public final class DifferentialFuzzer {
     }
 
     static void runForced(TDFAPattern vm, CharSequence in, String base, Outcome o, String tag) {
-        // E5: graph artifacts over a String legitimately route the search
-        // ladder (graphLadderRungs); the forced-entry contract for the
-        // other families is unchanged.
-        boolean graphArtifact = vm.engine() instanceof TdfaRunner tr && tr.usesGraphemeBounds();
-        // Idempotent-on; the per-case snapshots below (same worker thread as
-        // the normal probes) bound every thread's trace buffer.
-        TdfaRunner.setTracing(true);
-        for (TdfaRunner.Strategy f : FORCED_RUNGS) {
-            TdfaRunner.traceSnapshot(); // residue: this case's natural-probe traces
-            TdfaRunner.setForcedStrategy(f);
-            String forced;
-            List<TdfaRunner.Strategy> routed;
-            try {
-                forced = compute(vm, in);
-                routed = TdfaRunner.traceSnapshot();
-            } catch (RuntimeException e) {
-                TdfaRunner.traceSnapshot();
-                o.cross.add("THREW " + tag + f + " " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
-                continue;
-            } finally {
-                TdfaRunner.setForcedStrategy(null);
-            }
-            if (!forced.equals(base)) {
-                o.cross.add("MISMATCH " + tag + f + ": forced [" + forced + "] ladder [" + base + "]");
-            } else if (!allowedUnder(f).containsAll(routed) && !(graphArtifact && graphLadder(routed))) {
-                // Result agreed but the ladder served it from an unexpected
-                // rung family — the structural drift the trace hook exists
-                // to catch (identical results, different algorithm).
-                // E5's graph-ladder rungs are the sanctioned exception (see
-                // graphLadderRungs).
-                o.cross.add("ROUTED " + tag + f + " served by " + routed);
-            }
-        }
+        forcedRungs(vm, in, base, o, tag, false);
     }
 
     /**
@@ -2149,154 +2089,101 @@ public final class DifferentialFuzzer {
      *  reads off the diverged probe tag). No free text in the format —
      *  spans only — so probe tags are unambiguous in diff reporting. */
     static String compute(TDFAPattern p, CharSequence in) {
-        StringBuilder sb = new StringBuilder(96);
-        io.github.jemmix.tdfa.core.engine.Matcher m = p.matcher(in);
-        boolean found = m.find();
-        if (found) {
-            spanTdfa(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            spanTdfa(sb, m);
-            while (++n < MAX_MATCHES && m.find()) {
-                spanTdfa(sb, m);
-            }
-        }
-        sb.append(n == MAX_MATCHES ? "]+$" : "]");
-        io.github.jemmix.tdfa.core.engine.Matcher mm = p.matcher(in);
-        if (mm.matches()) {
-            spanTdfa(sb.append(" M=true "), mm);
-        } else {
-            sb.append(" M=false");
-        }
-        io.github.jemmix.tdfa.core.engine.Matcher ml = p.matcher(in);
-        if (ml.lookingAt()) {
-            spanTdfa(sb.append(" L=true "), ml);
-        } else {
-            sb.append(" L=false");
-        }
-        io.github.jemmix.tdfa.core.engine.Matcher mr = p.matcher(in);
-        if (mr.find(in.length() / 2)) {
-            spanTdfa(sb.append(" R=true "), mr);
-        } else {
-            sb.append(" R=false");
-        }
-        return sb.toString();
+        return TDFA.protocol(p, in);
     }
 
     static String compute(com.google.re2j.Pattern p, CharSequence in) {
-        StringBuilder sb = new StringBuilder(96);
-        com.google.re2j.Matcher m = p.matcher(in);
-        boolean found = m.find();
-        if (found) {
-            spanRe2j(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            spanRe2j(sb, m);
-            while (++n < MAX_MATCHES && m.find()) {
-                spanRe2j(sb, m);
-            }
-        }
-        sb.append(n == MAX_MATCHES ? "]+$" : "]");
-        com.google.re2j.Matcher mm = p.matcher(in);
-        if (mm.matches()) {
-            spanRe2j(sb.append(" M=true "), mm);
-        } else {
-            sb.append(" M=false");
-        }
-        com.google.re2j.Matcher ml = p.matcher(in);
-        if (ml.lookingAt()) {
-            spanRe2j(sb.append(" L=true "), ml);
-        } else {
-            sb.append(" L=false");
-        }
-        com.google.re2j.Matcher mr = p.matcher(in);
-        if (mr.find(in.length() / 2)) {
-            spanRe2j(sb.append(" R=true "), mr);
-        } else {
-            sb.append(" R=false");
-        }
-        return sb.toString();
+        return RE2J.protocol(p, in);
     }
 
-    /** The five-probe protocol over the jur oracle — same span format as
-     *  the engine and re2j protocols, so the strings compare directly
-     *  ({@link CampaignFuzzer#javaProtocol} is the F+I+M+R engine-level
-     *  twin). */
     static String compute(java.util.regex.Pattern p, CharSequence in) {
-        StringBuilder sb = new StringBuilder(96);
-        java.util.regex.Matcher m = p.matcher(in);
-        boolean found = m.find();
+        return JUR.protocol(p, in);
+    }
+
+    /**
+     * One matcher surface — a fresh matcher per probe and its
+     * find/find-from/matches/lookingAt — carrying {@link #compute}'s
+     * five-probe protocol: F (first find with spans), I (its iteration on the
+     * SAME matcher), M, L, R. Every column (engine, re2j, jur, the
+     * multi-valued suffix) walks exactly these steps; only the span blob
+     * differs. {@code span} receives the probe tag its blob belongs to.
+     */
+    record Surface<P, M>(BiFunction<P, CharSequence, M> matcher, Predicate<M> find, BiPredicate<M, Integer> findFrom,
+        Predicate<M> matches, Predicate<M> lookingAt, Span<M> span) {
+
+        String protocol(P p, CharSequence in) {
+            StringBuilder sb = new StringBuilder(96);
+            findIterate(sb, matcher.apply(p, in), find, span);
+            M mm = matcher.apply(p, in);
+            if (matches.test(mm)) {
+                sb.append(" M=true ");
+                span.span(sb, mm, 'M');
+            } else {
+                sb.append(" M=false");
+            }
+            M ml = matcher.apply(p, in);
+            if (lookingAt.test(ml)) {
+                sb.append(" L=true ");
+                span.span(sb, ml, 'L');
+            } else {
+                sb.append(" L=false");
+            }
+            M mr = matcher.apply(p, in);
+            if (findFrom.test(mr, in.length() / 2)) {
+                sb.append(" R=true ");
+                span.span(sb, mr, 'R');
+            } else {
+                sb.append(" R=false");
+            }
+            return sb.toString();
+        }
+    }
+
+    /** The span blob of one successful probe. */
+    interface Span<M> {
+
+        void span(StringBuilder sb, M m, char probe);
+    }
+
+    /** F — the first {@code find()} with its span blob — then I, the
+     *  iteration on the SAME matcher to exhaustion, capped at
+     *  {@link #MAX_MATCHES} ({@code ]$} = cap hit). */
+    static <M> void findIterate(StringBuilder sb, M m, Predicate<M> find, Span<M> span) {
+        boolean found = find.test(m);
         if (found) {
-            CampaignFuzzer.spanJur(sb.append("F=true "), m);
+            sb.append("F=true ");
+            span.span(sb, m, 'F');
         } else {
             sb.append("F=false");
         }
         sb.append(" I=[");
         int n = 0;
         if (found) {
-            CampaignFuzzer.spanJur(sb, m);
-            while (++n < MAX_MATCHES && m.find()) {
-                CampaignFuzzer.spanJur(sb, m);
+            span.span(sb, m, 'I');
+            while (++n < MAX_MATCHES && find.test(m)) {
+                span.span(sb, m, 'I');
             }
         }
         sb.append(n == MAX_MATCHES ? "]+$" : "]");
-        java.util.regex.Matcher mm = p.matcher(in);
-        if (mm.matches()) {
-            CampaignFuzzer.spanJur(sb.append(" M=true "), mm);
-        } else {
-            sb.append(" M=false");
-        }
-        java.util.regex.Matcher ml = p.matcher(in);
-        if (ml.lookingAt()) {
-            CampaignFuzzer.spanJur(sb.append(" L=true "), ml);
-        } else {
-            sb.append(" L=false");
-        }
-        java.util.regex.Matcher mr = p.matcher(in);
-        if (mr.find(in.length() / 2)) {
-            CampaignFuzzer.spanJur(sb.append(" R=true "), mr);
-        } else {
-            sb.append(" R=false");
-        }
-        return sb.toString();
     }
 
     /** {@code s..e (g1s..g1e g2s..g2e ...)}; non-participating group = {@code -}. */
     static void spanTdfa(StringBuilder sb, io.github.jemmix.tdfa.core.engine.Matcher m) {
-        sb.append(m.start()).append("..").append(m.end());
-        int gc = m.groupCount();
-        if (gc > 0) {
-            sb.append(" (");
-            for (int i = 1; i <= gc; i++) {
-                if (i > 1) {
-                    sb.append(' ');
-                }
-                int s = m.start(i);
-                sb.append(s < 0 ? "-" : s + ".." + m.end(i));
-            }
-            sb.append(')');
-        }
+        spans(sb, m.start(), m.end(), m.groupCount(), m::start, m::end);
     }
 
-    static void spanRe2j(StringBuilder sb, com.google.re2j.Matcher m) {
-        sb.append(m.start()).append("..").append(m.end());
-        int gc = m.groupCount();
+    /** {@code s..e (g1s..g1e g2s..g2e ...)}; non-participating group = {@code -}. */
+    static void spans(StringBuilder sb, int start, int end, int gc, IntUnaryOperator groupStart,
+        IntUnaryOperator groupEnd) {
+        sb.append(start).append("..").append(end);
         if (gc > 0) {
             sb.append(" (");
             for (int i = 1; i <= gc; i++) {
                 if (i > 1) {
                     sb.append(' ');
                 }
-                int s = m.start(i);
-                sb.append(s < 0 ? "-" : s + ".." + m.end(i));
+                int s = groupStart.applyAsInt(i);
+                sb.append(s < 0 ? "-" : s + ".." + groupEnd.applyAsInt(i));
             }
             sb.append(')');
         }
@@ -2467,7 +2354,12 @@ public final class DifferentialFuzzer {
 
     /** POOL_UNICODE draw for pattern context. */
     static int unicodeCp(SplittableRandom rnd) {
-        return POOL_UNICODE[rnd.nextInt(POOL_UNICODE.length)];
+        return pick(rnd, POOL_UNICODE);
+    }
+
+    /** A uniform draw from a char pool. */
+    static int pick(SplittableRandom rnd, int[] pool) {
+        return pool[rnd.nextInt(pool.length)];
     }
 
     /** Per-batch compile flags, drawn from a stream DECOUPLED from the
@@ -2564,13 +2456,12 @@ public final class DifferentialFuzzer {
                 in.insert(0, ' ');
                 in.append(' ');
             } // \b at both ends
-            case 3 -> in.insert(in.length() / 2, (char) POOL_LONE[rnd.nextInt(POOL_LONE.length)]); // lone surrogate mid-string
-            case 4 -> in.appendCodePoint(POOL_SUPP[rnd.nextInt(POOL_SUPP.length)])
-                .append((char) POOL_ASCII[rnd.nextInt(POOL_ASCII.length)]); // pair adjacent to ASCII
+            case 3 -> in.insert(in.length() / 2, (char) pick(rnd, POOL_LONE)); // lone surrogate mid-string
+            case 4 -> in.appendCodePoint(pick(rnd, POOL_SUPP)).append((char) pick(rnd, POOL_ASCII)); // pair adjacent to ASCII
             case 5 -> in.setLength(rnd.nextInt(0, 4)); // near-empty (may split a pair — deliberate)
             case 6 -> {
                 for (int[] pool : new int[][]{POOL_ASCII, POOL_EDGE, POOL_UNICODE, POOL_SUPP, POOL_LONE}) {
-                    in.appendCodePoint(pool[rnd.nextInt(pool.length)]);
+                    in.appendCodePoint(pick(rnd, pool));
                 }
             } // one of every pool
             default -> {
@@ -2587,11 +2478,11 @@ public final class DifferentialFuzzer {
 
     static int pickInputCp(SplittableRandom rnd) {
         return switch (rnd.nextInt(10)) {
-            case 0, 1 -> POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
-            case 2 -> POOL_EDGE[rnd.nextInt(POOL_EDGE.length)];
-            case 3, 4 -> POOL_UNICODE[rnd.nextInt(POOL_UNICODE.length)];
-            case 5, 6, 7 -> POOL_SUPP[rnd.nextInt(POOL_SUPP.length)]; // pairs in inputs
-            case 8, 9 -> POOL_LONE[rnd.nextInt(POOL_LONE.length)]; // lone surrogates in inputs
+            case 0, 1 -> pick(rnd, POOL_ASCII);
+            case 2 -> pick(rnd, POOL_EDGE);
+            case 3, 4 -> pick(rnd, POOL_UNICODE);
+            case 5, 6, 7 -> pick(rnd, POOL_SUPP); // pairs in inputs
+            case 8, 9 -> pick(rnd, POOL_LONE); // lone surrogates in inputs
             default -> 'a';
         };
     }
@@ -2757,10 +2648,10 @@ public final class DifferentialFuzzer {
      *  full Unicode fold, 12d9921; pinned in FuzzSmokeTest). */
     static int pickClassCp(SplittableRandom rnd) {
         return switch (rnd.nextInt(8)) {
-            case 0, 1, 2 -> POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
+            case 0, 1, 2 -> pick(rnd, POOL_ASCII);
             case 3 -> unicodeCp(rnd);
-            case 4 -> POOL_SUPP[rnd.nextInt(POOL_SUPP.length)];
-            case 5 -> POOL_LONE[rnd.nextInt(POOL_LONE.length)];
+            case 4 -> pick(rnd, POOL_SUPP);
+            case 5 -> pick(rnd, POOL_LONE);
             default -> 'a' + rnd.nextInt(26);
         };
     }
@@ -2768,10 +2659,10 @@ public final class DifferentialFuzzer {
     /** Literal for pattern context, specials escaped. */
     static String patternLiteral(SplittableRandom rnd) {
         int cp = switch (rnd.nextInt(8)) {
-            case 0, 1, 2, 3 -> POOL_ASCII[rnd.nextInt(POOL_ASCII.length)];
+            case 0, 1, 2, 3 -> pick(rnd, POOL_ASCII);
             case 4 -> unicodeCp(rnd);
-            case 5 -> POOL_SUPP[rnd.nextInt(POOL_SUPP.length)];
-            case 6 -> POOL_LONE[rnd.nextInt(POOL_LONE.length)];
+            case 5 -> pick(rnd, POOL_SUPP);
+            case 6 -> pick(rnd, POOL_LONE);
             default -> 'a' + rnd.nextInt(26);
         };
         StringBuilder sb = new StringBuilder();
@@ -2787,7 +2678,7 @@ public final class DifferentialFuzzer {
         StringBuilder sb = new StringBuilder();
         int n = rnd.nextInt(1, 4);
         for (int i = 0; i < n; i++) {
-            sb.appendCodePoint(POOL_ASCII[rnd.nextInt(POOL_ASCII.length)]);
+            sb.appendCodePoint(pick(rnd, POOL_ASCII));
         }
         return sb.toString();
     }
@@ -2968,15 +2859,18 @@ public final class DifferentialFuzzer {
         return "." + famQuant(r, 2); // dot — wide but mask-free (DOTALL-safe)
     }
 
-    static String famLiteral(SplittableRandom r) {
-        char c = FAM_LIT_ALPHABET.charAt(r.nextInt(FAM_LIT_ALPHABET.length()));
+    /** One alphabet char as a pattern literal (the dot escaped). */
+    static String famLiteral(SplittableRandom r, String alphabet) {
+        char c = alphabet.charAt(r.nextInt(alphabet.length()));
         return c == '.' ? "\\." : String.valueOf(c);
     }
 
+    static String famLiteral(SplittableRandom r) {
+        return famLiteral(r, FAM_LIT_ALPHABET);
+    }
+
     static String famAnchor(SplittableRandom r) {
-        String pool = r.nextInt(2) == 0 ? FAM_ANCHOR_PRESENT : FAM_ANCHOR_ABSENT;
-        char c = pool.charAt(r.nextInt(pool.length()));
-        return c == '.' ? "\\." : String.valueOf(c);
+        return famLiteral(r, r.nextInt(2) == 0 ? FAM_ANCHOR_PRESENT : FAM_ANCHOR_ABSENT);
     }
 
     /** A quantifier roll (0 = none). Ranges draw max >= min+1 (the parser
@@ -3227,10 +3121,6 @@ public final class DifferentialFuzzer {
             if (!o.cross.isEmpty()) {
                 // Cross-rung findings are oracle-independent (VM vs itself):
                 // no layered attribution.
-                failures++;
-                if (o.c.lane() == Lane.JUR) {
-                    jurFailures++;
-                }
                 boolean routing = o.cross.get(0).startsWith("ROUTED");
                 if (routing) {
                     crossRouting++;
@@ -3244,14 +3134,7 @@ public final class DifferentialFuzzer {
                 String first = firstWord(o.cross.get(0));
                 String kind = routing ? "CROSS_ROUTING"
                     : first.startsWith("MISMATCH") || first.startsWith("THREW") ? "CROSS_RUNG" : first;
-                String sig = kind + " | shape~" + shape(o.c.pattern());
-                Sig s = signatures.computeIfAbsent(sig, k -> new Sig(kind));
-                s.total++;
-                if (s.recorded < 8) {
-                    s.recorded++;
-                    shrinkInto(o, kind);
-                    logs.failure(caseSeed, o, kind + " (" + firstWord(o.cross.get(0)) + ")", "CROSS");
-                }
+                lane(caseSeed, o, kind, kind + " (" + firstWord(o.cross.get(0)) + ")", "CROSS", logs);
                 return;
             }
             if (!o.region.isEmpty()) {
@@ -3260,20 +3143,12 @@ public final class DifferentialFuzzer {
                 // mismatch leg names the live oracle. The axis's domain
                 // exclusions (the documented M rejection) never reach a
                 // finding.
-                failures++;
                 regionFailures++;
                 if (o.c.lane() == Lane.JUR) {
                     jurFailures++;
                 }
                 String kind = firstWord(o.region.get(0));
-                String sig = kind + " | shape~" + shape(o.c.pattern());
-                Sig s = signatures.computeIfAbsent(sig, k -> new Sig(kind));
-                s.total++;
-                if (s.recorded < 8) {
-                    s.recorded++;
-                    shrinkInto(o, kind);
-                    logs.failure(caseSeed, o, kind, "REGION");
-                }
+                lane(caseSeed, o, kind, kind, "REGION", logs);
                 return;
             }
             if (!o.mvt.isEmpty()) {
@@ -3282,19 +3157,12 @@ public final class DifferentialFuzzer {
                 // kind is the first word of the first finding
                 // (MVT_SELF/PAD/SINGLE/TIER/SIM/RUNG/THREW), the detail
                 // lines ride the record's mvt column.
-                failures++;
                 mvtFailures++;
                 if (o.c.lane() == Lane.JUR) {
                     jurFailures++;
                 }
                 String kind = firstWord(o.mvt.get(0));
-                String sig = kind + " | shape~" + shape(o.c.pattern());
-                Sig s = signatures.computeIfAbsent(sig, k -> new Sig(kind));
-                s.total++;
-                if (s.recorded < 8) {
-                    s.recorded++;
-                    logs.failure(caseSeed, o, kind, "MVT");
-                }
+                lane(caseSeed, o, kind, kind, "MVT", logs);
                 return;
             }
             if (o.failed()) {
@@ -3327,18 +3195,28 @@ public final class DifferentialFuzzer {
                     layerStr = report.layer().name();
                     layerCounts.merge(report.layer(), 1, Integer::sum);
                 }
-                failures++;
                 String kind = kindOf(o);
-                String sig = kind + " | shape~" + shape(o.c.pattern());
-                Sig s = signatures.computeIfAbsent(sig, k -> new Sig(kind));
-                s.total++;
-                if (s.recorded < 8) {
-                    s.recorded++;
-                    shrinkInto(o, kind);
-                    logs.failure(caseSeed, o, kind, layerStr);
-                }
+                lane(caseSeed, o, kind, kind, layerStr, logs);
             } else if (o.oracle.startsWith("<")) {
                 bothReject++;
+            }
+        }
+
+        /** One findings lane's bookkeeping, shared by the cross / region /
+         *  mvt lanes and the oracle-compare path: count the failure (jur
+         *  lane included), dedupe it into its signature, and — capped at 8
+         *  records a signature — pre-shrink and write the ndjson record. */
+        private void lane(long caseSeed, Outcome o, String kind, String record, String layer, Logs logs) {
+            failures++;
+            if (o.c.lane() == Lane.JUR) {
+                jurFailures++;
+            }
+            Sig s = signatures.computeIfAbsent(kind + " | shape~" + shape(o.c.pattern()), k -> new Sig(kind));
+            s.total++;
+            if (s.recorded < 8) {
+                s.recorded++;
+                shrinkInto(o, kind);
+                logs.failure(caseSeed, o, record, layer);
             }
         }
 
@@ -3657,14 +3535,15 @@ public final class DifferentialFuzzer {
                 + (o.shrunkPattern == null ? ""
                     : ",\"shrunkPattern\":\"" + escape(o.shrunkPattern) + "\",\"shrunkInput\":\""
                         + escape(o.shrunkInput) + "\"")
-                + (o.exceptions.isEmpty() ? ""
-                    : ",\"ex\":" + o.exceptions.stream().map(e -> "\"" + escape(e) + "\"").toList())
-                + (o.cross.isEmpty() ? "" : ",\"cross\":" + o.cross.stream().map(e -> "\"" + escape(e) + "\"").toList())
-                + (o.region.isEmpty() ? ""
-                    : ",\"region\":" + o.region.stream().map(e -> "\"" + escape(e) + "\"").toList())
-                + (o.mvt.isEmpty() ? "" : ",\"mvt\":" + o.mvt.stream().map(e -> "\"" + escape(e) + "\"").toList())
-                + "}");
+                + jsonArray("ex", o.exceptions) + jsonArray("cross", o.cross) + jsonArray("region", o.region)
+                + jsonArray("mvt", o.mvt) + "});");
             failures.flush();
+        }
+
+        /** {@code ,"name":["a","b"]} — or nothing for an empty list. */
+        static String jsonArray(String name, List<String> values) {
+            return values.isEmpty() ? ""
+                : ",\"" + name + "\":" + values.stream().map(e -> "\"" + escape(e) + "\"").toList();
         }
 
         /** A case whose worker never returned within the watchdog: pattern,

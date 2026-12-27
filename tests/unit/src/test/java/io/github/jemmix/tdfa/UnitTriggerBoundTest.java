@@ -37,10 +37,6 @@ class UnitTriggerBoundTest {
     private static final String UNPAIRED_HIGH = "\ud835";
     private static final String UNPAIRED_LOW = "\udd04";
 
-    private static Stream<RegexEngineFactory> tiers() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
-
     /** Surrogate-rich inputs: real pairs, unpaired halves, interiors. */
     private static String[] inputs() {
         return new String[]{"ab" + PAIR + "cd", PAIR + PAIR + "zz", UNPAIRED_HIGH + "x" + UNPAIRED_LOW,
@@ -55,24 +51,18 @@ class UnitTriggerBoundTest {
     }
 
     @ParameterizedTest
-    @MethodSource("tiers")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void surrogateRichInputsMatchTheOracle(RegexEngineFactory tier) {
         for (String pattern : patterns()) {
             for (String input : inputs()) {
-                String oracle = probeJur(pattern, input);
-                String actual = probe(Pattern.compile(pattern, 0, tier), input);
-                assertThat(actual).as("/%s/ on %s tier %s", pattern, escaped(input), name(tier)).isEqualTo(oracle);
-
-                List<String> spans = new ArrayList<>(), oracleSpans = new ArrayList<>();
-                for (Matcher m = Pattern.compile(pattern, 0, tier).matcher(input); m.find();) {
-                    spans.add(m.start() + ".." + m.end());
-                }
-                java.util.regex.Matcher jm = java.util.regex.Pattern.compile(pattern).matcher(input);
-                while (jm.find()) {
-                    oracleSpans.add(jm.start() + ".." + jm.end());
-                }
-                assertThat(spans).as("exhaustive /%s/ on %s tier %s", pattern, escaped(input), name(tier))
-                    .isEqualTo(oracleSpans);
+                Pattern p = Pattern.compile(pattern, 0, tier);
+                java.util.regex.Pattern oracle = java.util.regex.Pattern.compile(pattern);
+                String on = "/%s/ on %s tier %s";
+                assertThat(OracleKit.fml(p, input)).as(on, pattern, escaped(input), OracleKit.tier(tier))
+                    .isEqualTo(OracleKit.fml(oracle, input));
+                assertThat(OracleKit.finds(p, input))
+                    .as("exhaustive " + on, pattern, escaped(input), OracleKit.tier(tier))
+                    .isEqualTo(OracleKit.finds(oracle, input));
             }
         }
     }
@@ -86,31 +76,14 @@ class UnitTriggerBoundTest {
     @Test
     void plainTailFamilyIsLinear() {
         String input = "ab".repeat(2200); // 4400 chars, no match
-        for (RegexEngineFactory tier : new RegexEngineFactory[]{null, TdfaRunner::new}) {
+        for (RegexEngineFactory tier : OracleKit.TIERS) {
             for (String p : new String[]{".+zz", "\\S{4,}\\.", ".+(" + UNPAIRED_LOW + ")"}) {
                 long t0 = System.nanoTime();
                 assertThat(Pattern.compile(p, 0, tier).matcher(input).find()).as("/%s/ no match", p).isFalse();
                 long ms = (System.nanoTime() - t0) / 1_000_000;
-                assertThat(ms).as("4400-char /%s/ wall, tier %s", p, name(tier)).isLessThan(250);
+                assertThat(ms).as("4400-char /%s/ wall, tier %s", p, OracleKit.tier(tier)).isLessThan(250);
             }
         }
-    }
-
-    private static String name(RegexEngineFactory f) {
-        return f == null ? "asm" : "vm";
-    }
-
-    private static String probe(Pattern p, String input) {
-        Matcher m = p.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        return "F=" + f + " M=" + p.matcher(input).matches() + " L=" + p.matcher(input).lookingAt();
-    }
-
-    private static String probeJur(String pattern, String input) {
-        java.util.regex.Pattern jp = java.util.regex.Pattern.compile(pattern);
-        java.util.regex.Matcher m = jp.matcher(input);
-        String f = m.find() ? m.start() + ".." + m.end() : "false";
-        return "F=" + f + " M=" + jp.matcher(input).matches() + " L=" + jp.matcher(input).lookingAt();
     }
 
     private static String escaped(String s) {

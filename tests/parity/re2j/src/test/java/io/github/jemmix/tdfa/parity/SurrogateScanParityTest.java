@@ -9,8 +9,6 @@ import java.util.regex.Matcher;
 
 import static io.github.jemmix.tdfa.parity.JurOracle.assertSameAllMatches;
 import static io.github.jemmix.tdfa.parity.JurOracle.assertSameFind;
-import static io.github.jemmix.tdfa.parity.JurOracle.jurFind;
-import static io.github.jemmix.tdfa.parity.JurOracle.tdfaFind;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**

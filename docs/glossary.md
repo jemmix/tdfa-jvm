@@ -291,13 +291,13 @@ defining file(s), not every occurrence.
   shells wrap factory engines; generated classes load through a
   per-pattern `GenClassLoader` under the `io.github.jemmix.tdfa.gen`
   package.
-- **facade mint / Wrap\<hex\> / Shells** — the facade-owned API layer:
-  the per-pattern subclass each facade's own `Shells` emitter mints over
-  a machinery shell (`Wrap extends Gen*Pattern implements <facade
-  Pattern>` — pure type tag: everything inherited, hot chain untouched;
-  the interpreter tier reuses one cached carrier per facade). Facade
-  codegen in the facade module, hardcoded to its own interface; the
-  machinery neither knows nor helps.
+- **facade mint / Wrap\<hex\>** — the facade-owned API layer: the
+  per-pattern subclass the shared `asm.ApiShells` mint emits for a
+  facade over a machinery shell (`Wrap extends Gen*Pattern implements
+  <facade Pattern>` — pure type tag: everything inherited, hot chain
+  untouched; the interpreter tier reuses one cached carrier per facade).
+  The facade owns only the names it passes in (its interface and proxy);
+  core neither knows nor helps.
 - **INLINED / DELEGATE / pickMode** — the ASM dispatch modes: inline the
   ladder into the generated class (under the 30 KB `INLINE_BUDGET_BYTES`,
   below the JVM's 65 KB per-method cliff) or delegate to the embedded

@@ -47,7 +47,7 @@ are contributed.** Three consequences:
 facade (jur · re2j · third-party)
  │  Grammar value   — escape readings, flag letters, group forms, reject messages
  │  Semantics value — tables, fold universe, protocols, terminators
- │  shell           — Lane / Shells / SerializationProxy / matcher roster
+ │  shell           — Lane / ApiShells / SerializationProxy / matcher roster
  ▼
 core Parser        string ──► symbolic AST      (syntax + scoping only)
  ▼
@@ -143,7 +143,7 @@ remaining syntax-facing step.
   (`\G` as a matcher-state predicate, grapheme/segment boundaries on
   provider break-property data) land here with their support.
 - **Rung 4 — the facade kit** (landed): the facade-author guide
-  ([facade-kit.md](facade-kit.md)) — the Lane/Shells/proxy triple as a
+  ([facade-kit.md](facade-kit.md)) — the Lane/ApiShells/proxy triple as a
   template, the IR-entry producer path, and the conformance discipline —
   plus the reject catalog: the executable capability manifest
   (`RejectCatalogTest`), pinned to the STABLE families so the open

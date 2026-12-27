@@ -36,10 +36,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class MultiValuedTagsTest {
 
-    static Stream<RegexEngineFactory> engines() {
-        return Stream.of(null, TdfaRunner::new); // null = default ASM tier
-    }
-
     private static PatternMatcher m(RegexEngineFactory f, String pat, int flags, CharSequence in) {
         // re2j surface: the span batteries pin the maximal-iteration (re2j)
         // protocol — the java.util.regex default lane surfaces the final
@@ -50,31 +46,31 @@ class MultiValuedTagsTest {
     }
 
     @ParameterizedTest
-    @MethodSource("engines")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void iterationSpans(RegexEngineFactory f) {
-        assertThat(spans(f, "(a)+", "aaa", 1)).containsExactly(0, 1, 1, 2, 2, 3);
-        assertThat(spans(f, "(a|b)+", "abba", 1)).containsExactly(0, 1, 1, 2, 2, 3, 3, 4);
+        spansAre(f, "(a)+", "aaa", 1, 0, 0, 1, 1, 2, 2, 3);
+        spansAre(f, "(a|b)+", "abba", 1, 0, 0, 1, 1, 2, 2, 3, 3, 4);
         // per-branch participation: only the iterations that matched a/b
-        assertThat(spans(f, "(?:(a)|(b))+", "abab", 1)).containsExactly(0, 1, 2, 3);
-        assertThat(spans(f, "(?:(a)|(b))+", "abab", 2)).containsExactly(1, 2, 3, 4);
+        spansAre(f, "(?:(a)|(b))+", "abab", 1, 0, 0, 1, 2, 3);
+        spansAre(f, "(?:(a)|(b))+", "abab", 2, 0, 1, 2, 3, 4);
         // counted repetition desugars to structural copies — same tags
-        assertThat(spans(f, "(a){2,4}", "aaaaa", 1)).containsExactly(0, 1, 1, 2, 2, 3, 3, 4);
+        spansAre(f, "(a){2,4}", "aaaaa", 1, 0, 0, 1, 1, 2, 2, 3, 3, 4);
         // nested groups under one loop
-        assertThat(spans(f, "((a)(b))+", "abab", 1)).containsExactly(0, 2, 2, 4);
-        assertThat(spans(f, "((a)(b))+", "abab", 2)).containsExactly(0, 1, 2, 3);
-        assertThat(spans(f, "((a)(b))+", "abab", 3)).containsExactly(1, 2, 3, 4);
+        spansAre(f, "((a)(b))+", "abab", 1, 0, 0, 2, 2, 4);
+        spansAre(f, "((a)(b))+", "abab", 2, 0, 0, 1, 2, 3);
+        spansAre(f, "((a)(b))+", "abab", 3, 0, 1, 2, 3, 4);
         // empty-iteration cut families keep the last NON-empty iteration
-        assertThat(spans(f, "(a?)*", "aa", 1)).containsExactly(0, 1, 1, 2);
+        spansAre(f, "(a?)*", "aa", 1, 0, 0, 1, 1, 2);
         // POSIX lane: spans of the leftmost-longest parse
-        assertThat(spans(f, "((a)|(b)|c)*", "abcab", 2, Pattern.LONGEST_MATCH)).containsExactly(0, 1, 3, 4);
-        assertThat(spans(f, "((a)|(b)|c)*", "abcab", 3, Pattern.LONGEST_MATCH)).containsExactly(1, 2, 4, 5);
+        spansAre(f, "((a)|(b)|c)*", "abcab", 2, Pattern.LONGEST_MATCH, 0, 1, 3, 4);
+        spansAre(f, "((a)|(b)|c)*", "abcab", 3, Pattern.LONGEST_MATCH, 1, 2, 4, 5);
     }
 
     @ParameterizedTest
-    @MethodSource("engines")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void neverMatchedAndWholeMatch(RegexEngineFactory f) {
-        assertThat(spans(f, "(x)?(a)+", "aa", 1)).containsExactly(-1, -1);
-        assertThat(spans(f, "(x)?(a)+", "aa", 2)).containsExactly(0, 1, 1, 2);
+        spansAre(f, "(x)?(a)+", "aa", 1, 0, -1, -1);
+        spansAre(f, "(x)?(a)+", "aa", 2, 0, 0, 1, 1, 2);
         PatternMatcher mm = m(f, "(a)+", 0, "aaa");
         assertThat(mm.find()).isTrue();
         assertThat(mm.groupSpans(0)).containsExactly(0, 3);
@@ -83,7 +79,7 @@ class MultiValuedTagsTest {
     }
 
     @ParameterizedTest
-    @MethodSource("engines")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void lastPairIsTheSingleValueReport(RegexEngineFactory f) {
         String[] pats = {"(a)+", "(a|b)+", "(?:(a)|(b))+", "(a?)*", "(a){2,4}", "((a)(b))+", "(a*)*", "(x)?(a)+",
             "(a+)(b+)", "((a)|b|c)*", "(a(b?)*)+", "((b|)|c)*", "(?:x|((?:a|bb)+)y)+", "(b|){2,3}"};
@@ -93,26 +89,7 @@ class MultiValuedTagsTest {
             for (int flags : new int[]{0, Pattern.LONGEST_MATCH}) {
                 PatternMatcher mm = m(f, pat, flags, "dummy");
                 for (String in : inputs) {
-                    PatternMatcher single = io.github.jemmix.tdfa.re2j.Pattern.compile(pat, flags, f).matcher(in);
-                    PatternMatcher multi = m(f, pat, flags, in);
-                    boolean fs = single.find();
-                    boolean fm = multi.find();
-                    assertThat(fm).as("find parity <%s> <%s>", pat, in).isEqualTo(fs);
-                    if (!fm) {
-                        continue;
-                    }
-                    for (int g = 0; g <= multi.groupCount(); g++) {
-                        assertThat(multi.start(g)).as("start <%s> <%s> g%d", pat, in, g).isEqualTo(single.start(g));
-                        assertThat(multi.end(g)).as("end <%s> <%s> g%d", pat, in, g).isEqualTo(single.end(g));
-                        int[] sp = multi.groupSpans(g);
-                        assertThat(sp.length).as("span pairs <%s> <%s> g%d", pat, in, g).isGreaterThanOrEqualTo(2);
-                        if (g > 0 && !(sp.length == 2 && sp[0] == -1)) {
-                            assertThat(sp[sp.length - 2]).as("last open <%s> <%s> g%d", pat, in, g)
-                                .isEqualTo(single.start(g));
-                            assertThat(sp[sp.length - 1]).as("last close <%s> <%s> g%d", pat, in, g)
-                                .isEqualTo(single.end(g));
-                        }
-                    }
+                    assertSingleValueIdentity(f, pat, flags, in, true);
                 }
                 // silence unused warning for the helper matcher above
                 assertThat(mm.groupCount()).isGreaterThanOrEqualTo(0);
@@ -126,7 +103,7 @@ class MultiValuedTagsTest {
      * expectations there) on every single value.
      */
     @ParameterizedTest
-    @MethodSource("engines")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void mapCycleCorpusSingleValueIdentity(RegexEngineFactory f) {
         String[] pats = {"((?:(?:(?:(?:b))|())|((?:(b|)|c)){2})){2}",
             "((?:(?:(?:c[ab]|(c|.)))*|b)[ab])([ab])(a(?:a|b))", "((((?:a)*cbc|.))+)(c)((c)*)",
@@ -137,19 +114,39 @@ class MultiValuedTagsTest {
         for (String pat : pats) {
             for (int flags : new int[]{0, Pattern.LONGEST_MATCH}) {
                 for (String in : inputs) {
-                    PatternMatcher single = io.github.jemmix.tdfa.re2j.Pattern.compile(pat, flags, f).matcher(in);
-                    PatternMatcher multi = m(f, pat, flags, in);
-                    boolean fs = single.find();
-                    boolean fm = multi.find();
-                    assertThat(fm).as("find <%s> <%s>", pat, in).isEqualTo(fs);
-                    if (!fs) {
-                        continue;
-                    }
-                    for (int g = 0; g <= single.groupCount(); g++) {
-                        assertThat(multi.start(g)).as("start <%s> <%s> g%d", pat, in, g).isEqualTo(single.start(g));
-                        assertThat(multi.end(g)).as("end <%s> <%s> g%d", pat, in, g).isEqualTo(single.end(g));
-                    }
+                    assertSingleValueIdentity(f, pat, flags, in, false);
                 }
+            }
+        }
+    }
+
+    /**
+     * The multi-valued compile of {@code pat} finds {@code in} exactly when
+     * the plain compile does and every group's start/end equal the plain
+     * report; with {@code lastPairs}, each span list's last pair is that
+     * report too.
+     */
+    private static void assertSingleValueIdentity(RegexEngineFactory f, String pat, int flags, String in,
+        boolean lastPairs) {
+        PatternMatcher single = io.github.jemmix.tdfa.re2j.Pattern.compile(pat, flags, f).matcher(in);
+        PatternMatcher multi = m(f, pat, flags, in);
+        boolean fs = single.find();
+        boolean fm = multi.find();
+        assertThat(fm).as("find parity <%s> <%s>", pat, in).isEqualTo(fs);
+        if (!fm) {
+            return;
+        }
+        for (int g = 0; g <= multi.groupCount(); g++) {
+            assertThat(multi.start(g)).as("start <%s> <%s> g%d", pat, in, g).isEqualTo(single.start(g));
+            assertThat(multi.end(g)).as("end <%s> <%s> g%d", pat, in, g).isEqualTo(single.end(g));
+            if (!lastPairs) {
+                continue;
+            }
+            int[] sp = multi.groupSpans(g);
+            assertThat(sp.length).as("span pairs <%s> <%s> g%d", pat, in, g).isGreaterThanOrEqualTo(2);
+            if (g > 0 && !(sp.length == 2 && sp[0] == -1)) {
+                assertThat(sp[sp.length - 2]).as("last open <%s> <%s> g%d", pat, in, g).isEqualTo(single.start(g));
+                assertThat(sp[sp.length - 1]).as("last close <%s> <%s> g%d", pat, in, g).isEqualTo(single.end(g));
             }
         }
     }
@@ -168,22 +165,22 @@ class MultiValuedTagsTest {
      * family through the parity corpus (MultiValuedParityTest).
      */
     @ParameterizedTest
-    @MethodSource("engines")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void zeroWidthFinalIterationKeepsItsCloseAppend(RegexEngineFactory f) {
         // the soak's minimized shape: iteration 1 consumes b, iteration 2
         // matches \B zero-width at 1
-        assertThat(spans(f, "(\\B|b){2,}?c", "bc", 1)).containsExactly(0, 1, 1, 1);
-        assertThat(spans(f, "(\\B|b){2,}c", "bc", 1)).containsExactly(0, 1, 1, 1);
+        spansAre(f, "(\\B|b){2,}?c", "bc", 1, 0, 0, 1, 1, 1);
+        spansAre(f, "(\\B|b){2,}c", "bc", 1, 0, 0, 1, 1, 1);
         // branch order swapped and a bounded max — same final-iteration shape
-        assertThat(spans(f, "(b|\\B){2,}?c", "bc", 1)).containsExactly(0, 1, 1, 1);
-        assertThat(spans(f, "(\\B|b){2,3}?c", "bc", 1)).containsExactly(0, 1, 1, 1);
+        spansAre(f, "(b|\\B){2,}?c", "bc", 1, 0, 0, 1, 1, 1);
+        spansAre(f, "(\\B|b){2,3}?c", "bc", 1, 0, 0, 1, 1, 1);
         // the fuzzer's own shrink of the finding: an empty-body group
         // counted twice — both zero-width iterations participate
-        assertThat(spans(f, ".+(){2}c", "xyc", 1)).containsExactly(2, 2, 2, 2);
+        spansAre(f, ".+(){2}c", "xyc", 1, 0, 2, 2, 2, 2);
     }
 
     @ParameterizedTest
-    @MethodSource("engines")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void wholeMatchAndIterationReuseTheCarrier(RegexEngineFactory f) {
         // matches() (whole-input walk) produces spans too, and consecutive
         // find() iterations on ONE matcher keep the pooled tree correct
@@ -246,5 +243,10 @@ class MultiValuedTagsTest {
         PatternMatcher mm = m(f, pat, flags, in);
         assertThat(mm.find()).as("match <%s> on <%s>", pat, in).isTrue();
         return mm.groupSpans(group);
+    }
+
+    private static void spansAre(RegexEngineFactory f, String pat, CharSequence in, int group, int flags, int... want) {
+        assertThat(spans(f, pat, in, group, flags)).as("spans of group %d <%s> on <%s>", group, pat, in)
+            .containsExactly(want);
     }
 }

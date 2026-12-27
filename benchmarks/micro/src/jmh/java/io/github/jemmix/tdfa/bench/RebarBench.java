@@ -28,6 +28,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
 
 /**
  * rebar-corpus 5-engine benchmark (plain main, QuickBench convention — not JMH).
@@ -94,15 +95,21 @@ public final class RebarBench {
         int groupCount();
     }
 
-    interface Engine {
-        String name();
+    /** One compile signature and one matcher view — the five engines are
+     *  three lambdas each (name, compile, matcher). */
+    interface Compile {
 
         Object compile(String regex, boolean ci, boolean uni) throws Exception;
+    }
+
+    interface MatcherOf {
 
         M matcher(Object pattern, CharSequence cs);
     }
 
-    /** java.util.regex / re2j / our re2j-compat Matcher share the exact shape. */
+    record Engine(String name, Compile compile, MatcherOf matcher) {
+    }
+
     private static final class ReflectFreeAdapter implements M {
         // built per-call via lambdas below; no reflection, direct calls
         private final Consumer<CharSequence> reset;
@@ -151,45 +158,22 @@ public final class RebarBench {
         }
     }
 
-    static final Engine JUR = new Engine() {
-        @Override
-        public String name() {
-            return "jur";
-        }
+    static final Engine JUR = new Engine("jur", (regex, ci, uni) -> {
+        int f = (ci ? java.util.regex.Pattern.CASE_INSENSITIVE : 0)
+            | (uni ? java.util.regex.Pattern.UNICODE_CHARACTER_CLASS : 0);
+        return java.util.regex.Pattern.compile(regex, f);
+    }, (p, cs) -> {
+        java.util.regex.Matcher m = ((java.util.regex.Pattern) p).matcher(cs);
+        return new ReflectFreeAdapter(m::reset, m::find, m::start, m::end, m::start, m::groupCount);
+    });
 
-        @Override
-        public Object compile(String regex, boolean ci, boolean uni) {
-            int f = (ci ? java.util.regex.Pattern.CASE_INSENSITIVE : 0)
-                | (uni ? java.util.regex.Pattern.UNICODE_CHARACTER_CLASS : 0);
-            return java.util.regex.Pattern.compile(regex, f);
-        }
-
-        @Override
-        public M matcher(Object p, CharSequence cs) {
-            java.util.regex.Matcher m = ((java.util.regex.Pattern) p).matcher(cs);
-            return new ReflectFreeAdapter(m::reset, m::find, m::start, m::end, m::start, m::groupCount);
-        }
-    };
-
-    static final Engine RE2J = new Engine() {
-        @Override
-        public String name() {
-            return "re2j";
-        }
-
-        @Override
-        public Object compile(String regex, boolean ci, boolean uni) {
-            return com.google.re2j.Pattern.compile(regex, ci ? com.google.re2j.Pattern.CASE_INSENSITIVE : 0);
-        }
-
-        @Override
-        public M matcher(Object p, CharSequence cs) {
+    static final Engine RE2J = new Engine("re2j",
+        (regex, ci, uni) -> com.google.re2j.Pattern.compile(regex, ci ? com.google.re2j.Pattern.CASE_INSENSITIVE : 0),
+        (p, cs) -> {
             com.google.re2j.Matcher m = ((com.google.re2j.Pattern) p).matcher(cs);
             return new ReflectFreeAdapter(m::reset, m::find, m::start, m::end, m::start, m::groupCount);
-        }
-    };
+        });
 
-    /** reggie: stateless-per-call API — emulate java.util.regex cursor semantics. */
     static final class ReggieM implements M {
         private final ReggieMatcher rm;
         private String s = "";
@@ -243,47 +227,24 @@ public final class RebarBench {
         }
     }
 
-    static final Engine REGGIE = new Engine() {
-        @Override
-        public String name() {
-            return "reggie";
-        }
-
-        @Override
-        public Object compile(String regex, boolean ci, boolean uni) {
-            return Reggie.compile(regex, ci ? ReggieFlags.CASE_INSENSITIVE : 0);
-        }
-
-        @Override
-        public M matcher(Object p, CharSequence cs) {
+    static final Engine REGGIE = new Engine("reggie",
+        (regex, ci, uni) -> Reggie.compile(regex, ci ? ReggieFlags.CASE_INSENSITIVE : 0), (p, cs) -> {
             ReggieM m = new ReggieM((ReggieMatcher) p);
             m.reset(cs);
             return m;
-        }
-    };
+        });
 
     static final Engine[] ENGINES = {JUR, RE2J, REGGIE, tdfa(TdfaRunner::new, "vm"), tdfa(null, "asm")};
 
     static Engine tdfa(RegexEngineFactory factory, String name) {
-        return new Engine() {
-            @Override
-            public String name() {
-                return name;
-            }
-
-            @Override
-            public Object compile(String regex, boolean ci, boolean uni) {
-                int f = (ci ? io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE : 0)
-                    | (uni ? io.github.jemmix.tdfa.Pattern.UNICODE_CHARACTER_CLASS : 0);
-                return io.github.jemmix.tdfa.Pattern.compile(regex, f, factory);
-            }
-
-            @Override
-            public M matcher(Object p, CharSequence cs) {
-                io.github.jemmix.tdfa.core.engine.Matcher m = ((io.github.jemmix.tdfa.Pattern) p).matcher(cs);
-                return new ReflectFreeAdapter(m::reset, m::find, m::start, m::end, m::start, m::groupCount);
-            }
-        };
+        return new Engine(name, (regex, ci, uni) -> {
+            int f = (ci ? io.github.jemmix.tdfa.Pattern.CASE_INSENSITIVE : 0)
+                | (uni ? io.github.jemmix.tdfa.Pattern.UNICODE_CHARACTER_CLASS : 0);
+            return io.github.jemmix.tdfa.Pattern.compile(regex, f, factory);
+        }, (p, cs) -> {
+            io.github.jemmix.tdfa.core.engine.Matcher m = ((io.github.jemmix.tdfa.Pattern) p).matcher(cs);
+            return new ReflectFreeAdapter(m::reset, m::find, m::start, m::end, m::start, m::groupCount);
+        });
     }
 
     static long runModel(String model, M m, String hs) {
@@ -679,7 +640,7 @@ public final class RebarBench {
                 final boolean ci = s.caseInsensitive(), uni = s.unicode();
                 long t0 = System.nanoTime();
                 try {
-                    Object p = withTimeout(mode.compileBudgetMs(), () -> eng.compile(regex, ci, uni));
+                    Object p = withTimeout(mode.compileBudgetMs(), () -> eng.compile().compile(regex, ci, uni));
                     cells[e].pattern = p;
                     cells[e].compileMs = (System.nanoTime() - t0) / 1_000_000;
                 } catch (TimeoutException te) {
@@ -696,7 +657,7 @@ public final class RebarBench {
                     continue;
                 }
                 try {
-                    M m = ENGINES[e].matcher(cells[e].pattern, hs);
+                    M m = ENGINES[e].matcher().matcher(cells[e].pattern, hs);
                     for (int w = 0; w < mode.warmups(); w++) {
                         cells[e].count = runModel(s.model(), m, hs);
                     }
@@ -734,7 +695,7 @@ public final class RebarBench {
                         continue;
                     }
                     try {
-                        M m = ENGINES[e].matcher(cells[e].pattern, hs);
+                        M m = ENGINES[e].matcher().matcher(cells[e].pattern, hs);
                         long t0 = System.nanoTime();
                         runModel(s.model(), m, hs);
                         long ns = System.nanoTime() - t0;

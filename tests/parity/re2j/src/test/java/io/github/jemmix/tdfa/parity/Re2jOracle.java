@@ -73,29 +73,17 @@ public final class Re2jOracle {
     // ---- re2j helpers (no engine parameter — upstream oracle) ----
 
     public static int[] re2jFind(String pattern, String input) {
-        com.google.re2j.Matcher m = com.google.re2j.Pattern.compile(pattern).matcher(input);
-        if (!m.find()) {
-            return null;
-        }
-        int gc = m.groupCount();
-        int[] out = new int[2 + 2 * gc];
-        out[0] = m.start();
-        out[1] = m.end();
-        for (int g = 1; g <= gc; g++) {
-            try {
-                out[2 * g] = m.start(g);
-                out[2 * g + 1] = m.end(g);
-            } catch (IllegalStateException e) {
-                out[2 * g] = -1;
-                out[2 * g + 1] = -1;
-            }
-        }
-        return out;
+        return re2jSpans(com.google.re2j.Pattern.compile(pattern).matcher(input));
     }
 
     public static int[] re2jFindPosix(String pattern, String input) {
-        com.google.re2j.Matcher m =
-            com.google.re2j.Pattern.compile(pattern, com.google.re2j.Pattern.LONGEST_MATCH).matcher(input);
+        return re2jSpans(
+            com.google.re2j.Pattern.compile(pattern, com.google.re2j.Pattern.LONGEST_MATCH).matcher(input));
+    }
+
+    /** The first match's spans with every group clause, {@code -1} for a group re2j
+     *  reports as unmatched, {@code null} for no match. */
+    private static int[] re2jSpans(com.google.re2j.Matcher m) {
         if (!m.find()) {
             return null;
         }
@@ -159,25 +147,8 @@ public final class Re2jOracle {
     }
 
     public static int[] tdfaFindPosix(String pattern, String input, RegexEngineFactory factory) {
-        Matcher m = io.github.jemmix.tdfa.re2j.Pattern
-            .compile(pattern, io.github.jemmix.tdfa.re2j.Pattern.LONGEST_MATCH, factory, UNICODE).matcher(input);
-        if (!m.find()) {
-            return null;
-        }
-        int gc = m.groupCount();
-        int[] out = new int[2 + 2 * gc];
-        out[0] = m.start();
-        out[1] = m.end();
-        for (int g = 1; g <= gc; g++) {
-            try {
-                out[2 * g] = m.start(g);
-                out[2 * g + 1] = m.end(g);
-            } catch (IllegalStateException e) {
-                out[2 * g] = -1;
-                out[2 * g + 1] = -1;
-            }
-        }
-        return out;
+        return tdfaSpans(io.github.jemmix.tdfa.re2j.Pattern
+            .compile(pattern, io.github.jemmix.tdfa.re2j.Pattern.LONGEST_MATCH, factory, UNICODE).matcher(input));
     }
 
     public static List<String> tdfaFindAll(String pattern, String input, RegexEngineFactory factory) {

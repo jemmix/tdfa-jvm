@@ -35,6 +35,12 @@ class MapCycleRejectionTest {
         assertThat(m.groups()).as("groups on <%s>", input).isEqualTo(expected);
     }
 
+    /** Both modes (Perl and POSIX leftmost-longest) report the same group offsets here. */
+    private static void assertBothModes(String pattern, String input, int[] expected) {
+        assertGroups(PERL, pattern, input, expected);
+        assertGroups(POSIX, pattern, input, expected);
+    }
+
     /**
      * The shrunk rejection repro. POSIX determinization hits the cyclic
      * register bijection (one {@code [map] rejected} event, 14 states) and
@@ -87,8 +93,7 @@ class MapCycleRejectionTest {
         }
 
         String p2 = "((((?:a)*cbc|.))+)(c)((c)*)";
-        assertGroups(PERL, p2, "cbcc", new int[]{0, 4, 0, 3, 0, 3, 0, 3, 3, 4, 4, 4, -1, -1});
-        assertGroups(POSIX, p2, "cbcc", new int[]{0, 4, 0, 3, 0, 3, 0, 3, 3, 4, 4, 4, -1, -1});
+        assertBothModes(p2, "cbcc", new int[]{0, 4, 0, 3, 0, 3, 0, 3, 3, 4, 4, 4, -1, -1});
 
         String p3 = "(((?:(?:\\wb|\\d)|\\s)|(b(?:\\d)?)*)((bb|[ab])|(\\s|(?:\\d){2,4}))(a[ab]|\\w))";
         int[] p3Expected = {0, 4, 0, 4, 0, 2, -1, -1, 2, 3, 2, 3, -1, -1, 3, 4};
@@ -109,8 +114,7 @@ class MapCycleRejectionTest {
             + "(((\\s|\\d)\\w[ab]|(bc)+)|((a)+){0,2}\\d.b))a";
         int[] p4Expected =
             {0, 4, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 3, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-        assertGroups(PERL, p4, "aaba", p4Expected);
-        assertGroups(POSIX, p4, "aaba", p4Expected);
+        assertBothModes(p4, "aaba", p4Expected);
 
         String p5 = "(c.|(?:((c|c)){1,3})?)c((c\\d)?|(cc|([ab])+))(((\\w|c))+){1,3}(?:c)?";
         assertGroups(PERL, p5, "ccca",

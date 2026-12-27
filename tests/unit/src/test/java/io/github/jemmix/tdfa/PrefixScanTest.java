@@ -40,8 +40,7 @@ class PrefixScanTest {
     }
 
     private static Tdfa tdfa(String pattern) {
-        Tnfa nfa = Tnfa.compile(pattern, false, false, UnicodeProviders.get());
-        return Determinizer.compile(nfa, false);
+        return Determinizer.compile(Tnfa.compile(pattern, false, false, UnicodeProviders.get()), false);
     }
 
     /** The chain's case-stable needle run and its offset from match start. */
@@ -91,7 +90,7 @@ class PrefixScanTest {
     /** Whole-regex literals keep their own (indexOf, no-walk) path. */
     @Test
     void literalNeedleTakesPriorityOverPrefix() {
-        RegexEngine vm = new TdfaRunner(tdfa("ip="));
+        RegexEngine vm = OracleKit.vm(tdfa("ip="));
         TdfaRunner.traceSnapshot();
         assertThat(vm.find("xx ip= yy")).isTrue();
         List<TdfaRunner.Strategy> t = TdfaRunner.traceSnapshot();
@@ -105,8 +104,8 @@ class PrefixScanTest {
         // — the VM loop's walk evaluates the gate)
         for (String pat : new String[]{"ip=(\\d+\\.\\d+\\.\\d+\\.\\d+)", "user_id=(\\d+).*?status=(\\d+)",
             "path=(/[a-z0-9/]+)", "(?i)ERROR: code=\\d+", "(?i)user_id=\\d+", "\\berror\\b", "ab\\b!"}) {
-            RegexEngine vm = new TdfaRunner(tdfa(pat));
-            RegexEngine asm = TdfaAsmBackend.generate(tdfa(pat));
+            RegexEngine vm = OracleKit.vm(tdfa(pat));
+            RegexEngine asm = OracleKit.asm(tdfa(pat));
             for (String in : new String[]{"no queries in this line at all",
                 "connecting from ip=192.168.1.77 port 443 ok",
                 "user_id=42 and then user_id=7 status=500 while ip=10.0.0.1 path=/a/b status=200",
@@ -120,31 +119,21 @@ class PrefixScanTest {
                 "ERROR: code=42 and error: code=7 tail", "error: nope ERROR: code=9 USER_ID=3",
                 "user_id=9 USER_ID=8 user_id=7", "errors error errorist error xerror", "ab! xab! ab! ab",
                 "Error: CODE=1 error: code=2 ERROR: CODE=3"}) {
-                // boolean find()
-                TdfaRunner.traceSnapshot();
-                boolean f1 = vm.find(in);
-                List<TdfaRunner.Strategy> t1 = TdfaRunner.traceSnapshot();
-                boolean f2 = asm.find(in);
-                List<TdfaRunner.Strategy> t2 = TdfaRunner.traceSnapshot();
-                assertThat(f2).as("%s / %s: find", pat, in).isEqualTo(f1);
-                assertThat(t2).as("%s / %s: find trace (vm=%s)", pat, in, t1).isEqualTo(t1);
+                List<TdfaRunner.Strategy> t1 =
+                    OracleKit.tracedEqual("find", pat + " / " + in, () -> vm.find(in), () -> asm.find(in));
                 // PREFIX serves every find unless the one exact walk from 0
                 // already answered (non-fastPath shapes with a match at 0)
                 if (!t1.equals(List.of(TdfaRunner.Strategy.EXACT_FROM))) {
                     assertThat(t1).as("%s / %s: PREFIX used", pat, in).contains(TdfaRunner.Strategy.PREFIX);
                 }
                 // extract via match()
-                TdfaRunner.traceSnapshot();
                 MatchResult m1 = vm.match(in, 0, new MatchScratch());
-                t1 = TdfaRunner.traceSnapshot();
-                MatchResult m2 = asm.match(in, 0, new MatchScratch());
-                t2 = TdfaRunner.traceSnapshot();
-                assertSame(m1, m2, pat + " / " + in);
-                assertThat(t2).as("%s / %s: extract trace (vm=%s)", pat, in, t1).isEqualTo(t1);
+                List<TdfaRunner.Strategy> x1 = OracleKit.tracedSame("extract", pat + " / " + in,
+                    () -> vm.match(in, 0, new MatchScratch()), () -> asm.match(in, 0, new MatchScratch()));
                 // PREFIX serves every extract whose match does not start at 0
                 // (a match at `from` is answered by EXACT_FROM alone).
                 if (m1 == null || m1.start(0) != 0) {
-                    assertThat(t1).as("%s / %s: PREFIX used", pat, in).contains(TdfaRunner.Strategy.PREFIX);
+                    assertThat(x1).as("%s / %s: PREFIX used", pat, in).contains(TdfaRunner.Strategy.PREFIX);
                 }
             }
         }
@@ -241,15 +230,5 @@ class PrefixScanTest {
 
     private static boolean asmFind(String pat, String in) {
         return Pattern.compile(pat).matcher(in).find();
-    }
-
-    private static void assertSame(MatchResult a, MatchResult b, String ctx) {
-        if (a == null) {
-            assertThat(b).as("%s: extract null", ctx).isNull();
-        } else {
-            assertThat(b).as("%s: extract non-null", ctx).isNotNull();
-            assertThat(b.start(0)).isEqualTo(a.start(0));
-            assertThat(b.end(0)).isEqualTo(a.end(0));
-        }
     }
 }

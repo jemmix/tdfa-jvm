@@ -3,7 +3,6 @@ package io.github.jemmix.tdfa.parity;
 import io.github.jemmix.tdfa.core.compile.CompileOptions;
 import io.github.jemmix.tdfa.core.compile.PatternMatcher;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
-import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.tnfa.Semantics;
 
 import java.util.ArrayList;
@@ -49,14 +48,10 @@ public final class JurOracle {
     private JurOracle() {
     }
 
-    /**
-     * Engine compositions for parameterized tests — same composition as
-     * {@link Re2jOracle#engineFactories()}: {@code null} = default
-     * per-pattern generation (ASM); {@code TdfaRunner::new} = the
-     * interpreter via the generic shell.
-     */
+    /** Engine compositions for parameterized tests — the same two tiers as
+     *  {@link Re2jOracle#engineFactories()} (ASM and the VM interpreter). */
     public static Stream<RegexEngineFactory> engineFactories() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
+        return Re2jOracle.engineFactories();
     }
 
     // ---- the bit<->JDK-flag translation ----
@@ -102,8 +97,7 @@ public final class JurOracle {
     }
 
     public static int[] jurFind(String pattern, String input, int flags) {
-        Matcher m = java.util.regex.Pattern.compile(pattern, jdkFlags(flags)).matcher(input);
-        return m.find() ? spans(m) : null;
+        return spans(java.util.regex.Pattern.compile(pattern, jdkFlags(flags)).matcher(input));
     }
 
     public static List<String> jurFindAll(String pattern, String input) {
@@ -121,6 +115,9 @@ public final class JurOracle {
 
     /** Match spans with every group clause — the JDK reports unmatched groups as -1. */
     private static int[] spans(Matcher m) {
+        if (!m.find()) {
+            return null;
+        }
         int gc = m.groupCount();
         int[] out = new int[2 + 2 * gc];
         out[0] = m.start();
@@ -139,19 +136,7 @@ public final class JurOracle {
     }
 
     public static int[] tdfaFind(String pattern, String input, int flags, RegexEngineFactory factory) {
-        PatternMatcher m = io.github.jemmix.tdfa.Pattern.compile(pattern, flags, factory).matcher(input);
-        if (!m.find()) {
-            return null;
-        }
-        int gc = m.groupCount();
-        int[] out = new int[2 + 2 * gc];
-        out[0] = m.start();
-        out[1] = m.end();
-        for (int g = 1; g <= gc; g++) {
-            out[2 * g] = m.start(g);
-            out[2 * g + 1] = m.end(g);
-        }
-        return out;
+        return tdfaSpans(io.github.jemmix.tdfa.Pattern.compile(pattern, flags, factory).matcher(input));
     }
 
     public static List<String> tdfaFindAll(String pattern, String input, RegexEngineFactory factory) {
@@ -261,16 +246,18 @@ public final class JurOracle {
      */
     public static void assertSemanticsSameFind(String pattern, String input, Semantics semantics,
         int semanticsJdkFlags) {
-        Matcher jdk = java.util.regex.Pattern.compile(pattern, semanticsJdkFlags).matcher(input);
-        int[] expected = jdk.find() ? spans(jdk) : null;
+        int[] expected = spans(java.util.regex.Pattern.compile(pattern, semanticsJdkFlags).matcher(input));
         PatternMatcher m =
             io.github.jemmix.tdfa.Pattern.compile(pattern, CompileOptions.of().semantics(semantics)).matcher(input);
-        int[] actual = m.find() ? tdfaSpans(m) : null;
+        int[] actual = tdfaSpans(m);
         assertThat(actual).as("jur-semantics pattern=\"%s\" input=\"%s\" %s", pattern, input, semantics)
             .isEqualTo(expected);
     }
 
     private static int[] tdfaSpans(PatternMatcher m) {
+        if (!m.find()) {
+            return null;
+        }
         int gc = m.groupCount();
         int[] out = new int[2 + 2 * gc];
         out[0] = m.start();
