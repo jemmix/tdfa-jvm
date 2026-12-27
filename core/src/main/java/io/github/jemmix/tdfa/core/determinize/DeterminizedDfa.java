@@ -58,33 +58,22 @@ final class DeterminizedDfa {
      */
     final boolean pikeCutMatters;
     /**
-     * E7: accepting states marked cut-reject — their accept configs carry a
-     * cutReject fork's EXIT bit (the {@code \X} cluster's exits). The
-     * materializer sets stateMeta bit 17 on these; the runner's region walk
-     * rejects such accepts at a region-end cut when the cluster continues
-     * into the cut code point (java's XGrapheme fail-whole).
+     * E7/E9: [state] → the cut-reject marks, as the stateMeta bits the
+     * materializer ORs in: bit 17 = an accepting state whose accept configs
+     * carry a cutReject fork's EXIT bit (the {@code \X} cluster's exits —
+     * the runner rejects such an accept at a region-end cut when the cluster
+     * continues into the cut code point); bit 18 = CONSUMED configs of a
+     * cutReject fork, the atom's post-entry states (the flag probes silence
+     * their end reads — java's {@code \X} is one node whose scan is capped
+     * at the region end); bit 19 = CONSUMED with no entry exemption (a
+     * loop's next-iteration entry does not suppress it, so the {@code \X+}
+     * give-back states stay checked — the E7 boundary check requires it
+     * beside the accept mark to pin itself to the atom's exit).
      */
-    final BitSet cutRejectAccept;
-    /**
-     * E9: states with CONSUMED configs of a cutReject fork (a {@code \X}
-     * cluster's BODY bits outside the fork's entry zone) — the atom's
-     * post-entry states. The materializer sets stateMeta bit 18; the flag
-     * probes silence their end reads (java's {@code \X} is one node whose
-     * scan is capped at the region end — it does not probe past it the way
-     * a real loop like {@code a*} does; see the runner's readsPastEnd).
-     */
-    final BitSet cutRejectInternal;
-    /**
-     * E7: states with CONSUMED cut-fork code points — WITHOUT bit 18's
-     * entry exemption (a loop's next-iteration entry does not suppress
-     * it, so the {@code \X+} give-back states stay checked). The
-     * materializer sets stateMeta bit 19; the E7 boundary check requires
-     * it beside the accept mark (bit 17) to pin itself to the atom's
-     * exit — bit 17 alone also fires on downstream accepts (the fork's
-     * exit bit rides the continuation), whose positions are the
-     * pattern's END, not the atom's exit.
-     */
-    final BitSet cutRejectConsumed;
+    final int[] cutRejectMarks;
+    /** Whether any state carries bit 18: the E9 per-entry silencing
+     *  tables are allocated iff it does. */
+    final boolean anyCutRejectInternal;
     /**
      * Size of the register universe at the end of determinization (the
      * global nextReg counter); the register optimization's initial count.
@@ -120,9 +109,9 @@ final class DeterminizedDfa {
     final boolean wholeSideComplete;
 
     DeterminizedDfa(int stateCount, List<DfaStateBuilder> builders, BitSet accept, int[] entryMask, int[] acceptMask,
-        int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, BitSet cutRejectAccept,
-        BitSet cutRejectInternal, BitSet cutRejectConsumed, int registerCount, boolean wholeSideComplete,
-        int[] gateSeeds, int[] gateRows, int[] gateRowOff, int[] gateRowCount, byte[] gateDone) {
+        int[] stopOnAcceptMask, int posFlagCells, boolean pikeCutMatters, int[] cutRejectMarks,
+        boolean anyCutRejectInternal, int registerCount, boolean wholeSideComplete, int[] gateSeeds, int[] gateRows,
+        int[] gateRowOff, int[] gateRowCount, byte[] gateDone) {
         this.stateCount = stateCount;
         this.builders = builders;
         this.accept = accept;
@@ -131,9 +120,8 @@ final class DeterminizedDfa {
         this.stopOnAcceptMask = stopOnAcceptMask;
         this.posFlagCells = posFlagCells;
         this.pikeCutMatters = pikeCutMatters;
-        this.cutRejectAccept = cutRejectAccept;
-        this.cutRejectInternal = cutRejectInternal;
-        this.cutRejectConsumed = cutRejectConsumed;
+        this.cutRejectMarks = cutRejectMarks;
+        this.anyCutRejectInternal = anyCutRejectInternal;
         this.registerCount = registerCount;
         this.wholeSideComplete = wholeSideComplete;
         this.gateSeeds = gateSeeds;

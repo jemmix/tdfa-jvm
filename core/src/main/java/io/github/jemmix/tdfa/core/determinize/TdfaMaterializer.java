@@ -414,12 +414,7 @@ final class TdfaMaterializer {
         }
 
         // Second pass: allocate flat arrays and populate.
-        FlatDfa flat = new FlatDfa(n, totalRanges, totalWholeRanges, totalOpsSlots, det, nfa.tagCount, finalRegBase,
-            det.cutRejectInternal != null && !det.cutRejectInternal.isEmpty());
-        flat.gateRows = det.gateRows;
-        flat.gateRowOff = det.gateRowOff;
-        flat.gateRowCount = det.gateRowCount;
-        flat.gateDone = det.gateDone;
+        FlatDfa flat = new FlatDfa(n, totalRanges, totalWholeRanges, totalOpsSlots, det, nfa.tagCount, finalRegBase);
         int opsHead = 1; // next free slot in ops (slot 0 reserved)
         int rangesHead = 0; // next free slot in ranges (in units of 5 ints)
         int wholeHead = 0; // next free slot in wholeRanges (in units of 5 ints)
@@ -436,22 +431,10 @@ final class TdfaMaterializer {
                 flat.ranges[o] = r.lo;
                 flat.ranges[o + 1] = r.hi;
                 flat.ranges[o + 2] = r.target;
-                int opsOff;
-                if (r.ops == null || r.ops.length == 0) {
-                    opsOff = 0; // shared "empty" sentinel at ops[0]
-                } else {
+                int opsOff = 0; // shared "empty" sentinel at ops[0]
+                if (r.ops != null && r.ops.length > 0) {
                     opsOff = opsHead;
-                    for (int j = 0; j < r.ops.length; j += 3) {
-                        flat.ops[opsHead] = r.ops[j];
-                        flat.ops[opsHead + 1] = r.ops[j + 1];
-                        flat.ops[opsHead + 2] = r.ops[j + 2];
-                        flat.globalMaxReg = Math.max(flat.globalMaxReg, r.ops[j + 1] + 1);
-                        if (r.ops[j] == OP_COPY || r.ops[j] == OP_APPEND_POS) {
-                            flat.globalMaxReg = Math.max(flat.globalMaxReg, r.ops[j + 2] + 1);
-                        }
-                        opsHead += 3;
-                    }
-                    flat.ops[opsHead++] = OP_END;
+                    opsHead = flat.appendOps(r.ops, opsOff);
                 }
                 flat.ranges[o + 3] = opsOff;
                 flat.ranges[o + 4] = r.requiredMask;
@@ -474,22 +457,10 @@ final class TdfaMaterializer {
                     flat.wholeRanges[o] = r.lo;
                     flat.wholeRanges[o + 1] = r.hi;
                     flat.wholeRanges[o + 2] = r.target;
-                    int wholeOpsOff;
-                    if (r.ops == null || r.ops.length == 0) {
-                        wholeOpsOff = 0;
-                    } else {
+                    int wholeOpsOff = 0;
+                    if (r.ops != null && r.ops.length > 0) {
                         wholeOpsOff = opsHead;
-                        for (int j = 0; j < r.ops.length; j += 3) {
-                            flat.ops[opsHead] = r.ops[j];
-                            flat.ops[opsHead + 1] = r.ops[j + 1];
-                            flat.ops[opsHead + 2] = r.ops[j + 2];
-                            flat.globalMaxReg = Math.max(flat.globalMaxReg, r.ops[j + 1] + 1);
-                            if (r.ops[j] == OP_COPY || r.ops[j] == OP_APPEND_POS) {
-                                flat.globalMaxReg = Math.max(flat.globalMaxReg, r.ops[j + 2] + 1);
-                            }
-                            opsHead += 3;
-                        }
-                        flat.ops[opsHead++] = OP_END;
+                        opsHead = flat.appendOps(r.ops, wholeOpsOff);
                     }
                     flat.wholeRanges[o + 3] = wholeOpsOff;
                     flat.wholeRanges[o + 4] = r.requiredMask;
@@ -502,18 +473,7 @@ final class TdfaMaterializer {
             int finalOpsOff = 0;
             if (sb.finalOpsArr != null && sb.finalOpsArr.length > 0) {
                 finalOpsOff = opsHead;
-                int[] f = sb.finalOpsArr;
-                for (int j = 0; j < f.length; j += 3) {
-                    flat.ops[opsHead] = f[j];
-                    flat.ops[opsHead + 1] = f[j + 1];
-                    flat.ops[opsHead + 2] = f[j + 2];
-                    flat.globalMaxReg = Math.max(flat.globalMaxReg, f[j + 1] + 1);
-                    if (f[j] == OP_COPY || f[j] == OP_APPEND_POS) {
-                        flat.globalMaxReg = Math.max(flat.globalMaxReg, f[j + 2] + 1);
-                    }
-                    opsHead += 3;
-                }
-                flat.ops[opsHead++] = OP_END;
+                opsHead = flat.appendOps(sb.finalOpsArr, finalOpsOff);
             }
             boolean isAccept = det.accept.get(s);
             flat.base[s] = rangeBase;
@@ -542,10 +502,7 @@ final class TdfaMaterializer {
             if (det.gateSeeds != null && det.gateSeeds[s] >= 0) {
                 gateBits = (1 << 20) | ((det.gateSeeds[s] & 0x7FF) << 21);
             }
-            flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0)
-                | (det.cutRejectAccept != null && det.cutRejectAccept.get(s) ? (1 << 17) : 0)
-                | (det.cutRejectInternal != null && det.cutRejectInternal.get(s) ? (1 << 18) : 0)
-                | (det.cutRejectConsumed != null && det.cutRejectConsumed.get(s) ? (1 << 19) : 0) | gateBits;
+            flat.meta[s] = ((k & 0xFFFF) << 1) | (isAccept ? 1 : 0) | det.cutRejectMarks[s] | gateBits;
             flat.finalOpsOff[s] = finalOpsOff;
             if (sb.finalOpsVariants != null && isAccept) {
                 finalVariantState[s] = true;
@@ -555,20 +512,10 @@ final class TdfaMaterializer {
                 int[] variantOff = new int[sb.finalOpsVariants.length];
                 for (int v = 0; v < variantOff.length; v++) {
                     int[] f = sb.finalOpsVariants[v];
-                    variantOff[v] = 0; // empty ops: accept fires, no ops
+                    // 0 = empty ops: accept fires, no ops
                     if (f != null && f.length > 0) {
                         variantOff[v] = opsHead;
-                        for (int j = 0; j < f.length; j += 3) {
-                            flat.ops[opsHead] = f[j];
-                            flat.ops[opsHead + 1] = f[j + 1];
-                            flat.ops[opsHead + 2] = f[j + 2];
-                            flat.globalMaxReg = Math.max(flat.globalMaxReg, f[j + 1] + 1);
-                            if (f[j] == OP_COPY || f[j] == OP_APPEND_POS) {
-                                flat.globalMaxReg = Math.max(flat.globalMaxReg, f[j + 2] + 1);
-                            }
-                            opsHead += 3;
-                        }
-                        flat.ops[opsHead++] = OP_END;
+                        opsHead = flat.appendOps(f, variantOff[v]);
                     }
                 }
                 for (int M = 0; M < flat.posFlagCells; M++) {
@@ -660,10 +607,7 @@ final class TdfaMaterializer {
         if (minimizeEnabled && n > 1 && n <= minimizeMaxStates) {
             int[] partition;
             try {
-                DfaMinimizer m = new DfaMinimizer(n, flat.meta, flat.base, flat.finalOpsOff, flat.ranges, flat.ops,
-                    flat.entryMask, flat.acceptMask, flat.stopOnAcceptMask, flat.finalOpsByMask, flat.finalGateByMask,
-                    flat.wholeBase, flat.wholeCount, flat.wholeRanges, flat.rangeSil, flat.wholeRangeSil, longest,
-                    flat.posFlagCells, meter);
+                DfaMinimizer m = new DfaMinimizer(flat, longest, meter);
                 partition = m.computePartition();
             } catch (PatternTooLargeException overBudget) {
                 obs.note("minimize", "skipped (compute budget)");
@@ -752,26 +696,16 @@ final class TdfaMaterializer {
             minFinalOpsOff[g] = flat.finalOpsOff[r];
             minEntryMask[g] = flat.entryMask[r];
             minAcceptMask[g] = flat.acceptMask[r];
-            if (minStopMask != null) {
-                System.arraycopy(flat.stopOnAcceptMask, r * cells, minStopMask, g * cells, cells);
-            }
-            if (minFinalOpsByMask != null) {
-                System.arraycopy(flat.finalOpsByMask, r * cells, minFinalOpsByMask, g * cells, cells);
-            }
-            if (minFinalGateByMask != null) {
-                System.arraycopy(flat.finalGateByMask, r * cells, minFinalGateByMask, g * cells, cells);
-            }
+            copyRow(flat.stopOnAcceptMask, r, minStopMask, g, cells);
+            copyRow(flat.finalOpsByMask, r, minFinalOpsByMask, g, cells);
+            copyRow(flat.finalGateByMask, r, minFinalGateByMask, g, cells);
             int base = flat.base[r];
             int count = rangeCount(flat.meta[r]);
             for (int i = 0; i < count; i++) {
                 int o = (base + i) * 5;
                 int no = minRangesHead * 5;
-                minRanges[no] = flat.ranges[o];
-                minRanges[no + 1] = flat.ranges[o + 1];
-                int t = flat.ranges[o + 2];
-                minRanges[no + 2] = (t == -1) ? -1 : partition[t];
-                minRanges[no + 3] = flat.ranges[o + 3];
-                minRanges[no + 4] = flat.ranges[o + 4];
+                System.arraycopy(flat.ranges, o, minRanges, no, 5);
+                remapTarget(minRanges, no + 2, partition);
                 if (minRangeSil != null && flat.rangeSil != null && flat.rangeSil[base + i] != 0) {
                     minRangeSil[minRangesHead] = 1;
                 }
@@ -784,12 +718,8 @@ final class TdfaMaterializer {
                 for (int i = 0; i < flat.wholeCount[r]; i++) {
                     int o = (wbase + i) * 5;
                     int no = minWholeHead * 5;
-                    minWholeRanges[no] = flat.wholeRanges[o];
-                    minWholeRanges[no + 1] = flat.wholeRanges[o + 1];
-                    int t = flat.wholeRanges[o + 2];
-                    minWholeRanges[no + 2] = (t == -1) ? -1 : partition[t];
-                    minWholeRanges[no + 3] = flat.wholeRanges[o + 3];
-                    minWholeRanges[no + 4] = flat.wholeRanges[o + 4];
+                    System.arraycopy(flat.wholeRanges, o, minWholeRanges, no, 5);
+                    remapTarget(minWholeRanges, no + 2, partition);
                     if (minWholeRangeSil != null && flat.wholeRangeSil != null && flat.wholeRangeSil[wbase + i] != 0) {
                         minWholeRangeSil[minWholeHead] = 1;
                     }
@@ -818,6 +748,19 @@ final class TdfaMaterializer {
     }
 
     // ========================= artifact assembly =========================
+
+    /** Copy state {@code from}'s {@code cells}-wide row into {@code to}, when both tables exist. */
+    private static void copyRow(int[] from, int f, int[] to, int t, int cells) {
+        if (to != null) {
+            System.arraycopy(from, f * cells, to, t * cells, cells);
+        }
+    }
+
+    /** Rewrite one 5-int entry's target (DEAD stays) through the partition. */
+    private static void remapTarget(int[] entries, int at, int[] partition) {
+        int t = entries[at];
+        entries[at] = t == -1 ? -1 : partition[t];
+    }
 
     /**
      * Ensure per-state range entries are sorted by lo (stable: equal-lo
@@ -870,33 +813,26 @@ final class TdfaMaterializer {
     private int[] buildHiPrefix(FlatDfa flat) {
         int[] hiPrefix = new int[flat.ranges.length / 5];
         for (int s = 0; s < flat.stateCount; s++) {
-            int cnt = (flat.meta[s] >>> 1) & 0xFFFF, b = flat.base[s], maxHi = Integer.MIN_VALUE;
-            for (int i = 0; i < cnt; i++) {
-                int hi = flat.ranges[(b + i) * 5 + 1];
-                if (hi > maxHi) {
-                    maxHi = hi;
-                }
-                hiPrefix[b + i] = maxHi;
-            }
+            fillHiPrefix(flat.ranges, flat.base[s], (flat.meta[s] >>> 1) & 0xFFFF, hiPrefix);
         }
         if (flat.wholeRanges != null && flat.wholeRanges.length > 0) {
             int[] wholeHi = new int[flat.wholeRanges.length / 5];
             for (int s = 0; s < flat.stateCount; s++) {
-                if (flat.wholeBase[s] < 0) {
-                    continue;
-                }
-                int cnt = flat.wholeCount[s], b = flat.wholeBase[s], maxHi = Integer.MIN_VALUE;
-                for (int i = 0; i < cnt; i++) {
-                    int hi = flat.wholeRanges[(b + i) * 5 + 1];
-                    if (hi > maxHi) {
-                        maxHi = hi;
-                    }
-                    wholeHi[b + i] = maxHi;
+                if (flat.wholeBase[s] >= 0) {
+                    fillHiPrefix(flat.wholeRanges, flat.wholeBase[s], flat.wholeCount[s], wholeHi);
                 }
             }
             flat.wholeHiPrefix = wholeHi;
         }
         return hiPrefix;
+    }
+
+    private static void fillHiPrefix(int[] entries, int b, int cnt, int[] prefix) {
+        int maxHi = Integer.MIN_VALUE;
+        for (int i = 0; i < cnt; i++) {
+            maxHi = Math.max(maxHi, entries[(b + i) * 5 + 1]);
+            prefix[b + i] = maxHi;
+        }
     }
 
     /**
@@ -992,148 +928,5 @@ final class TdfaMaterializer {
             }
         }
         return false;
-    }
-
-    /**
-     * Flat-array form of the DFA: the builders' range/ops lists frozen
-     * into int[] tables. Minimization may replace the per-state arrays
-     * with renumbered copies (fields are mutable for that rewrite); the
-     * shared ops stream is never rewritten — remapping only touches range
-     * targets and per-state offsets.
-     */
-    private static final class FlatDfa {
-        int stateCount;
-        /**
-         * [state] → packed (rangeCount << 1) | acceptBit.
-         */
-        int[] meta;
-        /**
-         * [state] → range base index into ranges.
-         */
-        int[] base;
-        /**
-         * [state] → final-ops offset into ops (0 = the shared empty block).
-         */
-        int[] finalOpsOff;
-        /**
-         * 5 ints per entry: lo, hi, target, opsOff, requiredMask.
-         */
-        int[] ranges;
-        /**
-         * E9: per-entry silencing flags, parallel to {@link #ranges} (one
-         * byte per 5-int entry): bit 0 set = the atom's own transition
-         * (every stepping config mid-cluster for a {@code \X}) — the flag
-         * probes skip it (java's capped scan). Null when no {@code \X}.
-         */
-        byte[] rangeSil;
-        /**
-         * The possessive-exit completion gate's node tables, copied
-         * verbatim from the determinized value (they are state-INDEPENDENT
-         * — the minimizer never touches them; the per-state seeds ride
-         * meta, which it does remap). Null when the compile built no
-         * gates.
-         */
-        int[] gateRows;
-        int[] gateRowOff;
-        int[] gateRowCount;
-        byte[] gateDone;
-        /**
-         * Partial-whole side table (null when the compile never fired the
-         * pike cut on any state or the side was abandoned): 5 ints per
-         * entry like {@link #ranges}, holding the UNCUT whole-walk
-         * relation of the states in {@link #wholeBase} (cut contexts'
-         * uncut targets; uncut contexts mirror {@link #ranges}).
-         */
-        int[] wholeRanges;
-        /**
-         * E9: per-entry silencing flags, parallel to {@link #wholeRanges}.
-         * Null when no {@code \X} or no side table.
-         */
-        byte[] wholeRangeSil;
-        /**
-         * [state] → base index into wholeRanges, or -1 (the whole walk
-         * then dispatches on {@link #ranges}, which is the exact uncut
-         * relation of that state).
-         */
-        int[] wholeBase;
-        /**
-         * [state] → entry count in wholeRanges (0 when base < 0).
-         */
-        int[] wholeCount;
-        /**
-         * True iff the side table completed (never abandoned); see
-         * {@link DeterminizedDfa#wholeSideComplete}.
-         */
-        boolean wholeSideComplete;
-        /**
-         * Per-entry hi-prefix of {@link #wholeRanges} (assigned by
-         * {@link #buildHiPrefix}); null when no side table.
-         */
-        int[] wholeHiPrefix;
-        /**
-         * Op stream, 3 ints per op + OP_END terminator; ops[0] = OP_END is
-         * the shared "no ops" sentinel.
-         */
-        final int[] ops;
-        int[] entryMask;
-        int[] acceptMask;
-        /**
-         * [state * posFlagCells + posFlags] stop decisions; null in POSIX.
-         */
-        int[] stopOnAcceptMask;
-        /**
-         * [state * posFlagCells + posFlags] → final-ops offset or -1; null
-         * unless some state has position-aware φ variants.
-         */
-        int[] finalOpsByMask;
-        /**
-         * [state * posFlagCells + posFlags] → the accept winner's gate
-         * mask (E3/E9: acceptGate's per-cell answer — -1 no accept, 0
-         * ungated, else the required gates). Allocated iff
-         * {@link #finalOpsByMask} is: a state whose accept configs MIX a
-         * gated and an ungated variant has no state-level mask, and the
-         * intersection (0) read as "ungated" loses the gated winner's
-         * held-gate end flags. Uniform states keep exact state-level
-         * answers (their one winner's mask IS the intersection).
-         */
-        int[] finalGateByMask;
-        /**
-         * Cells per state in the posFlags-indexed tables (see
-         * {@link DeterminizedDfa#posFlagCells}); frozen from the
-         * determinized value, read by the flat-table build, the
-         * minimizer rewrite and the artifact assembly.
-         */
-        final int posFlagCells;
-        final boolean pikeCutMatters;
-        int globalMaxReg;
-        int finalRegBase;
-
-        FlatDfa(int stateCount, int totalRanges, int totalWholeRanges, int totalOpsSlots, DeterminizedDfa det,
-            int tagCount, int finalRegBase, boolean anyCutReject) {
-            this.stateCount = stateCount;
-            this.meta = new int[stateCount];
-            this.base = new int[stateCount];
-            this.finalOpsOff = new int[stateCount];
-            this.ranges = new int[totalRanges * 5];
-            this.wholeRanges = totalWholeRanges > 0 ? new int[totalWholeRanges * 5] : null;
-            // E9: per-entry silencing flags, parallel to ranges/wholeRanges —
-            // allocated only when the pattern has a \X (null otherwise; the
-            // flag is then trivially false everywhere).
-            this.rangeSil = anyCutReject ? new byte[totalRanges] : null;
-            this.wholeRangeSil = anyCutReject && totalWholeRanges > 0 ? new byte[totalWholeRanges] : null;
-            this.wholeBase = new int[stateCount];
-            this.wholeCount = new int[stateCount];
-            Arrays.fill(this.wholeBase, -1);
-            this.wholeSideComplete = det.wholeSideComplete;
-            this.ops = new int[totalOpsSlots];
-            this.ops[0] = OP_END; // opsOff=0 means "empty block"
-            this.entryMask = det.entryMask;
-            this.acceptMask = det.acceptMask;
-            this.stopOnAcceptMask = det.stopOnAcceptMask;
-            this.posFlagCells = det.posFlagCells;
-            this.pikeCutMatters = det.pikeCutMatters;
-            this.globalMaxReg = 2 * tagCount; // at least the working + final register blocks
-            this.finalRegBase = finalRegBase;
-        }
     }
 }

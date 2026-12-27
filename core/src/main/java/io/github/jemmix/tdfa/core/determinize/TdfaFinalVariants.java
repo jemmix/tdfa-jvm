@@ -93,6 +93,7 @@ final class TdfaFinalVariants {
                 if (l == 0) {
                     continue;
                 } // tag has no history entry
+                int opc = l == TdfaCompiler.TAG_POS ? OP_SET_POS : OP_SET_NIL;
                 int slot = 2 * (t - 1) + (l == TdfaCompiler.TAG_POS ? 0 : 1);
                 int reg = vmap[slot];
                 if (reg == 0) {
@@ -103,17 +104,13 @@ final class TdfaFinalVariants {
                 // scan beats a boxed HashSet.
                 boolean dup = false;
                 for (int[] o : opList) {
-                    if (o[1] == reg && o[0] == (l == TdfaCompiler.TAG_POS ? OP_SET_POS : OP_SET_NIL)) {
+                    if (o[0] == opc && o[1] == reg) {
                         dup = true;
                         break;
                     }
                 }
                 if (!dup) {
-                    if (l == TdfaCompiler.TAG_POS) {
-                        opList.add(new int[]{OP_SET_POS, reg, 0});
-                    } else {
-                        opList.add(new int[]{OP_SET_NIL, reg, 0});
-                    }
+                    opList.add(new int[]{opc, reg, 0});
                 }
                 newRegs[t - 1] = reg;
             }
@@ -179,7 +176,7 @@ final class TdfaFinalVariants {
     }
 
     /** Whether {@code seq} mentions tag {@code t} (histories are positive-only). */
-    private static boolean mentions(int[] seq, int t) {
+    static boolean mentions(int[] seq, int t) {
         for (int v : seq) {
             if (v == t) {
                 return true;
@@ -203,18 +200,14 @@ final class TdfaFinalVariants {
     }
 
     int[] finalRegops(List<Config> configs, int[] cutPairs) {
-        if (owner.tags == 0) {
+        int first = TdfaCompiler.firstAccept(configs, owner.nfa.accept);
+        if (first < 0 || owner.tags == 0) {
             return TdfaCompiler.EMPTY;
         }
-        for (Config c : configs) {
-            if (c.state == owner.nfa.accept) {
-                // the uniform block: overrides alive at every runtime mask
-                // (mask-0 entries — the variant machinery forces the table
-                // when any cut carries assertions)
-                return finalRegopsOf(c, cutPairs, 0);
-            }
-        }
-        return TdfaCompiler.EMPTY;
+        // the uniform block: overrides alive at every runtime mask
+        // (mask-0 entries — the variant machinery forces the table
+        // when any cut carries assertions)
+        return finalRegopsOf(configs.get(first), cutPairs, 0);
     }
 
     /**
@@ -229,29 +222,19 @@ final class TdfaFinalVariants {
      * [posFlagCells] selector; materialization turns them into
      * {@code stateFinalOpsByMask}.
      */
-    void computeFinalVariants(DfaStateBuilder sb, List<Config> cfgs, int[] cutPairs) {
-        int n = cfgs.size();
-        int[] st = new int[n], mk = new int[n];
-        for (int i = 0; i < n; i++) {
-            st[i] = cfgs.get(i).state;
-            mk[i] = cfgs.get(i).emptyMask;
-        }
-        computeFinalVariants(sb, st, mk, cfgs::get, cutPairs);
-    }
-
     /**
-     * Packed (tagless) form: boxed closures are released, only
-     * (state, emptyMask) pairs remain — all the aliveness computation
-     * needs (finalRegopsOf returns empty ops when tags==0).
+     * Form-agnostic over the kernel: a packed (tagless) kernel has no
+     * boxed configs left, so {@code at} yields null there and
+     * {@link #finalRegopsOf} answers empty ops.
      */
-    void computeFinalVariantsPacked(DfaStateBuilder sb, int[] pk) {
-        int n = pk.length / 3;
+    void computeFinalVariants(DfaStateBuilder sb, TdfaCompiler.Kernel k, int[] cutPairs) {
+        int n = k.size();
         int[] st = new int[n], mk = new int[n];
         for (int i = 0; i < n; i++) {
-            st[i] = pk[i * 3];
-            mk[i] = pk[i * 3 + 1];
+            st[i] = k.stateAt(i);
+            mk[i] = k.maskAt(i);
         }
-        computeFinalVariants(sb, st, mk, i -> null, null); // tagless: no registers, no cut pairs
+        computeFinalVariants(sb, st, mk, i -> k.boxed == null ? null : k.boxed.get(i), cutPairs);
     }
 
     void computeFinalVariants(DfaStateBuilder sb, int[] st, int[] mk, IntFunction<Config> at, int[] cutPairs) {
@@ -415,15 +398,11 @@ final class TdfaFinalVariants {
                 opList.add(new int[]{OP_SET_POS, dst, 0}); // the surfaced final iteration = the accept position
                 continue;
             }
-            if (lastSign[t - 1] == 0) {
+            int last = lastSign[t - 1];
+            if (last == 0) {
                 opList.add(new int[]{OP_COPY, dst, c.regs[t - 1]});
             } else {
-                int last = lastSign[t - 1];
-                if (last == TdfaCompiler.TAG_POS) {
-                    opList.add(new int[]{OP_SET_POS, dst, 0});
-                } else {
-                    opList.add(new int[]{OP_SET_NIL, dst, 0});
-                }
+                opList.add(new int[]{last == TdfaCompiler.TAG_POS ? OP_SET_POS : OP_SET_NIL, dst, 0});
             }
         }
         return flatten(opList);

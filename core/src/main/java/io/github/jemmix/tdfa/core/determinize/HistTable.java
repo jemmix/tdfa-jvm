@@ -68,13 +68,6 @@ final class HistTable {
         this.memBudget = Budgets.compileMemoryBytes();
     }
 
-    private static long mix64(long key) {
-        key ^= key >>> 33;
-        key *= 0xff51afd7ed558ccdL;
-        key ^= key >>> 33;
-        return key;
-    }
-
     /**
      * Count {@code bytes} of history structure; over budget throws the
      * standard budget rejection.
@@ -99,7 +92,7 @@ final class HistTable {
             h = h * 1000003L + v;
         }
         h ^= h >>> 29;
-        int slot = (int) (mix64(h) & hMask);
+        int slot = (int) (TdfaCompiler.mix(h) & hMask);
         for (int id = hFirst[slot]; id != 0; id = hNext[id]) {
             if (Arrays.equals(contents[id], seq)) {
                 return id;
@@ -130,7 +123,7 @@ final class HistTable {
         int[] nFirst = new int[hFirst.length * 2];
         int nMask = nFirst.length - 1;
         for (int id = 1; id < next; id++) {
-            int ns = (int) (mix64(idHash[id]) & nMask);
+            int ns = (int) (TdfaCompiler.mix(idHash[id]) & nMask);
             hNext[id] = nFirst[ns];
             nFirst[ns] = id;
         }

@@ -1,7 +1,5 @@
 package io.github.jemmix.tdfa.core.determinize;
 
-import java.util.Arrays;
-
 /**
  * Subset-construction config: TNFA state + registers + history ids + assertion/priority context.
  */
@@ -40,46 +38,16 @@ final class Config {
     int forkArr;
 
     Config(int state, int[] regs, int h, int l, int emptyMask) {
-        this(state, regs, h, l, emptyMask, 0);
+        this(state, regs, h, l, emptyMask, 0, 0);
     }
 
-    Config(int state, int[] regs, int h, int l, int emptyMask, int pri) {
+    Config(int state, int[] regs, int h, int l, int emptyMask, int pri, int forkArr) {
         this.state = state;
         this.regs = regs;
         this.h = h;
         this.l = l;
         this.emptyMask = emptyMask;
         this.pri = pri;
-    }
-
-    Config(int state, int[] regs, int h, int l, int emptyMask, int pri, int forkArr) {
-        this(state, regs, h, l, emptyMask, pri);
         this.forkArr = forkArr;
-    }
-}
-
-/**
- * Canonical DFA state key: state ids + per-config (lookahead tags, emptyMask, pri).
- * Two states with same key are candidates for {@code map} (register bijection).
- * In Perl mode {@code includePri} adds per-config pri to the signature so that closures
- * whose suppression behaviour would differ are not merged.
- */
-final class DfaStateKey {
-    final int[] sig;
-    final int hash;
-
-    DfaStateKey(int[] sig) {
-        this.sig = sig;
-        this.hash = Arrays.hashCode(sig);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        return o instanceof DfaStateKey && Arrays.equals(sig, ((DfaStateKey) o).sig);
-    }
-
-    @Override
-    public int hashCode() {
-        return hash;
     }
 }
