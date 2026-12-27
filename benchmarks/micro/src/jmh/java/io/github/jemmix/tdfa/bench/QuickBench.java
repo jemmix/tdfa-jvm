@@ -48,28 +48,6 @@ public final class QuickBench {
         "\u0441\u043b\u043e\u0432\u043e \u0437\u0430\u043f\u0430\u0441 \uD801\uDC00\uD801\uDC01 \u043e\u0431\u0441\u0442\u043e\u044f\u0442\u0435\u043b\u044c\u043d\u043e ",
         1 << 14);
 
-    static final List<Row> ROWS = List.of(
-        new Row("info.anchored", "(\\w+)\\s+(\\w+)", "hello brave new world 42", Kind.MATCHES, false, true),
-        new Row("info.extract", "(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)", "ip=192.168.1.77 rest", Kind.FIND, false, true),
-        // scanNoMatch: 0 by construction
-        new Row("scanNoMatch", "[a-z]+qrst", rep("the quick brown fox jumps over lazy dogs 0123 ", 1 << 14) + "tail",
-            Kind.FIND, false, false),
-        new Row("findAllDense", "[a-z]+ing", DENSE_INPUT, Kind.FIND_ALL, false, true),
-        new Row("findAllSparse", "z[0-9]{3}q", SPARSE_INPUT, Kind.FIND_ALL, false, true),
-        new Row("findAllLatin1", "[a-zA-Z\u00e0-\u00ff]+ement", LATIN1_INPUT, Kind.FIND_ALL, false, true),
-        // v2 prefix chains: fold steps before the case-stable needle run
-        // (no ip= anywhere — indexOf '=' at vector speed vs the old
-        // trigger-sim ladder) and word-gated chains (dense hits with gate
-        // walks + budget fallback, and a no-hit scan)
-        new Row("prefixFoldNoMatch", "(?i)ip=\\d+", DENSE_INPUT, Kind.FIND, false, true),
-        new Row("prefixWordDense", "\\bsinging\\b", DENSE_INPUT, Kind.FIND_ALL, false, true),
-        new Row("prefixWordNoMatch", "\\bxylophone\\b", DENSE_INPUT, Kind.FIND, false, true),
-        // Codepoint lane: same shapes compiled through the :re2j surface so
-        // the gate sees ORIGIN_SIM / the codepoint triggerScan / pair-interior
-        // skips — the rungs the C6–C9 folds touch (review item C46).
-        new Row("re2jFindAllWide", "\\p{L}{2,}", WIDE_RE2J_INPUT, Kind.FIND_ALL, true, true),
-        new Row("re2jScanWideNoMatch", "\\p{L}{2,}x", WIDE_RE2J_INPUT, Kind.FIND, true, false));
-
     private QuickBench() {
     }
 
@@ -133,48 +111,79 @@ public final class QuickBench {
 
     // ===== ops (mirror RegressionBench families) =====
 
-    /** What an op does with its pattern: anchored matches(), one find(),
-     *  or the find-all count. */
-    enum Kind {
-        MATCHES, FIND, FIND_ALL
-    }
-
-    /** One op row: its name stem, pattern, haystack, shape, and surface
-     *  (the :re2j lane rows compile through io.github.jemmix.tdfa.re2j).
-     *  {@code jurOracle} = java.util.regex may price the expected result;
-     *  the rows whose shape jur cannot price carry the pinned 0. Both the
-     *  op list and the expectation table are built from this one table. */
-    record Row(String stem, String regex, String input, Kind kind, boolean re2j, boolean jurOracle) {
-    }
-
     static List<Op> buildOps() {
+        Pattern vmTwo = Pattern.compile("(\\w+)\\s+(\\w+)", 0, TdfaRunner::new);
+        Pattern asmTwo = Pattern.compile("(\\w+)\\s+(\\w+)");
+        String inTwo = "hello brave new world 42";
+
+        Pattern vmIp = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)", 0, TdfaRunner::new);
+        Pattern asmIp = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)");
+        String inIp = "ip=192.168.1.77 rest";
+
+        Pattern vmScan = Pattern.compile("[a-z]+qrst", 0, TdfaRunner::new);
+        Pattern asmScan = Pattern.compile("[a-z]+qrst");
+
+        Pattern vmDense = Pattern.compile("[a-z]+ing", 0, TdfaRunner::new);
+        Pattern asmDense = Pattern.compile("[a-z]+ing");
+
+        Pattern vmSparse = Pattern.compile("z[0-9]{3}q", 0, TdfaRunner::new);
+        Pattern asmSparse = Pattern.compile("z[0-9]{3}q");
+
+        Pattern vmLatin = Pattern.compile("[a-zA-Z\u00e0-\u00ff]+ement", 0, TdfaRunner::new);
+        Pattern asmLatin = Pattern.compile("[a-zA-Z\u00e0-\u00ff]+ement");
+
+        // v2 prefix chains: fold steps before the case-stable needle run
+        // (no ip= anywhere — indexOf '=' at vector speed vs the old
+        // trigger-sim ladder) and word-gated chains (dense hits with gate
+        // walks + budget fallback, and a no-hit scan)
+        Pattern vmFold = Pattern.compile("(?i)ip=\\d+", 0, TdfaRunner::new);
+        Pattern asmFold = Pattern.compile("(?i)ip=\\d+");
+        Pattern vmWordDense = Pattern.compile("\\bsinging\\b", 0, TdfaRunner::new);
+        Pattern asmWordDense = Pattern.compile("\\bsinging\\b");
+        Pattern vmWordNo = Pattern.compile("\\bxylophone\\b", 0, TdfaRunner::new);
+        Pattern asmWordNo = Pattern.compile("\\bxylophone\\b");
+
+        // Codepoint lane: same shapes compiled through the :re2j surface so
+        // the gate sees ORIGIN_SIM / the codepoint triggerScan / pair-interior
+        // skips — the rungs the C6–C9 folds touch (review item C46).
+        io.github.jemmix.tdfa.re2j.Pattern vmWide =
+            io.github.jemmix.tdfa.re2j.Pattern.compile("\\p{L}{2,}", 0, TdfaRunner::new);
+        io.github.jemmix.tdfa.re2j.Pattern asmWide = io.github.jemmix.tdfa.re2j.Pattern.compile("\\p{L}{2,}");
+        io.github.jemmix.tdfa.re2j.Pattern vmWideX =
+            io.github.jemmix.tdfa.re2j.Pattern.compile("\\p{L}{2,}x", 0, TdfaRunner::new);
+        io.github.jemmix.tdfa.re2j.Pattern asmWideX = io.github.jemmix.tdfa.re2j.Pattern.compile("\\p{L}{2,}x");
+
+        String noMatch = rep("the quick brown fox jumps over lazy dogs 0123 ", 1 << 14) + "tail";
+        String dense = DENSE_INPUT;
+        String sparse = SPARSE_INPUT;
+        String latin1 = LATIN1_INPUT;
+        String wideRe2j = WIDE_RE2J_INPUT;
+
         String compileRe = "(\\w+)@(\\w+)\\.(com|org|net)|#([0-9a-f]{6})|\\bword\\b";
 
         List<Op> ops = new ArrayList<>();
-        for (Row row : ROWS) {
-            for (int vm = 0; vm < 2; vm++) {
-                boolean isVm = vm == 0;
-                String name = row.stem() + (isVm ? ".vm" : ".asm");
-                String regex = row.regex();
-                String input = row.input();
-                Kind kind = row.kind();
-                LongSupplier fn;
-                if (row.re2j()) {
-                    io.github.jemmix.tdfa.re2j.Pattern p =
-                        isVm ? io.github.jemmix.tdfa.re2j.Pattern.compile(regex, 0, TdfaRunner::new)
-                            : io.github.jemmix.tdfa.re2j.Pattern.compile(regex);
-                    fn = kind == Kind.FIND_ALL ? () -> findAll(p, input) : () -> p.matcher(input).find() ? 1 : 0;
-                } else {
-                    Pattern p = isVm ? Pattern.compile(regex, 0, TdfaRunner::new) : Pattern.compile(regex);
-                    fn = switch (kind) {
-                        case MATCHES -> () -> p.matches(input) ? 1 : 0;
-                        case FIND -> () -> p.matcher(input).find() ? 1 : 0;
-                        default -> () -> findAll(p, input);
-                    };
-                }
-                ops.add(new Op(name, fn));
-            }
-        }
+        ops.add(new Op("info.anchored.vm", () -> vmTwo.matches(inTwo) ? 1 : 0));
+        ops.add(new Op("info.anchored.asm", () -> asmTwo.matches(inTwo) ? 1 : 0));
+        ops.add(new Op("info.extract.vm", () -> vmIp.matcher(inIp).find() ? 1 : 0));
+        ops.add(new Op("info.extract.asm", () -> asmIp.matcher(inIp).find() ? 1 : 0));
+        ops.add(new Op("scanNoMatch.vm", () -> vmScan.matcher(noMatch).find() ? 1 : 0));
+        ops.add(new Op("scanNoMatch.asm", () -> asmScan.matcher(noMatch).find() ? 1 : 0));
+        ops.add(new Op("findAllDense.vm", () -> findAll(vmDense, dense)));
+        ops.add(new Op("findAllDense.asm", () -> findAll(asmDense, dense)));
+        ops.add(new Op("findAllSparse.vm", () -> findAll(vmSparse, sparse)));
+        ops.add(new Op("findAllSparse.asm", () -> findAll(asmSparse, sparse)));
+        ops.add(new Op("findAllLatin1.vm", () -> findAll(vmLatin, latin1)));
+        ops.add(new Op("findAllLatin1.asm", () -> findAll(asmLatin, latin1)));
+        ops.add(new Op("prefixFoldNoMatch.vm", () -> vmFold.matcher(dense).find() ? 1 : 0));
+        ops.add(new Op("prefixFoldNoMatch.asm", () -> asmFold.matcher(dense).find() ? 1 : 0));
+        ops.add(new Op("prefixWordDense.vm", () -> findAll(vmWordDense, dense)));
+        ops.add(new Op("prefixWordDense.asm", () -> findAll(asmWordDense, dense)));
+        ops.add(new Op("prefixWordNoMatch.vm", () -> vmWordNo.matcher(dense).find() ? 1 : 0));
+        ops.add(new Op("prefixWordNoMatch.asm", () -> asmWordNo.matcher(dense).find() ? 1 : 0));
+        ops.add(new Op("re2jFindAllWide.vm", () -> findAll(vmWide, wideRe2j)));
+        ops.add(new Op("re2jFindAllWide.asm", () -> findAll(asmWide, wideRe2j)));
+        ops.add(new Op("re2jScanWideNoMatch.vm", () -> vmWideX.matcher(wideRe2j).find() ? 1 : 0));
+        ops.add(new Op("re2jScanWideNoMatch.asm", () -> asmWideX.matcher(wideRe2j).find() ? 1 : 0));
         ops.add(new Op("compile.vm", () -> System.identityHashCode(Pattern.compile(compileRe, 0, TdfaRunner::new))));
         ops.add(new Op("compile.asm", () -> System.identityHashCode(Pattern.compile(compileRe))));
         // re2j shim compile: eager find engine + eagerly compiled anchored-both engine
@@ -320,21 +329,32 @@ public final class QuickBench {
     /** Expected op results (match counts etc.) computed with java.util.regex as the oracle. */
     static Map<String, Long> expectedCounts() {
         Map<String, Long> m = new HashMap<>();
-        for (Row row : ROWS) {
-            Long expected;
-            if (!row.jurOracle()) {
-                expected = 0L;
-            } else {
-                switch (row.kind()) {
-                    case MATCHES -> expected =
-                        java.util.regex.Pattern.compile(row.regex()).matcher(row.input()).matches() ? 1L : 0L;
-                    case FIND_ALL -> expected = jurFindAll(row.regex(), row.input());
-                    default -> expected = jurFind(row.regex(), row.input());
-                }
-            }
-            m.put(row.stem() + ".vm", expected);
-            m.put(row.stem() + ".asm", expected);
-        }
+        java.util.regex.Matcher two =
+            java.util.regex.Pattern.compile("(\\w+)\\s+(\\w+)").matcher("hello brave new world 42");
+        m.put("info.anchored.vm", two.matches() ? 1L : 0L);
+        m.put("info.anchored.asm", two.matches() ? 1L : 0L);
+        m.put("info.extract.vm", jurFind("(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)", "ip=192.168.1.77 rest"));
+        m.put("info.extract.asm", jurFind("(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)", "ip=192.168.1.77 rest"));
+        m.put("scanNoMatch.vm", 0L);
+        m.put("scanNoMatch.asm", 0L);
+        m.put("findAllDense.vm", jurFindAll("[a-z]+ing", DENSE_INPUT));
+        m.put("findAllDense.asm", jurFindAll("[a-z]+ing", DENSE_INPUT));
+        m.put("findAllSparse.vm", jurFindAll("z[0-9]{3}q", SPARSE_INPUT));
+        m.put("findAllSparse.asm", jurFindAll("z[0-9]{3}q", SPARSE_INPUT));
+        m.put("findAllLatin1.vm", jurFindAll("[a-zA-Z\u00e0-\u00ff]+ement", LATIN1_INPUT));
+        m.put("findAllLatin1.asm", jurFindAll("[a-zA-Z\u00e0-\u00ff]+ement", LATIN1_INPUT));
+        m.put("prefixFoldNoMatch.vm", jurFind("(?i)ip=\\d+", DENSE_INPUT));
+        m.put("prefixFoldNoMatch.asm", jurFind("(?i)ip=\\d+", DENSE_INPUT));
+        m.put("prefixWordDense.vm", jurFindAll("\\bsinging\\b", DENSE_INPUT));
+        m.put("prefixWordDense.asm", jurFindAll("\\bsinging\\b", DENSE_INPUT));
+        m.put("prefixWordNoMatch.vm", jurFind("\\bxylophone\\b", DENSE_INPUT));
+        m.put("prefixWordNoMatch.asm", jurFind("\\bxylophone\\b", DENSE_INPUT));
+        // jur is linear on the dense findAll shape, safe to oracle; the
+        // no-match row is 0 by construction (see WIDE_RE2J_INPUT).
+        m.put("re2jFindAllWide.vm", jurFindAll("\\p{L}{2,}", WIDE_RE2J_INPUT));
+        m.put("re2jFindAllWide.asm", jurFindAll("\\p{L}{2,}", WIDE_RE2J_INPUT));
+        m.put("re2jScanWideNoMatch.vm", 0L);
+        m.put("re2jScanWideNoMatch.asm", 0L);
         return m;
     }
 
