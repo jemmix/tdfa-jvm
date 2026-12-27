@@ -75,8 +75,8 @@ class WalkLadderSpinTest {
                 String in = input.repeat(n);
                 Pattern p = Pattern.compile(pattern, flags, tier);
                 java.util.regex.Pattern oracle = java.util.regex.Pattern.compile(pattern, OracleKit.jurFlags(flags));
-                assertThat(OracleKit.flr(p, in)).as("finding-4 seed %d /%s/ flags %d x%d tier %s", CASE_SEEDS[i],
-                    pattern, flags, n, OracleKit.tier(tier)).isEqualTo(OracleKit.flr(oracle, in));
+                assertThat(probe(p, in)).as("finding-4 seed %d /%s/ flags %d x%d tier %s", CASE_SEEDS[i], pattern,
+                    flags, n, OracleKit.tier(tier)).isEqualTo(probeJur(pattern, flags, in));
                 assertThat(OracleKit.finds(p, in))
                     .as("exhaustive seed %d /%s/ x%d tier %s", CASE_SEEDS[i], pattern, n, OracleKit.tier(tier))
                     .isEqualTo(OracleKit.finds(oracle, in));
@@ -140,5 +140,26 @@ class WalkLadderSpinTest {
                     stretched.length(), OracleKit.tier(tier)).isLessThan(10_000);
             }
         }
+    }
+
+    private static String probe(Pattern p, String input) {
+        Matcher m = p.matcher(input);
+        String f = m.find() ? m.start() + ".." + m.end() : "false";
+        Matcher l = p.matcher(input);
+        String lo = l.lookingAt() ? l.start() + ".." + l.end() : "false";
+        Matcher r = p.matcher(input);
+        String re = r.find(input.length() / 2) ? r.start() + ".." + r.end() : "false";
+        return "F=" + f + " L=" + lo + " R=" + re;
+    }
+
+    private static String probeJur(String pattern, int flags, String input) {
+        java.util.regex.Pattern jp = java.util.regex.Pattern.compile(pattern, OracleKit.jurFlags(flags));
+        java.util.regex.Matcher m = jp.matcher(input);
+        String f = m.find() ? m.start() + ".." + m.end() : "false";
+        java.util.regex.Matcher l = jp.matcher(input);
+        String lo = l.lookingAt() ? l.start() + ".." + l.end() : "false";
+        java.util.regex.Matcher r = jp.matcher(input);
+        String re = r.find(input.length() / 2) ? r.start() + ".." + r.end() : "false";
+        return "F=" + f + " L=" + lo + " R=" + re;
     }
 }

@@ -28,6 +28,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -110,6 +111,53 @@ public final class OracleKit {
         }
     }
 
+    // ===== the engine tier pair under the trace hook =====
+
+    /**
+     * One call on each tier with the trace hook drained before it: the ASM
+     * answer must equal the VM's ({@code isEqualTo}), then the ASM strategy
+     * trace must equal the VM's, which is returned.
+     */
+    public static <T> List<TdfaRunner.Strategy> tracedEqual(String what, String ctx, Supplier<T> vmCall,
+        Supplier<T> asmCall) {
+        return traced(what, ctx, vmCall, asmCall, (a, b) -> assertThat(b).as("%s: %s result", ctx, what).isEqualTo(a));
+    }
+
+    /** {@link #tracedEqual} for {@code match()} answers: nullity and every span must agree. */
+    public static List<TdfaRunner.Strategy> tracedSame(String what, String ctx, Supplier<MatchResult> vmCall,
+        Supplier<MatchResult> asmCall) {
+        return traced(what, ctx, vmCall, asmCall, (a, b) -> assertSameResult(a, b, ctx));
+    }
+
+    private static <T> List<TdfaRunner.Strategy> traced(String what, String ctx, Supplier<T> vmCall,
+        Supplier<T> asmCall, BiConsumer<T, T> same) {
+        TdfaRunner.traceSnapshot();
+        T vmAnswer = vmCall.get();
+        List<TdfaRunner.Strategy> vmTrace = TdfaRunner.traceSnapshot();
+        TdfaRunner.traceSnapshot();
+        T asmAnswer = asmCall.get();
+        List<TdfaRunner.Strategy> asmTrace = TdfaRunner.traceSnapshot();
+        same.accept(vmAnswer, asmAnswer);
+        assertThat(asmTrace).as("%s: %s strategy trace (vm=%s)", ctx, what, vmTrace).isEqualTo(vmTrace);
+        return vmTrace;
+    }
+
+    /** Two tier answers are the same match: same nullity, overall span, group count and group spans. */
+    public static void assertSameResult(MatchResult a, MatchResult b, String ctx) {
+        if (a == null) {
+            assertThat(b).as("%s: extract null", ctx).isNull();
+            return;
+        }
+        assertThat(b).as("%s: extract non-null", ctx).isNotNull();
+        assertThat(b.start(0)).as("%s: start", ctx).isEqualTo(a.start(0));
+        assertThat(b.end(0)).as("%s: end", ctx).isEqualTo(a.end(0));
+        assertThat(b.groupCount()).as("%s: groupCount", ctx).isEqualTo(a.groupCount());
+        for (int g = 1; g <= a.groupCount(); g++) {
+            assertThat(b.start(g)).as("%s: group %d start", ctx, g).isEqualTo(a.start(g));
+            assertThat(b.end(g)).as("%s: group %d end", ctx, g).isEqualTo(a.end(g));
+        }
+    }
+
     // ===== probe protocols over the facade and java.util.regex =====
 
     /** {@code F=<first span|false> M=<matches> L=<lookingAt>}. */
@@ -126,44 +174,14 @@ public final class OracleKit {
         return "F=" + f + " M=" + p.matcher(input).matches() + " L=" + p.matcher(input).lookingAt();
     }
 
-    /** {@code F=<span|false> L=<span|false> R=<span|false>} — find, lookingAt, the mid-input restart. */
-    public static String flr(Pattern p, CharSequence input) {
-        return "F=" + find(p, input) + " L=" + look(p, input) + " R=" + find(p, input, input.length() / 2);
-    }
-
-    /** {@link #flr(Pattern, CharSequence)} over the live oracle. */
-    public static String flr(java.util.regex.Pattern p, CharSequence input) {
-        return "F=" + find(p, input) + " L=" + look(p, input) + " R=" + find(p, input, input.length() / 2);
-    }
-
     private static String find(Pattern p, CharSequence input) {
         PatternMatcher m = p.matcher(input);
         return m.find() ? m.start() + ".." + m.end() : "false";
     }
 
-    private static String find(Pattern p, CharSequence input, int from) {
-        PatternMatcher m = p.matcher(input);
-        return m.find(from) ? m.start() + ".." + m.end() : "false";
-    }
-
-    private static String look(Pattern p, CharSequence input) {
-        PatternMatcher m = p.matcher(input);
-        return m.lookingAt() ? m.start() + ".." + m.end() : "false";
-    }
-
     private static String find(java.util.regex.Pattern p, CharSequence input) {
         Matcher m = p.matcher(input);
         return m.find() ? m.start() + ".." + m.end() : "false";
-    }
-
-    private static String find(java.util.regex.Pattern p, CharSequence input, int from) {
-        Matcher m = p.matcher(input);
-        return m.find(from) ? m.start() + ".." + m.end() : "false";
-    }
-
-    private static String look(java.util.regex.Pattern p, CharSequence input) {
-        Matcher m = p.matcher(input);
-        return m.lookingAt() ? m.start() + ".." + m.end() : "false";
     }
 
     /** Find-to-exhaustion spans. */

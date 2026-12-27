@@ -1,5 +1,6 @@
 package io.github.jemmix.tdfa.determinism;
 
+import io.github.jemmix.tdfa.OracleKit;
 import io.github.jemmix.tdfa.core.budget.Budgets;
 import io.github.jemmix.tdfa.core.budget.WorkMeter;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
@@ -34,10 +35,7 @@ class TerminatorAxisInvariantTest {
     private static final String[] DOT_CORPUS = {"(?m)^a$.?", "a.b", "."};
 
     private static Tdfa compile(String pattern, Semantics semantics) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa =
-            Tnfa.compile(pattern, false, false, false, semantics, UnicodeProviders.get(), CompileObserver.NONE, ledger);
-        return Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
+        return OracleKit.compile(pattern, semantics);
     }
 
     @Test

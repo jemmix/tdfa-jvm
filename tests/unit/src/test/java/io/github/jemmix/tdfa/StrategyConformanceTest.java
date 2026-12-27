@@ -200,38 +200,15 @@ class StrategyConformanceTest {
     }
 
     private static int compare(RegexEngine vm, RegexEngine asm, String in, String ctx) {
-        // find()
-        TdfaRunner.traceSnapshot();
-        boolean f1 = vm.find(in);
-        List<TdfaRunner.Strategy> t1 = TdfaRunner.traceSnapshot();
-        boolean f2 = asm.find(in);
-        List<TdfaRunner.Strategy> t2 = TdfaRunner.traceSnapshot();
-        assertThat(f2).as("%s: find result", ctx).isEqualTo(f1);
-        assertThat(t2).as("%s: find strategy trace (vm=%s)", ctx, t1).isEqualTo(t1);
-        // match(in, 0)
-        TdfaRunner.traceSnapshot();
-        MatchResult m1 = vm.match(in, 0, new MatchScratch());
-        t1 = TdfaRunner.traceSnapshot();
-        MatchResult m2 = asm.match(in, 0, new MatchScratch());
-        t2 = TdfaRunner.traceSnapshot();
-        assertSameResult(m1, m2, ctx);
-        assertThat(t2).as("%s: extract strategy trace (vm=%s)", ctx, t1).isEqualTo(t1);
-        // matches()
-        TdfaRunner.traceSnapshot();
-        boolean b1 = vm.matches(in);
-        t1 = TdfaRunner.traceSnapshot();
-        boolean b2 = asm.matches(in);
-        t2 = TdfaRunner.traceSnapshot();
-        assertThat(b2).as("%s: matches result", ctx).isEqualTo(b1);
-        assertThat(t2).as("%s: matches strategy trace (vm=%s)", ctx, t1).isEqualTo(t1);
-        // matchWhole() — the generated wholeOne leaf vs the runner's wholeWalk
-        TdfaRunner.traceSnapshot();
-        MatchResult w1 = ((WholeEngine) vm).matchWhole(in, new MatchScratch());
-        t1 = TdfaRunner.traceSnapshot();
-        MatchResult w2 = ((WholeEngine) asm).matchWhole(in, new MatchScratch());
-        t2 = TdfaRunner.traceSnapshot();
-        assertSameResult(w1, w2, ctx + " [matchWhole]");
-        assertThat(t2).as("%s: matchWhole strategy trace (vm=%s)", ctx, t1).isEqualTo(t1);
+        WholeEngine wholeVm = (WholeEngine) vm, wholeAsm = (WholeEngine) asm;
+        // find(), match(in, 0), matches() and matchWhole() — the generated
+        // wholeOne leaf against the runner's wholeWalk
+        OracleKit.tracedEqual("find", ctx, () -> vm.find(in), () -> asm.find(in));
+        OracleKit.tracedSame("extract", ctx, () -> vm.match(in, 0, new MatchScratch()),
+            () -> asm.match(in, 0, new MatchScratch()));
+        OracleKit.tracedEqual("matches", ctx, () -> vm.matches(in), () -> asm.matches(in));
+        OracleKit.tracedSame("matchWhole", ctx, () -> wholeVm.matchWhole(in, new MatchScratch()),
+            () -> wholeAsm.matchWhole(in, new MatchScratch()));
         // CharSequence input: both must take the GENERIC delegation path
         CharSequence cs = new StringBuilder(in);
         assertThat(((WholeEngine) asm).matchWhole(cs, new MatchScratch()) == null)
@@ -257,20 +234,5 @@ class StrategyConformanceTest {
         assertThat(n2).as("%s: facade match count", ctx).isEqualTo(n1);
         assertThat(vm.matcher(in).matches()).isEqualTo(asm.matcher(in).matches());
         return 1;
-    }
-
-    private static void assertSameResult(MatchResult a, MatchResult b, String ctx) {
-        if (a == null) {
-            assertThat(b).as("%s: extract null", ctx).isNull();
-            return;
-        }
-        assertThat(b).as("%s: extract non-null", ctx).isNotNull();
-        assertThat(b.start(0)).as("%s: start", ctx).isEqualTo(a.start(0));
-        assertThat(b.end(0)).as("%s: end", ctx).isEqualTo(a.end(0));
-        assertThat(b.groupCount()).as("%s: groupCount", ctx).isEqualTo(a.groupCount());
-        for (int g = 1; g <= a.groupCount(); g++) {
-            assertThat(b.start(g)).as("%s: group %d start", ctx, g).isEqualTo(a.start(g));
-            assertThat(b.end(g)).as("%s: group %d end", ctx, g).isEqualTo(a.end(g));
-        }
     }
 }

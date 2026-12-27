@@ -44,14 +44,8 @@ class OriginSimLeftmostStartTest {
      * 4x/5x diverged the same way and stay pinned with it. */
     private static final String[] EXPECTED = {"0..54 (40..54)", "0..71 (57..71)", "0..87 (73..87)"};
 
-    private static final TdfaRunner.Strategy[] FORCED_RUNGS =
-        {TdfaRunner.Strategy.ORIGIN_SIM, TdfaRunner.Strategy.RAW_SCAN, TdfaRunner.Strategy.WALK_RESTART};
-
     private static Tdfa compileTdfa(String pattern) {
-        WorkMeter ledger = new WorkMeter(Budgets.compileComputeTicks());
-        Tnfa nfa = Tnfa.compile(pattern, false, false, false, Semantics.of(), UnicodeProviders.get(),
-            CompileObserver.NONE, ledger);
-        return Determinizer.compileWithWholeSide(nfa, false, CompileObserver.NONE, ledger.fork(0));
+        return OracleKit.compile(pattern);
     }
 
     /** First-find spans (overall + every group), the F record's shape. */
@@ -89,16 +83,7 @@ class OriginSimLeftmostStartTest {
             assertThat(firstFind(asm, in)).as("%s: ASM == VM", ctx).isEqualTo(natural);
             assertThat(sim.originSimLeftmost(in, 0, in.length(), sim.originSimBudget(), null))
                 .as("%s: sim leftmost", ctx).isZero();
-            for (TdfaRunner.Strategy f : FORCED_RUNGS) {
-                String forced;
-                try {
-                    TdfaRunner.setForcedStrategy(f);
-                    forced = firstFind(vm, in);
-                } finally {
-                    TdfaRunner.setForcedStrategy(null);
-                }
-                assertThat(forced).as("%s: forced %s", ctx, f).isEqualTo(natural);
-            }
+            OracleKit.assertRungs(ctx + ": forced %s", natural, f -> firstFind(vm, in));
         }
     }
 
@@ -115,16 +100,7 @@ class OriginSimLeftmostStartTest {
         assertThat(natural).as("stretched: leftmost is 0").startsWith("0..");
         assertThat(natural).as("stretched: VM vs live oracle").isEqualTo(firstFind(oracle, in));
         assertThat(firstFind(asm, in)).as("stretched: ASM == VM").isEqualTo(natural);
-        for (TdfaRunner.Strategy f : FORCED_RUNGS) {
-            String forced;
-            try {
-                TdfaRunner.setForcedStrategy(f);
-                forced = firstFind(vm, in);
-            } finally {
-                TdfaRunner.setForcedStrategy(null);
-            }
-            assertThat(forced).as("stretched: forced %s", f).isEqualTo(natural);
-        }
+        OracleKit.assertRungs("stretched: forced %s", natural, f -> firstFind(vm, in));
     }
 
     private interface Span {
