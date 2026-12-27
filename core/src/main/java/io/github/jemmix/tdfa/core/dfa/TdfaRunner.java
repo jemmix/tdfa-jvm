@@ -131,6 +131,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     private static final int SME_PEND = 2;
     /** Sentinel for an undecidable position-flags word. */
     private static final int SPF_PEND = Integer.MIN_VALUE;
+    /** {@link #stepEntry}'s answer when the decision waits on the caller's
+     *  lazily computed position flags: compute them, ask again. */
+    private static final int NEEDS_FLAGS = -2;
 
     /** {@link #probeEndFlags} bit: the search hit the region end (see {@link RegexEngine#PROBE_HIT_END}). */
     public static final int PROBE_HIT_END = RegexEngine.PROBE_HIT_END;
@@ -525,9 +528,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         this.latinLimit = tdfa.stateCount <= LATIN1_MAX_STATES ? 256 : 128;
         this.asciiTables = rangesDisjoint && tdfa.stateCount <= ASCII_TABLE_MAX_STATES;
         if (asciiTables) {
-            this.asciiRangeFlat = RunnerTables.buildAsciiRangeFlat(tdfa, latinLimit);
-            this.latinTarget = RunnerTables.buildAsciiTarget(tdfa, latinLimit);
-            this.asciiTarget = latinLimit == 128 ? latinTarget : RunnerTables.buildAsciiTarget(tdfa, 128);
+            this.asciiRangeFlat = RunnerTables.buildFlat(tdfa, latinLimit, false);
+            this.latinTarget = RunnerTables.buildFlat(tdfa, latinLimit, true);
+            this.asciiTarget = latinLimit == 128 ? latinTarget : RunnerTables.buildFlat(tdfa, 128, true);
         } else {
             this.asciiRangeFlat = null;
             this.asciiTarget = null;
@@ -1002,15 +1005,18 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /**
-     * Wide-class dispatch (see {@link #wide}): the range-entry index for
-     * {@code cp} in {@code state} — {@code -1} dead, {@link
-     * Integer#MIN_VALUE} state not indexed (caller keeps its binary
-     * search). Exact wherever built: disjoint ranges admit at most one
-     * containing entry, so this resolves precisely the entry the binary
-     * search finds; masks, dead markers, and ops stay in the entry.
+     * The range-index lookup of the walks: the flat Latin-1 table below
+     * {@link #latinLimit} (disjoint ranges — at most one entry contains the
+     * codepoint, so entry priority is moot and the table is exact), else the
+     * wide-class index where the artifact has one (see {@link WideDispatch};
+     * {@link Integer#MIN_VALUE} = state not indexed), else
+     * {@link Integer#MIN_VALUE}.
      */
-    private int wideRangeIndex(int state, int cp) {
-        return wide.rangeIndex(state, cp);
+    private int rangeIndex(int state, int c) {
+        if (asciiRangeFlat != null && c < latinLimit) {
+            return asciiRangeFlat[state * latinLimit + c];
+        }
+        return wide != null ? wide.rangeIndex(state, c) : Integer.MIN_VALUE;
     }
 
     /**
@@ -1037,6 +1043,128 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             }
         }
         return -1;
+    }
+
+    /**
+     * One walk step's transition entry for codepoint {@code c} over
+     * {@code count} entries at {@code base} of {@code table} (layout
+     * {@code (lo, hi, target, ops, requiredMask)}; {@code tableRhp} the
+     * per-entry prefix-max-hi): the flat/wide hit {@code ri} (see
+     * {@link #rangeIndex}), else the binary search — the rightmost entry
+     * with {@code lo <= c}, then the walk-back over the entries that can
+     * contain {@code c} — where the MOST SPECIFIC satisfied mask owns the
+     * step (popcount of {@code requiredMask}; ties fall to the lowest
+     * index, the determinizer order: a pure "lowest index" rule would let a
+     * broad mask-0 range shadow a more-specific dead-marker or gated entry
+     * at a higher lo). A required mask is checked against {@code pf}, the
+     * position's flags (the caller computes them lazily; {@code < 0} = not
+     * yet).
+     *
+     * @return the owning entry's OFFSET, {@code -1} when there is none (no
+     *  containing entry, a failed mask, or a dead marker — never a
+     *  fallthrough to lower-specificity entries, whose contexts are not
+     *  alive here), or {@link #NEEDS_FLAGS} when the answer waits on the
+     *  caller's flags.
+     */
+    private int stepEntry(int[] table, int[] tableRhp, int base, int count, int ri, int c, int pf) {
+        if (ri != Integer.MIN_VALUE) {
+            if (ri < 0) {
+                return -1;
+            }
+            int fo = (base + ri) * 5;
+            int requiredMask = table[fo + 4];
+            if (table[fo + 2] < 0) {
+                return -1;
+            }
+            if (requiredMask == 0) {
+                return fo;
+            }
+            return pf < 0 ? NEEDS_FLAGS : (pf & requiredMask) == requiredMask ? fo : -1;
+        }
+        int rlo = 0, rhi = count - 1, anchor = -1;
+        while (rlo <= rhi) {
+            int mid = (rlo + rhi) >>> 1;
+            if (table[(base + mid) * 5] <= c) {
+                anchor = mid;
+                rlo = mid + 1;
+            } else {
+                rhi = mid - 1;
+            }
+        }
+        int best = -1, bestSpec = -1;
+        for (int i = anchor; i >= 0 && tableRhp[base + i] >= c; i--) {
+            int o = (base + i) * 5;
+            if (c <= table[o + 1]) {
+                int requiredMask = table[o + 4];
+                if (requiredMask != 0) {
+                    if (pf < 0) {
+                        return NEEDS_FLAGS;
+                    }
+                    if ((pf & requiredMask) != requiredMask) {
+                        continue;
+                    }
+                }
+                int spec = Integer.bitCount(requiredMask);
+                if (spec >= bestSpec) {
+                    best = o;
+                    bestSpec = spec;
+                } // >= : lower index wins ties
+            }
+        }
+        return best >= 0 && table[best + 2] < 0 ? -1 : best; // the owning context's dead marker
+    }
+
+    /** {@link #stepEntry} over a state's pruned relation ({@link #ranges}). */
+    private int stepEntry(int[] table, int[] tableRhp, int state, int ri, int c, int pf) {
+        return stepEntry(table, tableRhp, stateBase[state], (stateMeta[state] >>> 1) & 0xFFFF, ri, c, pf);
+    }
+
+    /** A taken transition's tag writes (the entry's ops slot in
+     *  {@link Tdfa#ranges} layout), applied before the state advances. */
+    private void applyEntryOps(int[] table, int o, int[] regs, int pos, TagTree tree) {
+        if (regs != null) {
+            int opsOff = table[o + 3];
+            if (opsOff != 0) {
+                applyOps(ops, opsOff, regs, pos, tree);
+            }
+        }
+    }
+
+    /** A walk's pooled register file, every register nil ({@code -1});
+     *  null when the artifact has no registers. */
+    private int[] freshRegs(MatchScratch sc) {
+        if (regSize == 0) {
+            return null;
+        }
+        int[] regs = takeRegs(regSize, sc);
+        Arrays.fill(regs, 0, regSize, -1);
+        return regs;
+    }
+
+    /** A walk's holder as the public answer: the fixed-base reconstruction
+     *  (see {@link Tdfa#fixedBase}) applied, null kept as the no-match. */
+    private MatchResult toResult(MatchHolder h) {
+        if (h == null) {
+            return null;
+        }
+        if (tdfa.fixedBase != null) {
+            MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
+        }
+        return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+    }
+
+    /** The operation's carrier: a null one is replaced by a fresh carrier —
+     *  except for a {@code \G} artifact, whose previous-match base only the
+     *  matcher's carrier carries (never silently debase). */
+    private MatchScratch carrier(MatchScratch sc) {
+        if (sc == null) {
+            if (needsPrevEnd) {
+                throw new UnsupportedOperationException(
+                    "\\G patterns require the scratch carrier (the previous-match base) — pass the matcher's carrier");
+            }
+            sc = new MatchScratch();
+        }
+        return sc;
     }
 
     @EmittedSurface
@@ -1069,7 +1197,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return runStringAnchoredFast(s);
             }
             trace(Strategy.ANCHORED);
-            return runStringAnchored(s) >= 0;
+            return runStringWalk(s, 0, s.length(), true) >= 0;
         }
         trace(Strategy.GENERIC);
         return runGeneric(input, 0, input.length(), true, new MatchScratch()) != null;
@@ -1099,7 +1227,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // \p{L}{256}) a match at/near 0 answers in O(len) while the
                 // trigger's raw-scan pre-check is O(len^2) in live-set size.
                 trace(Strategy.EXACT_FROM);
-                if (runStringMatchFrom(s, 0, len) >= 0) {
+                if (runStringWalk(s, 0, len, false) >= 0) {
                     return true;
                 }
                 // Literal-prefix candidate scan (see prefixScan): no
@@ -1134,7 +1262,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     if (scanSkipsPairs && Alphabet.pairInterior(s, from)) {
                         continue;
                     }
-                    int res = runStringMatchFrom(s, from, len);
+                    int res = runStringWalk(s, from, len, false);
                     if (res >= 0) {
                         return true;
                     }
@@ -1142,18 +1270,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return false;
             }
             trace(Strategy.EXACT_FROM);
-            return runStringMatchFrom(s, 0, len) >= 0;
+            return runStringWalk(s, 0, len, false) >= 0;
         }
         trace(Strategy.GENERIC);
         return runGeneric(input, 0, input.length(), false, new MatchScratch()) != null;
     }
 
-    /**
-     * Carrier-aware match: {@code sc} holds this call's reusable buffers
-     * (see {@link MatchScratch}); a {@link io.github.jemmix.tdfa.core.engine.Matcher}
-     * passes its own carrier so iteration pools across calls, carrier-less
-     * callers may pass null (a fresh carrier is allocated on demand).
-     */
     @EmittedSurface
     @Override
     public boolean usesPrevMatchEnd() {
@@ -1177,6 +1299,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         return needsDollarEnds;
     }
 
+    /**
+     * Carrier-aware match: {@code sc} holds this call's reusable buffers
+     * (see {@link MatchScratch}); a {@link io.github.jemmix.tdfa.core.engine.Matcher}
+     * passes its own carrier so pooling across calls, carrier-less
+     * callers may pass null (a fresh carrier is allocated on demand).
+     */
     @EmittedSurface
     @Override
     public MatchResult match(CharSequence input, int from, MatchScratch sc) {
@@ -1185,15 +1313,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (from < 0 || from > input.length()) {
             throw fromOutOfBounds(from, input.length());
         }
-        if (sc == null) {
-            if (needsPrevEnd) {
-                // \G consults the previous-match base — semantic state only
-                // the matcher's carrier carries. Never silently debase.
-                throw new UnsupportedOperationException(
-                    "\\G patterns require the scratch carrier (the previous-match base) — pass the matcher's carrier");
-            }
-            sc = new MatchScratch();
-        }
+        sc = carrier(sc);
         MatchHolder h;
         if (needsPrevEnd || needsUnixBits || needsOtherBits || (needsGraphBound && !(input instanceof String))) {
             // \G / the unix and other-bit families / the region and
@@ -1203,8 +1323,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             // carrier) — the region seam's posture, one walk family for the
             // family of bases.
             trace(Strategy.GENERIC);
-            h = runGeneric(input, from, input.length(), false, false, sc, 0, input.length(), 0, input.length(),
-                gBase(sc), gbOrig(sc));
+            h = runGeneric(input, from, input.length(), false, sc);
         } else if (needsGraphBound) {
             // E5 (docs/grapheme-scan-ladder.md): a graph-boundary artifact
             // over a String rides the SEARCH LADDER — the precomposed origin
@@ -1225,13 +1344,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             trace(Strategy.GENERIC);
             h = runGeneric(input, from, input.length(), false, sc);
         }
-        if (h == null) {
-            return null;
-        }
-        if (tdfa.fixedBase != null) {
-            MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
-        }
-        return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+        return toResult(h);
     }
 
     /**
@@ -1269,36 +1382,15 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     @EmittedSurface
     @Override
     public MatchResult matchWhole(CharSequence input, MatchScratch sc) {
-        if (sc == null) {
-            if (needsPrevEnd) {
-                throw new UnsupportedOperationException(
-                    "\\G patterns require the scratch carrier (the previous-match base) — pass the matcher's carrier");
-            }
-            sc = new MatchScratch();
-        }
+        sc = carrier(sc);
         if (needsPrevEnd || needsGraphBound || needsUnixBits || needsOtherBits) {
             // \G / \b{g} artifacts serve the whole discipline through the
             // region-generalized walk (match's routing, the (t, t) shape).
             trace(Strategy.GENERIC);
-            MatchHolder h = runGeneric(input, 0, input.length(), true, true, sc, 0, input.length(), 0, input.length(),
-                gBase(sc), gbOrig(sc));
-            if (h == null) {
-                return null;
-            }
-            if (tdfa.fixedBase != null) {
-                MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
-            }
-            return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+            return toResult(runGeneric(input, 0, input.length(), true, sc));
         }
         trace(input instanceof String ? Strategy.ANCHORED : Strategy.GENERIC);
-        MatchHolder h = wholeWalk(input, 0, input.length(), sc);
-        if (h == null) {
-            return null;
-        }
-        if (tdfa.fixedBase != null) {
-            MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
-        }
-        return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+        return toResult(wholeWalk(input, 0, input.length(), sc));
     }
 
     /**
@@ -1310,25 +1402,15 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         final int[] op = this.ops;
         final int[] sem = this.stateEntryMask;
         final int[] sam = this.stateAcceptMask;
-        final int[] arf = this.asciiRangeFlat; // non-null iff rangesDisjoint
-        final int limit = this.latinLimit;
-        final int[] regs;
         final TagTree tree = multi ? takeTree(sc) : null;
-        if (regSize == 0) {
-            regs = null;
-        } else {
-            regs = takeRegs(regSize, sc);
-            Arrays.fill(regs, 0, regSize, -1);
-        }
+        final int[] regs = freshRegs(sc);
         int state = startState;
         int pos = from;
 
         // Entry check for start state — inline
-        {
-            int entryReq = sem[state];
-            if (entryReq != 0 && !maskSatisfiedCS(input, pos, to, entryReq)) {
-                return null;
-            }
+        int entryReq = sem[state];
+        if (entryReq != 0 && !maskSatisfiedCS(input, pos, to, entryReq)) {
+            return null;
         }
 
         int posFlags = -1;
@@ -1356,103 +1438,26 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 base = stateBase[state];
                 count = (sm[state] >>> 1) & 0xFFFF;
             }
-            int chosen = -1, chosenTarget = 0;
-            int ri;
-            if (wholeState) {
-                ri = Integer.MIN_VALUE; // flat/walk tables index the pruned layout
-            } else if (arf != null && c < limit) {
-                // Disjoint ranges: at most one entry contains c, so entry
-                // priority is moot and the flat table is exact.
-                ri = arf[state * limit + c];
-            } else if (wide != null) {
-                // Same exactness contract as the flat table above (see
-                // WideDispatch); MIN_VALUE = not indexed → binary search.
-                ri = wideRangeIndex(state, c);
-            } else {
-                ri = Integer.MIN_VALUE;
+            // The flat/wide tables index the pruned layout only.
+            int ri = wholeState ? Integer.MIN_VALUE : rangeIndex(state, c);
+            int o = stepEntry(table, tableRhp, base, count, ri, c, posFlags);
+            if (o == NEEDS_FLAGS) {
+                posFlags = positionFlagsCS(input, pos, to);
+                o = stepEntry(table, tableRhp, base, count, ri, c, posFlags);
             }
-            if (ri == Integer.MIN_VALUE) {
-                // Binary search rightmost entry with lo <= c, then walk back
-                // while the per-state prefix-max-hi still reaches c; the MOST
-                // SPECIFIC satisfied mask owns the step (see extractFrom).
-                int rlo = 0, rhi = count - 1, anchor = -1;
-                while (rlo <= rhi) {
-                    int mid = (rlo + rhi) >>> 1;
-                    if (table[(base + mid) * 5] <= c) {
-                        anchor = mid;
-                        rlo = mid + 1;
-                    } else {
-                        rhi = mid - 1;
-                    }
-                }
-                int best = -1, bestSpec = -1;
-                for (int i = anchor; i >= 0 && tableRhp[base + i] >= c; i--) {
-                    int o = (base + i) * 5;
-                    if (c <= table[o + 1]) {
-                        int requiredMask = table[o + 4];
-                        if (requiredMask != 0) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlagsCS(input, pos, to);
-                            }
-                            if ((posFlags & requiredMask) != requiredMask) {
-                                continue;
-                            }
-                        }
-                        int spec = Integer.bitCount(requiredMask);
-                        if (spec >= bestSpec) {
-                            best = i;
-                            bestSpec = spec;
-                        } // >= : lower index wins ties
-                    }
-                }
-                if (best >= 0) {
-                    int o = (base + best) * 5;
-                    int target = table[o + 2];
-                    if (target < 0) {
-                        return null;
-                    } // dead marker of the owning context
-                    chosen = o;
-                    chosenTarget = target;
-                }
-            } else if (ri >= 0) {
-                int o = (base + ri) * 5;
-                int target = table[o + 2];
-                if (target >= 0) {
-                    int requiredMask = table[o + 4];
-                    boolean ok = requiredMask == 0;
-                    if (!ok) {
-                        if (posFlags < 0) {
-                            posFlags = positionFlagsCS(input, pos, to);
-                        }
-                        ok = (posFlags & requiredMask) == requiredMask;
-                    }
-                    if (ok) {
-                        chosen = o;
-                        chosenTarget = target;
-                    }
-                }
+            if (o < 0) {
+                return null; // dead: no full match through this prefix
             }
-            if (chosen < 0) {
-                return null;
-            } // dead: no full match through this prefix
-              // Target entry mask is a position predicate, evaluated BEFORE the
-              // transition's ops run (see extractFrom).
+            // Target entry mask is a position predicate, evaluated BEFORE the
+            // transition's ops run (see extractFrom).
             int width = c > 0xFFFF ? 2 : 1;
-            int entryReqNext = sem[chosenTarget];
+            int entryReqNext = sem[table[o + 2]];
             if (entryReqNext != 0 && !maskSatisfiedCS(input, pos + width, to, entryReqNext)) {
                 return null;
             }
-            if (regs != null) {
-                int opsOff = table[chosen + 3];
-                if (opsOff != 0) {
-                    applyOps(op, opsOff, regs, pos, tree);
-                }
-            }
-            state = chosenTarget;
-            if (width == 2) {
-                pos++;
-            }
-            pos++;
+            applyEntryOps(table, o, regs, pos, tree);
+            state = table[o + 2];
+            pos += width;
             posFlags = -1;
         }
         // EOF: an alive accept config here consumed exactly [from, to) — a
@@ -1465,8 +1470,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (fm != null) {
             int cell = fm[state * posCells + eofFlags];
             if (cell < 0) {
-                return null;
-            } // no accept config alive under these posFlags
+                return null; // no accept config alive under these posFlags
+            }
             if (regs != null && cell != 0) {
                 applyOps(op, cell, regs, to, tree);
             }
@@ -1603,17 +1608,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     return h;
                 }
                 trace(Strategy.WALK_RESTART);
-                int maxStart = absBeginBound ? from : to;
-                for (int s = Math.max(from + 1, w); s <= maxStart; s++) {
-                    if (scanSkipsPairs && Alphabet.pairInterior(input, s)) {
-                        continue;
-                    }
-                    h = fastPath ? tryStartFast(input, s, to, sc) : extractFrom(input, s, to, sc);
-                    if (h != null) {
-                        return h;
-                    }
-                }
-                return null;
+                return windowedRestarts(input, from, w, absBeginBound ? from : to, to, sc);
             }
             case WALK_RESTART :
             default :
@@ -1645,16 +1640,19 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             return h;
         }
         int w = scanSkipsPairs ? triggerScan(input, from, to, sc) : unitTrigger(input, from, to, sc);
-        if (w < 0) {
-            return null;
-        }
+        return w < 0 ? null : windowedRestarts(input, from, w, maxStart, to, sc);
+    }
+
+    /** Exact walks from every viable start of the kill-point window —
+     *  {@code [max(from + 1, w), maxStart]}, the pair-interior guard kept
+     *  (the forced entries' restart loop). */
+    private MatchHolder windowedRestarts(String input, int from, int w, int maxStart, int to, MatchScratch sc) {
         for (int s = Math.max(from + 1, w); s <= maxStart; s++) {
-            if (scanSkipsPairs && Alphabet.pairInterior(input, s)) {
-                continue;
-            }
-            h = fastPath ? tryStartFast(input, s, to, sc) : extractFrom(input, s, to, sc);
-            if (h != null) {
-                return h;
+            if (!scanSkipsPairs || !Alphabet.pairInterior(input, s)) {
+                MatchHolder h = extractWalkAt(input, s, to, sc);
+                if (h != null) {
+                    return h;
+                }
             }
         }
         return null;
@@ -1669,20 +1667,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         final int[] op = this.ops;
         final int[] sem = this.stateEntryMask;
         final int[] sam = this.stateAcceptMask;
-        final int[] arf = this.asciiRangeFlat; // non-null iff rangesDisjoint
-        final int limit = this.latinLimit;
         // Pooled regs (per-call carrier): the candidate-scan loops call this
         // per candidate and most walks fail — no allocation on that path. The
         // success path clones (line below) before returning, so the pool is
         // never handed out.
-        final int[] regs;
         final TagTree tree = multi ? takeTree(sc) : null;
-        if (regSize == 0) {
-            regs = null;
-        } else {
-            regs = takeRegs(regSize, sc);
-            Arrays.fill(regs, 0, regSize, -1);
-        }
+        final int[] regs = freshRegs(sc);
         int state = startState;
         int lastAcceptPos = -1;
         boolean haveAccept = false;
@@ -1816,106 +1806,17 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 break;
             }
             int c = Alphabet.decode(input, pos, to);
-            int base = stateBase[state];
-            int count = (meta >>> 1) & 0xFFFF;
-            int chosen = -1, chosenTarget = 0;
-            int ri;
-            if (arf != null && c < limit) {
-                // Disjoint ranges: at most one entry contains c, so entry
-                // priority is moot and the flat table is exact.
-                ri = arf[state * limit + c];
-            } else if (wide != null) {
-                // Wide dispatch: exact under the same disjointness contract
-                // (see WideDispatch); MIN_VALUE = state not indexed → the
-                // binary search below (overlapping masked artifacts).
-                ri = wideRangeIndex(state, c);
-            } else {
-                ri = Integer.MIN_VALUE;
-            }
-            if (ri == Integer.MIN_VALUE) {
-                // Binary search rightmost entry with lo <= c, then walk back
-                // while the per-state prefix-max-hi still reaches c: visits
-                // exactly the entries that can contain c, in
-                // lowest-index-first priority order.
-                int rlo = 0, rhi = count - 1, anchor = -1;
-                while (rlo <= rhi) {
-                    int mid = (rlo + rhi) >>> 1;
-                    if (rg[(base + mid) * 5] <= c) {
-                        anchor = mid;
-                        rlo = mid + 1;
-                    } else {
-                        rhi = mid - 1;
-                    }
+            // Flat/wide dispatch, else the binary search + prefix-max walk
+            // with most-specific-mask ownership (see stepEntry).
+            int o = stepEntry(rg, rhp, state, rangeIndex(state, c), c, posFlags);
+            if (o < 0) {
+                if (o == NEEDS_FLAGS) {
+                    posFlags = positionFlags(input, pos, to, sc);
+                    o = stepEntry(rg, rhp, state, rangeIndex(state, c), c, posFlags);
                 }
-                // Walk back over containing entries. Ownership: the MOST
-                // SPECIFIC satisfied mask wins (popcount of requiredMask);
-                // ties fall to the lowest index (determinizer order). Pure
-                // "lowest index" is wrong once overlapping contexts' ranges
-                // differ in lo — a more-specific (e.g. dead-marker) entry at
-                // a HIGHER lo/index gets shadowed by a broad mask-0 range
-                // (e.g. .+?\b[^\d]* extending past its \b-gated accept
-                // through the lazy body's '.' entry).
-                int best = -1, bestSpec = -1;
-                for (int i = anchor; i >= 0 && rhp[base + i] >= c; i--) {
-                    int o = (base + i) * 5;
-                    if (c <= rg[o + 1]) {
-                        int requiredMask = rg[o + 4];
-                        if (requiredMask != 0) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to, sc);
-                            }
-                            if ((posFlags & requiredMask) != requiredMask) {
-                                continue;
-                            }
-                        }
-                        int spec = Integer.bitCount(requiredMask);
-                        if (spec >= bestSpec) {
-                            best = i;
-                            bestSpec = spec;
-                        } // >= : lower index wins ties
-                    }
+                if (o < 0) {
+                    break;
                 }
-                if (best >= 0) {
-                    int o = (base + best) * 5;
-                    int target = rg[o + 2];
-                    if (target < 0) {
-                        // Dead marker of the OWNING context (lowest satisfied):
-                        // no continuation exists under this posFlags — lower-
-                        // specificity ranges belong to contexts not alive here.
-                        if (WTRACE) {
-                            System.err.println("[walk]   c=" + Integer.toHexString(c) + " DEAD idx " + best + " mask="
-                                + Integer.toBinaryString(rg[o + 4]) + " (M=" + Integer.toBinaryString(posFlags) + ")");
-                        }
-                        break;
-                    }
-                    if (WTRACE) {
-                        System.err.println("[walk]   c=" + Integer.toHexString(c) + " pick idx " + best + " lo="
-                            + Integer.toHexString(rg[o]) + " mask=" + Integer.toBinaryString(rg[o + 4]) + " -> "
-                            + target + " (M=" + Integer.toBinaryString(posFlags) + ")");
-                    }
-                    chosen = o;
-                    chosenTarget = target;
-                }
-            } else if (ri >= 0) {
-                int o = (base + ri) * 5;
-                int target = rg[o + 2];
-                if (target >= 0) {
-                    int requiredMask = rg[o + 4];
-                    boolean ok = requiredMask == 0;
-                    if (!ok) {
-                        if (posFlags < 0) {
-                            posFlags = positionFlags(input, pos, to, sc);
-                        }
-                        ok = (posFlags & requiredMask) == requiredMask;
-                    }
-                    if (ok) {
-                        chosen = o;
-                        chosenTarget = target;
-                    }
-                }
-            }
-            if (chosen < 0) {
-                break;
             }
             // Target entry mask is a position predicate, evaluated BEFORE the
             // transition's ops run: a mask-failing transition is never taken,
@@ -1923,17 +1824,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             // later-recorded accept would read them — e.g. a skipped group
             // reporting empty instead of null).
             int width = c > 0xFFFF ? 2 : 1;
-            int entryReqNext = sem[chosenTarget];
+            int entryReqNext = sem[rg[o + 2]];
             if (entryReqNext != 0 && !maskSatisfied(input, pos + width, to, entryReqNext, sc)) {
                 break;
             }
-            if (regs != null) {
-                int opsOff = rg[chosen + 3];
-                if (opsOff != 0) {
-                    applyOps(op, opsOff, regs, pos, tree);
-                }
-            }
-            state = chosenTarget;
+            applyEntryOps(rg, o, regs, pos, tree);
+            state = rg[o + 2];
             if (width == 2) {
                 pos++;
             }
@@ -1969,14 +1865,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             if (rg[o + 2] < 0) {
                 continue;
             } // dead: never a first char
-            int lo = Math.max(rg[o], 0), hi = Math.min(rg[o + 1], 0xFFFF);
-            for (int c = lo; c <= hi; c++) {
-                bits[c >>> 6] |= 1L << (c & 63);
-            }
+            RunnerTables.setRangeBits(bits, rg[o], rg[o + 1]);
             if (rg[o + 1] > 0xFFFF) {
-                for (int c = 0xD800; c <= 0xDBFF; c++) {
-                    bits[c >>> 6] |= 1L << (c & 63);
-                }
+                RunnerTables.setRangeBits(bits, 0xD800, 0xDBFF);
             }
             any = true;
         }
@@ -2446,9 +2337,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (nwords == 0) {
             return -1;
         }
-        final int[] rg = ranges;
         final int[] at = asciiTarget;
-        final WideDispatch wd = this.wide;
         final int[] ab = acceptBits;
         final int ss = startState;
 
@@ -2534,15 +2423,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // kills. One dispatch instead of the bitset iteration; the
                 // origin carried to the target is origin[ss], exactly what
                 // the general loop below would read for the lone live state.
-                int ri = wd != null ? wd.rangeIndex(ss, c) : WideDispatch.NONE;
-                int target;
-                if (ri == WideDispatch.NONE) {
-                    target = disjointTarget(ss, c);
-                } else if (ri >= 0) {
-                    target = rg[(stateBase[ss] + ri) * 5 + 2];
-                } else {
-                    target = -1;
-                }
+                int target = simTarget(ss, c);
                 if (target >= 0) {
                     setOrigin(next, originNext, target, origin[ss]);
                     fired = true;
@@ -2561,41 +2442,19 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                         }
                     }
                 }
-            } else if (wd != null && c >= 128) {
+            } else {
                 // Wide classes past Latin-1: one index lookup per live state
                 // (see WideDispatch) — the sim's per-char cost on unicode
                 // text drops from a range search to a couple of loads.
-                // Narrow states under the index threshold keep the search.
+                // Narrow states under the index threshold keep the search
+                // (rangesDisjoint == true on the fast path).
                 for (int w = 0; w < nwords; w++) {
                     int bits = live[w];
                     while (bits != 0) {
                         int bit = Integer.numberOfTrailingZeros(bits);
                         bits &= bits - 1;
                         int s = (w << 5) + bit;
-                        int ri = wd.rangeIndex(s, c);
-                        int target;
-                        if (ri == WideDispatch.NONE) {
-                            target = disjointTarget(s, c);
-                        } else if (ri >= 0) {
-                            target = rg[(stateBase[s] + ri) * 5 + 2];
-                        } else {
-                            target = -1;
-                        }
-                        if (target >= 0) {
-                            setOrigin(next, originNext, target, origin[s]);
-                            fired = true;
-                        }
-                    }
-                }
-            } else {
-                for (int w = 0; w < nwords; w++) {
-                    int bits = live[w];
-                    while (bits != 0) {
-                        int bit = Integer.numberOfTrailingZeros(bits);
-                        bits &= bits - 1;
-                        int s = (w << 5) + bit;
-                        // rangesDisjoint == true on the fast path — binary search
-                        int target = disjointTarget(s, c);
+                        int target = simTarget(s, c);
                         if (target >= 0) {
                             setOrigin(next, originNext, target, origin[s]);
                             fired = true;
@@ -2625,9 +2484,19 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /**
+     * The origin sim's target for a non-ASCII step: the wide index where
+     * the state has one (see {@link WideDispatch}), else the disjoint
+     * binary search ({@code -1} dead or absent).
+     */
+    private int simTarget(int s, int c) {
+        int ri = wide != null ? wide.rangeIndex(s, c) : WideDispatch.NONE;
+        return ri == WideDispatch.NONE ? disjointTarget(s, c) : ri >= 0 ? ranges[(stateBase[s] + ri) * 5 + 2] : -1;
+    }
+
+    /**
      * Ultra-tight anchored match for DFAs with no masks and disjoint ranges.
      * Uses a flat precomputed target table: one array load per char.
-     * Falls back to {@link #runStringAnchored} on non-ASCII input.
+     * Falls back to {@link #runStringWalk(String, int, int, boolean)} on non-ASCII input.
      */
     private boolean runStringAnchoredFast(String input) {
         final int to = input.length();
@@ -2638,7 +2507,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         for (int pos = 0; pos < to; pos++) {
             char c = input.charAt(pos);
             if (c >= limit) {
-                return runStringAnchored(input) >= 0;
+                return runStringWalk(input, 0, to, true) >= 0;
             }
             state = at[state * limit + c];
             if (state < 0) {
@@ -2715,7 +2584,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             if (c < limit) {
                 ri = arf[state * limit + c];
             } else if (wide != null) {
-                ri = wideRangeIndex(state, c);
+                ri = wide.rangeIndex(state, c);
             } else {
                 ri = Integer.MIN_VALUE;
             }
@@ -2852,14 +2721,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // non-ASCII fallback below re-enters the generic extract path, which
         // refills the same carrier — safe: it never aliases a live caller's
         // [0, regSize) window (each taker refills before use).
-        final int[] regs;
         final TagTree tree = multi ? takeTree(sc) : null;
-        if (regSize == 0) {
-            regs = null;
-        } else {
-            regs = takeRegs(regSize, sc);
-            Arrays.fill(regs, 0, regSize, -1);
-        }
+        final int[] regs = freshRegs(sc);
         int state = startState;
         int lastAcceptPos = -1;
         boolean haveAccept = false;
@@ -2925,7 +2788,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // walk keeps its registers/accept state instead of bailing
                 // to extractFrom. MIN_VALUE (state not indexed) still bails.
                 int cp = Alphabet.decode(input, pos, to);
-                ri = wideRangeIndex(state, cp);
+                ri = wide.rangeIndex(state, cp);
                 if (ri != Integer.MIN_VALUE) {
                     width = cp > 0xFFFF ? 2 : 1;
                 }
@@ -2943,12 +2806,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             if (target < 0) {
                 break;
             }
-            if (regs != null) {
-                int opsOff = rg[mo + 3];
-                if (opsOff != 0) {
-                    applyOps(op, opsOff, regs, pos, tree);
-                }
-            }
+            applyEntryOps(rg, mo, regs, pos, tree);
             state = target;
             if (width == 2) {
                 pos++;
@@ -2967,214 +2825,24 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /**
-     * Anchored String match. Returns lastAcceptPos (>=0) on match, -1 on no match. No allocation.
+     * Tagless String walk from {@code from}, the boolean ladders' exact
+     * walk: returns the recorded accept position ({@code lastAcceptPos}) or
+     * -1. No allocation. Two disciplines on one machine. A {@code whole}
+     * walk ({@code matches()}: the anchored walk of {@code [0, to)}) records
+     * every accept, consults neither the stop table nor the possessive-exit
+     * gate (java's ENDANCHOR backtracker explores through both), and
+     * answers {@code to} only — an accept exactly at the region end.
+     * Otherwise the walk is one unanchored start: leftmost-first
+     * stop-on-accept, the possessive-exit completion gate (see
+     * {@link #exitGateKills}), and the last recorded accept as the answer.
+     * Dispatch, mask ownership and dead markers are {@link #stepEntry}'s
+     * (the extract walk's machine, without registers).
      */
-    private int runStringAnchored(String input) {
+    private int runStringWalk(String input, int from, int to, boolean whole) {
         final int[] sm = this.stateMeta;
         final int[] rg = this.ranges;
         final int[] sem = this.stateEntryMask;
         final int[] sam = this.stateAcceptMask;
-        final int to = input.length();
-
-        int state = startState;
-        int lastAcceptPos = -1;
-
-        // Entry check for start state — inline
-        {
-            int entryReq = sem[state];
-            if (entryReq != 0 && !maskSatisfied(input, 0, to, entryReq)) {
-                return -1;
-            }
-        }
-
-        int posFlags = -1; // lazy: -1 means not yet computed for current pos
-        for (int pos = 0; pos <= to; pos++) {
-            int meta = sm[state];
-            if ((meta & 1) != 0) {
-                int acceptMask = sam[state];
-                if (acceptMask == 0) {
-                    lastAcceptPos = pos;
-                } else {
-                    if (posFlags < 0) {
-                        posFlags = positionFlags(input, pos, to);
-                    }
-                    if ((posFlags & acceptMask) == acceptMask) {
-                        lastAcceptPos = pos;
-                    }
-                }
-            }
-            if (pos == to) {
-                break;
-            }
-            int c = Alphabet.decode(input, pos, to);
-            int base = stateBase[state];
-            int count = (meta >>> 1) & 0xFFFF;
-            boolean matched = false;
-            if (asciiTables) {
-                // ASCII fast path: direct table lookup; wide classes keep it
-                // past Latin-1 via the wide dispatch index (exact under the
-                // same disjointness; MIN_VALUE → binary search below).
-                int ri;
-                if (c < latinLimit) {
-                    ri = asciiRangeFlat[state * latinLimit + c];
-                } else if (wide != null) {
-                    ri = wideRangeIndex(state, c);
-                } else {
-                    ri = -2;
-                }
-                if (ri >= 0) {
-                    int mo = (base + ri) * 5;
-                    int target = rg[mo + 2];
-                    if (target >= 0) {
-                        int requiredMask = rg[mo + 4];
-                        boolean maskOk = requiredMask == 0;
-                        if (!maskOk) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to);
-                            }
-                            maskOk = (posFlags & requiredMask) == requiredMask;
-                        }
-                        if (maskOk) {
-                            state = target;
-                            if (c > 0xFFFF) {
-                                pos++;
-                            }
-                            int entryReq = sem[state];
-                            if (entryReq == 0 || maskSatisfied(input, pos + 1, to, entryReq)) {
-                                matched = true;
-                            } else {
-                                return lastAcceptPos == to ? lastAcceptPos : -1;
-                            }
-                        }
-                    }
-                } else if (ri == -1) {
-                    break; // dead ASCII char
-                } else {
-                    // Non-ASCII: binary search
-                    int rlo = 0, rhi = count - 1;
-                    while (rlo <= rhi) {
-                        int mid = (rlo + rhi) >>> 1;
-                        int mo = (base + mid) * 5;
-                        if (c < rg[mo]) {
-                            rhi = mid - 1;
-                            continue;
-                        }
-                        if (c > rg[mo + 1]) {
-                            rlo = mid + 1;
-                            continue;
-                        }
-                        int target = rg[mo + 2];
-                        if (target < 0) {
-                            break;
-                        }
-                        int requiredMask = rg[mo + 4];
-                        if (requiredMask != 0) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to);
-                            }
-                            if ((posFlags & requiredMask) != requiredMask) {
-                                break;
-                            }
-                        }
-                        state = target;
-                        if (c > 0xFFFF) {
-                            pos++;
-                        }
-                        int entryReq = sem[state];
-                        if (entryReq != 0) {
-                            if (!maskSatisfied(input, pos + 1, to, entryReq)) {
-                                return lastAcceptPos == to ? lastAcceptPos : -1;
-                            }
-                        }
-                        matched = true;
-                        break;
-                    }
-                }
-            } else {
-                // Non-disjoint state: binary search + prefix-max walk. Ownership
-                // protocol (same as extractFrom / runStringMatchFrom /
-                // runGeneric): the MOST SPECIFIC satisfied mask wins (popcount of
-                // requiredMask), ties to the lowest index; a dead marker of the
-                // OWNING entry kills the walk — no fallthrough to lower-specificity
-                // entries, whose contexts are not alive here. A pure
-                // lowest-index + transparent-dead rule would let matches()
-                // return true where match()/find() find nothing on
-                // overlapping-mask-context patterns.
-                int rlo = 0, rhi = count - 1, anchor = -1;
-                while (rlo <= rhi) {
-                    int mid = (rlo + rhi) >>> 1;
-                    if (rg[(base + mid) * 5] <= c) {
-                        anchor = mid;
-                        rlo = mid + 1;
-                    } else {
-                        rhi = mid - 1;
-                    }
-                }
-                int chosen = -1, chosenTarget = 0;
-                int best = -1, bestSpec = -1;
-                for (int i = anchor; i >= 0 && rhp[base + i] >= c; i--) {
-                    int o = (base + i) * 5;
-                    if (c <= rg[o + 1]) {
-                        int requiredMask = rg[o + 4];
-                        if (requiredMask != 0) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to);
-                            }
-                            if ((posFlags & requiredMask) != requiredMask) {
-                                continue;
-                            }
-                        }
-                        int spec = Integer.bitCount(requiredMask);
-                        if (spec >= bestSpec) {
-                            best = i;
-                            bestSpec = spec;
-                        } // >= : lower index wins ties
-                    }
-                }
-                if (best >= 0) {
-                    int o = (base + best) * 5;
-                    int target = rg[o + 2];
-                    if (target >= 0) {
-                        chosen = o;
-                        chosenTarget = target;
-                    }
-                    // target < 0: dead marker of the owning context — leave
-                    // chosen < 0; the walk ends (matched=false) and the final
-                    // lastAcceptPos check decides, exactly like extractFrom's
-                    // loop break.
-                }
-                if (chosen >= 0) {
-                    state = chosenTarget;
-                    if (c > 0xFFFF) {
-                        pos++;
-                    }
-                    int entryReq = sem[state];
-                    if (entryReq != 0) {
-                        if (!maskSatisfied(input, pos + 1, to, entryReq)) {
-                            return lastAcceptPos == to ? lastAcceptPos : -1;
-                        }
-                    }
-                    matched = true;
-                }
-            }
-            if (!matched) {
-                break;
-            }
-            posFlags = -1;
-        }
-        return lastAcceptPos == to ? lastAcceptPos : -1;
-    }
-
-    /**
-     * String match from position, returns lastAcceptPos or -1. No allocation.
-     */
-    private int runStringMatchFrom(String input, int from, int to) {
-        final int[] sm = this.stateMeta;
-        final int[] rg = this.ranges;
-        final int[] sem = this.stateEntryMask;
-        final int[] sam = this.stateAcceptMask;
-        final int[] arf = this.asciiRangeFlat; // non-null iff rangesDisjoint
-        final int limit = this.latinLimit;
         int state = startState;
         int lastAcceptPos = -1;
         boolean haveAccept = false;
@@ -3198,14 +2866,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // no `continue` here (it would skip the transition and
                 // freeze the walk state); the suppressed accept simply
                 // falls through to the step below.
-                boolean gateKilled = (meta & EXIT_GATE_META) != 0 && exitGateKills(input, pos, to, meta);
+                boolean gateKilled = !whole && (meta & EXIT_GATE_META) != 0 && exitGateKills(input, pos, to, meta);
                 int acceptMask = sam[state];
                 if (acceptMask == 0) {
                     if (!gateKilled) {
                         haveAccept = true;
                         lastAcceptPos = pos;
                     }
-                    if (!longestMatch) {
+                    if (!whole && !longestMatch) {
                         if (posFlags < 0 && stopMaskUniform == null) {
                             posFlags = positionFlags(input, pos, to);
                         }
@@ -3220,7 +2888,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     if ((posFlags & acceptMask) == acceptMask && !gateKilled) {
                         haveAccept = true;
                         lastAcceptPos = pos;
-                        if (!longestMatch && stopNow(state, posFlags)) {
+                        if (!whole && !longestMatch && stopNow(state, posFlags)) {
                             break;
                         }
                     }
@@ -3230,140 +2898,31 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 break;
             }
             int c = Alphabet.decode(input, pos, to);
-            int base = stateBase[state];
-            int count = (meta >>> 1) & 0xFFFF;
-            boolean matched = false;
-            int riFlat;
-            if (arf != null && c < limit) {
-                riFlat = arf[state * limit + c];
-            } else if (wide != null) {
-                // Wide dispatch (exact under disjointness — see WideDispatch);
-                // MIN_VALUE = state not indexed → the binary search below.
-                riFlat = wideRangeIndex(state, c);
-            } else {
-                riFlat = Integer.MIN_VALUE;
+            int o = stepEntry(rg, rhp, state, rangeIndex(state, c), c, posFlags);
+            if (o == NEEDS_FLAGS) {
+                posFlags = positionFlags(input, pos, to);
+                o = stepEntry(rg, rhp, state, rangeIndex(state, c), c, posFlags);
             }
-            if (riFlat != Integer.MIN_VALUE) {
-                // disjoint flat lookup: exact (priority moot, single entry)
-                if (riFlat >= 0) {
-                    int mo = (base + riFlat) * 5;
-                    int target = rg[mo + 2];
-                    if (target < 0) {
-                        return haveAccept ? lastAcceptPos : -1;
-                    }
-                    int requiredMask = rg[mo + 4];
-                    if (requiredMask != 0) {
-                        if (posFlags < 0) {
-                            posFlags = positionFlags(input, pos, to);
-                        }
-                        if ((posFlags & requiredMask) != requiredMask) {
-                            return haveAccept ? lastAcceptPos : -1;
-                        }
-                    }
-                    state = target;
-                    if (c > 0xFFFF) {
-                        pos++;
-                    }
-                    int entryReq = sem[state];
-                    if (entryReq != 0 && !maskSatisfied(input, pos + 1, to, entryReq)) {
-                        return haveAccept ? lastAcceptPos : -1;
-                    }
-                    matched = true;
-                }
-            } else if (rangesDisjoint) {
-                int rlo = 0, rhi = count - 1;
-                while (rlo <= rhi) {
-                    int mid = (rlo + rhi) >>> 1;
-                    int mo = (base + mid) * 5;
-                    if (c < rg[mo]) {
-                        rhi = mid - 1;
-                        continue;
-                    }
-                    if (c > rg[mo + 1]) {
-                        rlo = mid + 1;
-                        continue;
-                    }
-                    int target = rg[mo + 2];
-                    if (target < 0) {
-                        return haveAccept ? lastAcceptPos : -1;
-                    }
-                    int requiredMask = rg[mo + 4];
-                    if (requiredMask != 0) {
-                        if (posFlags < 0) {
-                            posFlags = positionFlags(input, pos, to);
-                        }
-                        if ((posFlags & requiredMask) != requiredMask) {
-                            return haveAccept ? lastAcceptPos : -1;
-                        }
-                    }
-                    state = target;
-                    if (c > 0xFFFF) {
-                        pos++;
-                    }
-                    int entryReq = sem[state];
-                    if (entryReq != 0 && !maskSatisfied(input, pos + 1, to, entryReq)) {
-                        return haveAccept ? lastAcceptPos : -1;
-                    }
-                    matched = true;
-                    break;
-                }
-            } else {
-                // Non-disjoint state: binary search + prefix-max walk.
-                int rlo = 0, rhi = count - 1, anchor = -1;
-                while (rlo <= rhi) {
-                    int mid = (rlo + rhi) >>> 1;
-                    if (rg[(base + mid) * 5] <= c) {
-                        anchor = mid;
-                        rlo = mid + 1;
-                    } else {
-                        rhi = mid - 1;
-                    }
-                }
-                int chosen = -1, chosenTarget = 0;
-                // Most-specific satisfied mask owns the step (popcount, ties
-                // to lowest index) — see extractFrom for the protocol; no
-                // fallthrough past a dead owning context, no shadowing of
-                // specific entries by broad mask-0 ranges either.
-                int bestSpec = -1;
-                for (int i = anchor; i >= 0 && rhp[base + i] >= c; i--) {
-                    int o = (base + i) * 5;
-                    if (c <= rg[o + 1]) {
-                        int requiredMask = rg[o + 4];
-                        if (requiredMask != 0) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlags(input, pos, to);
-                            }
-                            if ((posFlags & requiredMask) != requiredMask) {
-                                continue;
-                            }
-                        }
-                        int spec = Integer.bitCount(requiredMask);
-                        if (spec >= bestSpec) {
-                            chosen = o;
-                            chosenTarget = rg[o + 2];
-                            bestSpec = spec;
-                        }
-                    }
-                }
-                if (chosen < 0 || chosenTarget < 0) {
-                    return haveAccept ? lastAcceptPos : -1; // owning context dead: no fallthrough
-                }
-                {
-                    state = chosenTarget;
-                    if (c > 0xFFFF) {
-                        pos++;
-                    }
-                    int entryReq = sem[state];
-                    if (entryReq != 0 && !maskSatisfied(input, pos + 1, to, entryReq)) {
-                        return haveAccept ? lastAcceptPos : -1;
-                    }
-                    matched = true;
-                }
+            if (o < 0) {
+                return walkEnd(whole, haveAccept, lastAcceptPos, to); // no continuation: dead, gated out or masked
             }
-            if (!matched) {
-                break;
+            state = rg[o + 2];
+            if (c > 0xFFFF) {
+                pos++;
+            }
+            int entryReq = sem[state];
+            if (entryReq != 0 && !maskSatisfied(input, pos + 1, to, entryReq)) {
+                return walkEnd(whole, haveAccept, lastAcceptPos, to);
             }
             posFlags = -1;
+        }
+        return walkEnd(whole, haveAccept, lastAcceptPos, to);
+    }
+
+    /** {@link #runStringWalk}'s answer at a dead end or the walk's end. */
+    private static int walkEnd(boolean whole, boolean haveAccept, int lastAcceptPos, int to) {
+        if (whole) {
+            return lastAcceptPos == to ? lastAcceptPos : -1;
         }
         return haveAccept ? lastAcceptPos : -1;
     }
@@ -3664,14 +3223,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // successful escapes clone into the MatchHolder, so reuse is safe.
         int startSearch = from;
         while (true) {
-            final int[] regs;
             final TagTree tree = multi ? takeTree(sc) : null;
-            if (regSize == 0) {
-                regs = null;
-            } else {
-                regs = takeRegs(regSize, sc);
-                Arrays.fill(regs, 0, regSize, -1);
-            }
+            final int[] regs = freshRegs(sc);
             int state = startState;
             int lastAcceptPos = -1;
             boolean haveAccept = false;
@@ -3841,81 +3394,27 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     base = stateBase[state];
                     count = (meta >>> 1) & 0xFFFF;
                 }
-                int chosen = -1, chosenTarget = 0;
-                // The flat/wide tables index the pruned layout only.
-                int riW = wholeState || wide == null ? Integer.MIN_VALUE : wideRangeIndex(state, c);
-                if (riW != Integer.MIN_VALUE) {
-                    // Wide dispatch (see WideDispatch): the one containing
-                    // entry, exact under disjointness. A dead marker or an
-                    // unsatisfied required mask ends the walk — no other
-                    // entry contains c, so there is nothing to fall to.
-                    if (riW >= 0) {
-                        int o = (base + riW) * 5;
-                        chosen = o;
-                        chosenTarget = table[o + 2];
-                        int requiredMask = table[o + 4];
-                        if (requiredMask != 0) {
-                            if (posFlags < 0) {
-                                posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                            }
-                            if ((posFlags & requiredMask) != requiredMask) {
-                                chosen = -1;
-                            }
-                        }
-                    }
-                } else {
-                    // Binary search + prefix-max walk (CharSequence variant).
-                    int rlo = 0, rhi = count - 1, anchor = -1;
-                    while (rlo <= rhi) {
-                        int mid = (rlo + rhi) >>> 1;
-                        if (table[(base + mid) * 5] <= c) {
-                            anchor = mid;
-                            rlo = mid + 1;
-                        } else {
-                            rhi = mid - 1;
-                        }
-                    }
-                    // Most-specific satisfied mask owns the step (popcount, ties
-                    // to lowest index) — see extractFrom for the protocol.
-                    int bestSpec = -1;
-                    for (int i = anchor; i >= 0 && tableRhp[base + i] >= c; i--) {
-                        int o = (base + i) * 5;
-                        if (c <= table[o + 1]) {
-                            int requiredMask = table[o + 4];
-                            if (requiredMask != 0) {
-                                if (posFlags < 0) {
-                                    posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                                }
-                                if ((posFlags & requiredMask) != requiredMask) {
-                                    continue;
-                                }
-                            }
-                            int spec = Integer.bitCount(requiredMask);
-                            if (spec >= bestSpec) {
-                                chosen = o;
-                                chosenTarget = table[o + 2];
-                                bestSpec = spec;
-                            }
-                        }
-                    }
+                // The flat/wide tables index the pruned layout only: a whole
+                // state keeps the binary search (see stepEntry).
+                int o = stepEntry(table, tableRhp, base, count,
+                    wholeState || wide == null ? Integer.MIN_VALUE : wide.rangeIndex(state, c), c, posFlags);
+                if (o == NEEDS_FLAGS) {
+                    posFlags = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                    o = stepEntry(table, tableRhp, base, count,
+                        wholeState || wide == null ? Integer.MIN_VALUE : wide.rangeIndex(state, c), c, posFlags);
                 }
-                if (chosen < 0 || chosenTarget < 0) {
+                if (o < 0 || table[o + 2] < 0) {
                     break;
                 }
                 // Mask before ops — see extractFrom.
                 int width = c > 0xFFFF ? 2 : 1;
-                int entryReqNext = stateEntryMask[chosenTarget];
+                int entryReqNext = stateEntryMask[table[o + 2]];
                 if (entryReqNext != 0
                     && !maskSatisfiedRgn(input, pos + width, to, entryReqNext, bBase, eBase, wFrom, wTo, gBase, gbO)) {
                     break;
                 }
-                if (regs != null) {
-                    int opsOff = table[chosen + 3];
-                    if (opsOff != 0) {
-                        applyOps(ops, opsOff, regs, pos, tree);
-                    }
-                }
-                state = chosenTarget;
+                applyEntryOps(table, o, regs, pos, tree);
+                state = table[o + 2];
                 if (width == 2) {
                     pos++;
                 }
@@ -4270,24 +3769,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (sc == null) {
             sc = new MatchScratch();
         }
-        int bBase = anchoringBounds ? regionFrom : 0;
-        int eBase = anchoringBounds ? to : input.length();
-        int wFrom = transparentBounds ? 0 : regionFrom;
-        int wTo = transparentBounds ? input.length() : to;
-        trace(Strategy.GENERIC);
-        MatchHolder h =
-            runGeneric(input, scanFrom, to, false, false, sc, bBase, eBase, wFrom, wTo, gBase(sc), gbOrig(sc));
-        if (h == null) {
-            return null;
-        }
-        if (tdfa.fixedBase != null) {
-            MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
-        }
-        return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+        return regionMatch(input, regionFrom, scanFrom, to, false, false, anchoringBounds, transparentBounds, sc);
     }
 
     /** Region-confined lookingAt (anchored at {@code from}; see {@link #matchRegion}): the
-     *  PREFIX discipline — one attempt at {@code from}, the stop-table's
+     *  PREFIX discipline — one attempt at {@code from}, the stop table's
      *  leftmost-first winner, the accept anywhere in {@code [from, to]}
      *  (java's {@code lookingAt} = {@code match(from, NOANCHOR)}, whose
      *  LastNode accepts at any position — never the whole-tail rule). */
@@ -4297,22 +3783,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (from < 0 || to > input.length() || from > to) {
             throw new IndexOutOfBoundsException("region: " + from + "," + to + " (length " + input.length() + ")");
         }
-        if (sc == null) {
-            sc = new MatchScratch();
-        }
-        int bBase = anchoringBounds ? from : 0;
-        int eBase = anchoringBounds ? to : input.length();
-        int wFrom = transparentBounds ? 0 : from;
-        int wTo = transparentBounds ? input.length() : to;
-        trace(Strategy.GENERIC);
-        MatchHolder h = runGeneric(input, from, to, true, false, sc, bBase, eBase, wFrom, wTo, gBase(sc), gbOrig(sc));
-        if (h == null) {
-            return null;
-        }
-        if (tdfa.fixedBase != null) {
-            MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
-        }
-        return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+        return regionMatch(input, from, from, to, true, false, anchoringBounds, transparentBounds, sc);
     }
 
     /**
@@ -4332,22 +3803,29 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if (from < 0 || to > input.length() || from > to) {
             throw new IndexOutOfBoundsException("region: " + from + "," + to + " (length " + input.length() + ")");
         }
-        if (sc == null) {
-            sc = new MatchScratch();
-        }
-        int bBase = anchoringBounds ? from : 0;
+        return regionMatch(input, from, from, to, true, true, anchoringBounds, transparentBounds, sc);
+    }
+
+    /**
+     * The three region entries' one body (see {@link #positionFlagsRgn} for
+     * the bases): a scan from {@code scanFrom} inside the region
+     * {@code [regionFrom, to]}, the start and tail disciplines as in
+     * {@link #runGeneric}, the bounds flags projected exactly as
+     * {@code java.util.regex} does — anchors at the region edges under
+     * anchoring bounds (the true text edges otherwise), the word pair and
+     * the grapheme boundary reading within the region under opaque bounds
+     * (the whole input under transparent ones).
+     */
+    private MatchResult regionMatch(CharSequence input, int regionFrom, int scanFrom, int to, boolean anchored,
+        boolean whole, boolean anchoringBounds, boolean transparentBounds, MatchScratch sc) {
+        int bBase = anchoringBounds ? regionFrom : 0;
         int eBase = anchoringBounds ? to : input.length();
-        int wFrom = transparentBounds ? 0 : from;
+        int wFrom = transparentBounds ? 0 : regionFrom;
         int wTo = transparentBounds ? input.length() : to;
         trace(Strategy.GENERIC);
-        MatchHolder h = runGeneric(input, from, to, true, true, sc, bBase, eBase, wFrom, wTo, gBase(sc), gbOrig(sc));
-        if (h == null) {
-            return null;
-        }
-        if (tdfa.fixedBase != null) {
-            MatchResult.reconstructFixed(h.regs, tdfa.finalRegBase, tdfa.fixedBase, tdfa.fixedOffset);
-        }
-        return new MatchResult(h.regs, tdfa.finalRegBase, tdfa.groupCount, h.matchStart, h.matchEnd, h.tree);
+        sc = sc != null ? sc : new MatchScratch();
+        return toResult(
+            runGeneric(input, scanFrom, to, anchored, whole, sc, bBase, eBase, wFrom, wTo, gBase(sc), gbOrig(sc)));
     }
 
     @Override
@@ -4393,35 +3871,74 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     @EmittedSurface // generated engines delegate here (TdfaAsmBackend)
     public int probeEndFlags(CharSequence input, int from, int to, boolean anchoringBounds, boolean transparentBounds,
         int matchStart, int matchEnd, boolean matched, boolean anchoredOp, boolean wholeOp, int gBase, int gbO) {
-        int bBase = anchoringBounds ? from : 0;
-        int eBase = anchoringBounds ? to : input.length();
-        int wFrom = transparentBounds ? 0 : from;
-        int wTo = transparentBounds ? input.length() : to;
-        return matched
-            ? probeSuccessEndFlags(input, to, bBase, eBase, wFrom, wTo, gBase, gbO, matchStart, matchEnd, wholeOp)
-            : anchoredOp ? probeAnchoredFailureEndFlags(input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO, wholeOp)
-                : probeFailureEndFlags(input, matchStart, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        Rgn r = new Rgn(input, to, anchoringBounds ? from : 0, anchoringBounds ? to : input.length(),
+            transparentBounds ? 0 : from, transparentBounds ? input.length() : to, gBase, gbO);
+        return matched ? probeSuccessEndFlags(r, matchStart, matchEnd, wholeOp)
+            : anchoredOp ? probeAnchoredFailureEndFlags(r, from, wholeOp) : probeFailureEndFlags(r, matchStart);
+    }
+
+    /**
+     * The cold probes' region: the bases of {@link #positionFlagsRgn} in one
+     * object, with the end-flag bits the probe accumulates as it walks.
+     * Allocated once per {@link #probeEndFlags} call (the probe is cold and
+     * allocates its state sets anyway).
+     */
+    private final class Rgn {
+        final CharSequence input;
+        final int to;
+        final int bBase;
+        final int eBase;
+        final int wFrom;
+        final int wTo;
+        final int gBase;
+        final int gbO;
+        /** The bits accumulated so far — a one-element cell: the runner's
+         *  fields all stay final (the finality gate), this carrier's with them. */
+        final int[] bits = {0};
+
+        Rgn(CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo, int gBase, int gbO) {
+            this.input = input;
+            this.to = to;
+            this.bBase = bBase;
+            this.eBase = eBase;
+            this.wFrom = wFrom;
+            this.wTo = wTo;
+            this.gBase = gBase;
+            this.gbO = gbO;
+        }
+
+        /** The position's flags under the region bases. */
+        int flagsAt(int pos) {
+            return positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        }
+
+        /** The region walk's mask gate: the full flags, subset-tested (the
+         *  plain walk's mask-directed {@link #maskSatisfiedCS} exists for
+         *  hot-path economy; the region path is cold and takes the
+         *  obviously-correct form). */
+        boolean holds(int pos, int mask) {
+            return (flagsAt(pos) & mask) == mask;
+        }
     }
 
     /** The success half of {@link #probeEndFlags}: a tagless replay of the
      *  winning walk with the gate/liveness bookkeeping. */
-    private int probeSuccessEndFlags(CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo, int gBase,
-        int gbO, int matchStart, int matchEnd, boolean whole) {
-        int flags = 0;
+    private int probeSuccessEndFlags(Rgn r, int matchStart, int matchEnd, boolean whole) {
+        CharSequence input = r.input;
+        int to = r.to;
         int state = startState;
         int pos = matchStart;
         // The start-state entry gate.
-        flags |= heldEndGateBits(stateEntryMask[state], input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        r.bits[0] |= heldEndGateBits(r, stateEntryMask[state], pos);
         boolean stoppedAtFinalAccept = false;
         while (pos <= to) {
             int meta = stateMeta[state];
             if ((meta & 1) != 0 && pos <= matchEnd) {
                 // Which gate (if any) declared the accept here.
-                int gate = acceptGate(state, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                int gate = acceptGate(r, state, pos);
                 if (gate >= 0) {
-                    flags |= heldEndGateBits(gate, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                    if (pos == matchEnd && !longestMatch
-                        && stopNow(state, positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO))) {
+                    r.bits[0] |= heldEndGateBits(r, gate, pos);
+                    if (pos == matchEnd && !longestMatch && stopNow(state, r.flagsAt(pos))) {
                         stoppedAtFinalAccept = true;
                         break;
                     }
@@ -4431,12 +3948,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 break;
             }
             int c = Alphabet.decode(input, pos, to);
-            int[] step = probeStep(state, c, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole);
-            flags |= step[1];
-            if (step[0] < 0) {
-                return flags; // dead: java's quiet mid-input death
+            int next = probeStep(r, state, c, pos, whole);
+            if (next < 0) {
+                return r.bits[0]; // dead: java's quiet mid-input death
             }
-            state = step[0];
+            state = next;
             pos += c > 0xFFFF ? 2 : 1;
         }
         // Survived to the region end live (or accepted exactly at it
@@ -4449,9 +3965,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // keep the rule: entered at to, java's node fails with hitEnd.
         if (!stoppedAtFinalAccept && pos >= to
             && ((stateMeta[state] & CUT_INTERNAL_META) == 0 || Alphabet.cutPairAt(input, to - 1, to))) {
-            flags |= PROBE_HIT_END;
+            r.bits[0] |= PROBE_HIT_END;
         }
-        return flags;
+        return r.bits[0];
     }
 
     /** The failure half of {@link #probeEndFlags} for an UNANCHORED op
@@ -4461,10 +3977,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  end would itself probe past it — plus java's Start-node rule (an
      *  unanchored search always scanned to the end, so hitEnd holds
      *  regardless of what the scan saw). */
-    private int probeFailureEndFlags(CharSequence input, int from, int to, int bBase, int eBase, int wFrom, int wTo,
-        int gBase, int gbO) {
-        int flags = 0;
-        boolean beginRooted = absBeginBound;
+    private int probeFailureEndFlags(Rgn r, int from) {
+        CharSequence input = r.input;
+        int to = r.to;
         // java's Start wrapper wraps everything except the bare root
         // begin anchor (matchRoot instanceof Begin — the parse-frozen
         // rootBeginAnchor): only there does a failed search skip the
@@ -4511,8 +4026,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             // there (java's attempt at `to` probing vs failing a
             // zero-width gate quietly).
             boolean attemptRan = p <= guard && !(scanSkipsPairs && Alphabet.pairInterior(input, p));
-            boolean gateHeld =
-                attemptRan && maskSatisfiedRgn(input, p, to, seedMask, bBase, eBase, wFrom, wTo, gBase, gbO);
+            boolean gateHeld = attemptRan && r.holds(p, seedMask);
             if (attemptRan) {
                 // java's attempt at p ran the start state's zero-width
                 // nodes IN SEQUENCE whatever they answered (the entry gate,
@@ -4520,12 +4034,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // past the window end sets both flags held or failed
                 // (java's Bound.check), a gate holding before a later one
                 // fails leaves its flags ($\A9 one before the end).
-                flags |= failedGateBits(seedMask, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                flags |= failedStateBits(startState, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO, false);
+                failedGateBits(r, seedMask, p);
+                failedStateBits(r, startState, p, false);
             }
             if (p >= to) {
-                if (attemptRan && readsPastEnd(startState, input, to, bBase, eBase, wFrom, wTo, gBase, gbO, false)) {
-                    flags |= PROBE_HIT_END;
+                if (attemptRan && readsPastEnd(r, startState, false)) {
+                    r.bits[0] |= PROBE_HIT_END;
                 }
                 break;
             }
@@ -4533,44 +4047,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 live[startState >>> 5] |= 1L << (startState & 31);
             }
             int c = Alphabet.decode(input, p, to);
-            boolean wide = c > 0xFFFF;
-            long[] next = new long[stateWords];
-            for (int s = 0; s < stateCount; s++) {
-                if ((live[s >>> 5] & (1L << (s & 31))) == 0) {
-                    continue;
-                }
-                // Every alternative through s was tried in the end (the
-                // match failed): its accept gate and its edges' gates ran
-                // in sequence, each up to the first that failed.
-                flags |= failedStateBits(s, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO, false);
-                int[] step = probeStep(s, c, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO, false);
-                flags |= step[1];
-                if (step[0] >= 0) {
-                    long[] into = wide ? parked : next; // a wide step lands at p+2
-                    into[step[0] >>> 5] |= 1L << (step[0] & 31);
-                }
-            }
-            live = next;
+            live = probeAdvance(r, live, c, p, false, parked); // a wide step lands at p+2
         }
-        for (long w : live) {
-            if (w != 0) {
-                // A live state's gates at the region end were EVALUATED
-                // by java's attempt — in sequence, like everywhere else
-                // (a word pair read past the end sets both flags held or
-                // failed: the failed a\B probe on "xa" is the pinned shape)
-                // — and it reads past the end only through an accept or an
-                // edge whose gates hold there (readsPastEnd).
-                for (int s = 0; s < stateCount; s++) {
-                    if ((live[s >>> 5] & (1L << (s & 31))) != 0) {
-                        flags |= failedStateBits(s, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO, false);
-                        if (readsPastEnd(s, input, to, bBase, eBase, wFrom, wTo, gBase, gbO, false)) {
-                            flags |= PROBE_HIT_END;
-                        }
-                    }
-                }
-                break;
-            }
-        }
+        endBits(r, live, false);
         // java's Start/StartS/BnM roots: "always searches to the end if it
         // doesn't find what it's looking for, so hitEnd is true" — the
         // one exception is the BARE root begin anchor (rootBeginAnchor:
@@ -4578,9 +4057,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // a group-wrapped or alternated \A keeps the Start wrapper
         // however semantically pinned the artifact is.
         if (startWrapped) {
-            flags |= PROBE_HIT_END;
+            r.bits[0] |= PROBE_HIT_END;
         }
-        return flags;
+        return r.bits[0];
     }
 
     /** The failure half of {@link #probeEndFlags} for an ANCHORED op
@@ -4592,9 +4071,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  char at {@code to}), and gates that held along it set their
      *  flags. A quiet mid-input death sets nothing — the failed-search
      *  scan rule never runs here. */
-    private int probeAnchoredFailureEndFlags(CharSequence input, int from, int to, int bBase, int eBase, int wFrom,
-        int wTo, int gBase, int gbO, boolean whole) {
-        int flags = 0;
+    private int probeAnchoredFailureEndFlags(Rgn r, int from, boolean whole) {
+        CharSequence input = r.input;
+        int to = r.to;
         long[] live = new long[stateWords];
         int seedMask = stateEntryMask[startState];
         // java's one attempt ran the start state's zero-width nodes IN
@@ -4602,42 +4081,27 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         // gate, every edge's gates) — a word pair reading past the read
         // window's end (from == wTo) sets both flags exactly like java's
         // Bound.check, held or failed.
-        flags |= failedGateBits(seedMask, input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-        flags |= failedStateBits(startState, input, from, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole);
+        failedGateBits(r, seedMask, from);
+        failedStateBits(r, startState, from, whole);
         // No pair-interior skip on the anchored seed: java's matchRoot
         // attempt runs AT `from` whatever it is (the interior skip is the
         // StartS scan's restart discipline, not the anchored entry's).
-        boolean gateHeld = maskSatisfiedRgn(input, from, to, seedMask, bBase, eBase, wFrom, wTo, gBase, gbO);
+        boolean gateHeld = r.holds(from, seedMask);
         if (from >= to) {
             // Degenerate: the one attempt sat AT the region end — it
             // reads past the end only through an accept or an edge whose
             // gates hold there.
-            if (readsPastEnd(startState, input, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole)) {
-                flags |= PROBE_HIT_END;
+            if (readsPastEnd(r, startState, whole)) {
+                r.bits[0] |= PROBE_HIT_END;
             }
-            return flags;
+            return r.bits[0];
         }
         if (gateHeld) {
             live[startState >>> 5] |= 1L << (startState & 31);
         }
         for (int p = from; p < to;) {
             int c = Alphabet.decode(input, p, to);
-            long[] next = new long[stateWords];
-            for (int s = 0; s < stateCount; s++) {
-                if ((live[s >>> 5] & (1L << (s & 31))) == 0) {
-                    continue;
-                }
-                // Every alternative through s was tried in the end (the
-                // match failed): its accept gate and its edges' gates ran
-                // in sequence, each up to the first that failed.
-                flags |= failedStateBits(s, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole);
-                int[] step = probeStep(s, c, input, p, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole);
-                flags |= step[1];
-                if (step[0] >= 0) {
-                    next[step[0] >>> 5] |= 1L << (step[0] & 31);
-                }
-            }
-            live = next;
+            live = probeAdvance(r, live, c, p, whole, null);
             p += c > 0xFFFF ? 2 : 1;
             if (!hasBits(live)) {
                 break; // quiet mid-input death — java's walk ending without an end-read
@@ -4649,18 +4113,53 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 // through an accept or an edge whose gates hold
                 // (java's node needing a char at `to`; a gate that fails
                 // there ends the walk without a read).
-                for (int s = 0; s < stateCount; s++) {
-                    if ((live[s >>> 5] & (1L << (s & 31))) != 0) {
-                        flags |= failedStateBits(s, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole);
-                        if (readsPastEnd(s, input, to, bBase, eBase, wFrom, wTo, gBase, gbO, whole)) {
-                            flags |= PROBE_HIT_END;
-                        }
-                    }
-                }
+                endBits(r, live, whole);
                 break;
             }
         }
-        return flags;
+        return r.bits[0];
+    }
+
+    /**
+     * One position of a failed attempt: every live state's alternatives
+     * were tried in the end, so its accept gate and its edges' gates ran
+     * in sequence, each up to the first that failed
+     * ({@link #failedStateBits}), and its step's arrivals land in the
+     * returned next set — except a wide step's, which land two positions
+     * on: in {@code wideInto} when the scan defers them (a null
+     * {@code wideInto} parks them in the next set, as the anchored probe
+     * does), in the next set itself otherwise.
+     */
+    private long[] probeAdvance(Rgn r, long[] live, int c, int p, boolean whole, long[] wideInto) {
+        long[] next = new long[stateWords];
+        boolean wide = c > 0xFFFF;
+        for (int s = 0; s < stateCount; s++) {
+            if ((live[s >>> 5] & (1L << (s & 31))) == 0) {
+                continue;
+            }
+            failedStateBits(r, s, p, whole);
+            int target = probeStep(r, s, c, p, whole);
+            if (target >= 0) {
+                (wide && wideInto != null ? wideInto : next)[target >>> 5] |= 1L << (target & 31);
+            }
+        }
+        return next;
+    }
+
+    /** The states still live at the region end: java's attempt evaluated
+     *  their gates there — in sequence, like everywhere else (a word pair
+     *  read past the end sets both flags held or failed: the failed a\B
+     *  probe on "xa" is the pinned shape) — and it reads past the end only
+     *  through an accept or an edge whose gates hold there. */
+    private void endBits(Rgn r, long[] live, boolean whole) {
+        for (int s = 0; s < stateCount; s++) {
+            if ((live[s >>> 5] & (1L << (s & 31))) != 0) {
+                failedStateBits(r, s, r.to, whole);
+                if (readsPastEnd(r, s, whole)) {
+                    r.bits[0] |= PROBE_HIT_END;
+                }
+            }
+        }
     }
 
     /** Whether any state is live in the state bit-set. */
@@ -4718,67 +4217,37 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  consumes to {@code to}, the {@code \A} fails, nothing is read).
      *  The gates' own bits come from {@link #failedStateBits}, run by the
      *  caller. */
-    private boolean readsPastEnd(int state, CharSequence input, int to, int bBase, int eBase, int wFrom, int wTo,
-        int gBase, int gbO, boolean whole) {
-        if ((stateMeta[state] & CUT_INTERNAL_META) != 0 && !Alphabet.cutPairAt(input, to - 1, to)) {
-            // E9: a \X-cluster state (consumed configs, no ungated entry —
-            // see CUT_INTERNAL_META). java's \X is one node whose scan is
-            // capped at to: the ATOM's own accept at `to` reads nothing
-            // (skip the accept gate), and the atom's own transitions — the
-            // per-entry silenced flags — never read either. The pattern's
-            // continuation past the exit DOES read per its own node rules
-            // (a literal entered at to sets hitEnd; a gate holding lets
-            // its edge read), so those entries still count — and a GATED
-            // accept (the continuation's gate: \b{g}? taking its boundary
-            // branch at the region end) reads through the gate, the
-            // per-cell acceptGate answer > 0. The cut exception below
-            // keeps everything live: with the pair cut at to-1, every
-            // \X-internal state alive at to sits on the control path
-            // through the cut's lone high half, where java's node fails
-            // (hitEnd).
-            if (acceptGate(state, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) > 0) {
-                return true; // the continuation's gate, holding at the region end
-            }
-            int[] bc = new int[2];
-            int[] rg = probeTableFor(state, whole, bc);
-            int base = bc[0];
-            int count = bc[1];
-            byte[] sil = rg == wholeRanges ? wholeRangeSil : rangeSil;
-            for (int i = 0; i < count; i++) {
-                int o = (base + i) * 5;
-                if (rg[o + 2] < 0) {
-                    continue;
-                }
-                if (sil != null && (sil[base + i] & 1) != 0) {
-                    continue; // the atom's own transition: the capped scan
-                }
-                int requiredMask = rg[o + 4];
-                if (requiredMask == 0
-                    || maskSatisfiedRgn(input, to, to, requiredMask, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        if (acceptGate(state, input, to, to, bBase, eBase, wFrom, wTo, gBase, gbO) >= 0) {
+    private boolean readsPastEnd(Rgn r, int state, boolean whole) {
+        // E9: a \X-cluster state (consumed configs, no ungated entry — see
+        // CUT_INTERNAL_META). java's \X is one node whose scan is capped
+        // at to: the ATOM's own accept at `to` reads nothing (skip the
+        // accept gate), and the atom's own transitions — the per-entry
+        // silenced flags — never read either. The pattern's continuation
+        // past the exit DOES read per its own node rules (a literal
+        // entered at to sets hitEnd; a gate holding lets its edge read),
+        // so those entries still count — and a GATED accept (the
+        // continuation's gate: \b{g}? taking its boundary branch at the
+        // region end) reads through the gate, the per-cell acceptGate
+        // answer > 0. The cut exception keeps everything live: with the
+        // pair cut at to-1, every \X-internal state alive at to sits on
+        // the control path through the cut's lone high half, where java's
+        // node fails (hitEnd).
+        boolean cluster = (stateMeta[state] & CUT_INTERNAL_META) != 0 && !Alphabet.cutPairAt(r.input, r.to - 1, r.to);
+        int gate = acceptGate(r, state, r.to);
+        if (cluster ? gate > 0 : gate >= 0) {
             return true;
         }
         int[] bc = new int[2];
         int[] rg = probeTableFor(state, whole, bc);
         int base = bc[0];
-        int count = bc[1];
         byte[] sil = rg == wholeRanges ? wholeRangeSil : rangeSil;
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < bc[1]; i++) {
             int o = (base + i) * 5;
-            if (rg[o + 2] < 0) {
-                continue;
-            }
-            if (sil != null && (sil[base + i] & 1) != 0) {
-                continue; // E9: the \X atom's own transition — the capped scan never reads
+            if (rg[o + 2] < 0 || (sil != null && (sil[base + i] & 1) != 0)) {
+                continue; // dead, or E9: the \X atom's own transition — the capped scan never reads
             }
             int requiredMask = rg[o + 4];
-            if (requiredMask == 0
-                || maskSatisfiedRgn(input, to, to, requiredMask, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+            if (requiredMask == 0 || r.holds(r.to, requiredMask)) {
                 return true;
             }
         }
@@ -4812,12 +4281,10 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * reading is order-blind: the word pair counts when the mask's other
      * gates hold, every held gate leaves its bits.
      */
-    private int failedGateBits(int mask, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom, int wTo,
-        int gBase, int gbO) {
+    private void failedGateBits(Rgn r, int mask, int pos) {
         if (mask == 0) {
-            return 0;
+            return;
         }
-        int bits = 0;
         int rest = mask;
         int[] order = gateOrder;
         if (order != null) {
@@ -4832,32 +4299,30 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     for (int c = cycle; c != 0;) {
                         int b = Integer.lowestOneBit(c);
                         c ^= b;
-                        bits |= evaluatedEndProbeBits(b, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                        if (maskSatisfiedRgn(input, pos, to, b, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-                            bits |= heldEndGateBits(b, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                        r.bits[0] |= evaluatedEndProbeBits(r, b, pos);
+                        if (r.holds(pos, b)) {
+                            r.bits[0] |= heldEndGateBits(r, b, pos);
                         } else {
                             allHeld = false;
                         }
                     }
                     if (!allHeld) {
-                        return bits; // every alternative died inside the cycle
+                        return; // every alternative died inside the cycle
                     }
                     continue;
                 }
                 rest ^= g;
-                bits |= evaluatedEndProbeBits(g, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-                if (!maskSatisfiedRgn(input, pos, to, g, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-                    return bits; // java's branch died here
+                r.bits[0] |= evaluatedEndProbeBits(r, g, pos);
+                if (!r.holds(pos, g)) {
+                    return; // java's branch died here
                 }
-                bits |= heldEndGateBits(g, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+                r.bits[0] |= heldEndGateBits(r, g, pos);
             }
         }
         if (rest != 0) {
-            bits |= evaluatedEndProbeBits(rest, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-            bits |= heldEndGateBits(rest & positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO),
-                input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+            r.bits[0] |= evaluatedEndProbeBits(r, rest, pos);
+            r.bits[0] |= heldEndGateBits(r, rest & r.flagsAt(pos), pos);
         }
-        return bits;
     }
 
     /** The end-flag bits of java's attempts through {@code state}'s
@@ -4866,19 +4331,15 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  gates ran in sequence, each up to the first that failed
      *  ({@link #failedGateBits}). Only valid on a failed match — a
      *  successful one stops at its first winning alternative. */
-    private int failedStateBits(int state, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom,
-        int wTo, int gBase, int gbO, boolean whole) {
-        int meta = stateMeta[state];
-        int bits = 0;
-        if ((meta & 1) != 0) {
-            bits = failedGateBits(stateAcceptMask[state], input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+    private void failedStateBits(Rgn r, int state, int pos, boolean whole) {
+        if ((stateMeta[state] & 1) != 0) {
+            failedGateBits(r, stateAcceptMask[state], pos);
         }
         int[] bc = new int[2];
         int[] rg = probeTableFor(state, whole, bc);
         for (int i = 0; i < bc[1]; i++) {
-            bits |= failedGateBits(rg[(bc[0] + i) * 5 + 4], input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+            failedGateBits(r, rg[(bc[0] + i) * 5 + 4], pos);
         }
-        return bits;
     }
 
     /** The transition table a cold probe reads for {@code state}: under
@@ -4901,13 +4362,14 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /** One tagless transition of {@code state} over {@code c} under the
-     *  region bases: {@code [target, endBits]} with {@code target >= 0},
-     *  or {@code [-1, endBits]} when the walk dies (no entry, a failed
-     *  gate, or a dead marker) — the bits still carry whatever the
-     *  evaluated gates contribute (a word pair probed past the region
-     *  end sets its flags whether or not it held). */
-    private int[] probeStep(int state, int c, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom,
-        int wTo, int gBase, int gbO, boolean whole) {
+     *  region bases, adding its gates' end-flag bits to {@code r}:
+     *  the target ({@code >= 0}), or {@code -1} when the walk dies (no
+     *  entry, a failed gate, or a dead marker) — the bits still carry
+     *  whatever the evaluated gates contribute (a word pair probed past
+     *  the region end sets its flags whether or not it held). */
+    private int probeStep(Rgn r, int state, int c, int pos, boolean whole) {
+        CharSequence input = r.input;
+        int to = r.to;
         int[] bc = new int[2];
         int[] rg = probeTableFor(state, whole, bc);
         int base = bc[0];
@@ -4941,11 +4403,12 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     continue;
                 }
                 int reqMask = rg[o + 4];
-                if (reqMask == 0 || maskSatisfiedRgn(input, pos, to, reqMask, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-                    return new int[]{-1, PROBE_HIT_END};
+                if (reqMask == 0 || r.holds(pos, reqMask)) {
+                    r.bits[0] |= PROBE_HIT_END;
+                    return -1;
                 }
             }
-            return new int[]{-1, 0};
+            return -1;
         }
         int best = -1, bestMask = 0, bestSpec = -1;
         for (int i = 0; i < count; i++) {
@@ -4954,8 +4417,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 continue;
             }
             int requiredMask = rg[o + 4];
-            if (requiredMask != 0
-                && !maskSatisfiedRgn(input, pos, to, requiredMask, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+            if (requiredMask != 0 && !r.holds(pos, requiredMask)) {
                 continue;
             }
             int spec = Integer.bitCount(requiredMask);
@@ -4966,27 +4428,27 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             }
         }
         if (best < 0) {
-            return new int[]{-1, evaluatedEndProbeBits(0, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO)};
+            r.bits[0] |= evaluatedEndProbeBits(r, 0, pos);
+            return -1;
         }
+        int heldBits = evaluatedEndProbeBits(r, bestMask, pos) | heldEndGateBits(r, bestMask, pos);
         if (rg[best + 2] < 0) {
-            // the owning context's dead marker — before any target lookup
-            return new int[]{-1, evaluatedEndProbeBits(bestMask, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO)
-                | heldEndGateBits(bestMask, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO)};
+            r.bits[0] |= heldBits; // the owning context's dead marker — before any target lookup
+            return -1;
         }
         int target = rg[best + 2];
         int width = c > 0xFFFF ? 2 : 1;
         int entryReqNext = stateEntryMask[target];
-        int heldBits = evaluatedEndProbeBits(bestMask, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO)
-            | heldEndGateBits(bestMask, input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
         if (entryReqNext != 0) {
-            heldBits |=
-                evaluatedEndProbeBits(entryReqNext, input, pos + width, to, bBase, eBase, wFrom, wTo, gBase, gbO);
-            if (!maskSatisfiedRgn(input, pos + width, to, entryReqNext, bBase, eBase, wFrom, wTo, gBase, gbO)) {
-                return new int[]{-1, heldBits};
+            heldBits |= evaluatedEndProbeBits(r, entryReqNext, pos + width);
+            if (!r.holds(pos + width, entryReqNext)) {
+                r.bits[0] |= heldBits;
+                return -1;
             }
-            heldBits |= heldEndGateBits(entryReqNext, input, pos + width, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+            heldBits |= heldEndGateBits(r, entryReqNext, pos + width);
         }
-        return new int[]{target, heldBits};
+        r.bits[0] |= heldBits;
+        return target;
     }
 
     /** The accepting state's gate at {@code pos}: the mask the accept is
@@ -4994,12 +4456,11 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  under the position's flags. On position-aware φ artifacts
      *  ({@code finalOpsByMask}) the cell decides acceptance and the sam
      *  mask is the approximation (see {@link #buildMaskedAcceptStates}). */
-    private int acceptGate(int state, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom, int wTo,
-        int gBase, int gbO) {
+    private int acceptGate(Rgn r, int state, int pos) {
         if ((stateMeta[state] & 1) == 0) {
             return -1; // not an accepting state at all
         }
-        int pf = positionFlagsRgn(input, pos, to, bBase, eBase, wFrom, wTo, gBase, gbO);
+        int pf = r.flagsAt(pos);
         if (finalGateByMask != null) {
             // E3/E9: the per-cell WINNER's gate — a state whose accept
             // configs MIX a gated and an ungated variant (\b{g}?: the
@@ -5035,8 +4496,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      *  branch chain (an empty input or region sets nothing). The gate's
      *  TRUTH still reads the anchor bases ({@link #graphBoundaryHolds});
      *  the flags are the node's own bookkeeping and follow java's. */
-    private int heldEndGateBits(int mask, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom, int wTo,
-        int gBase, int gbO) {
+    private int heldEndGateBits(Rgn r, int mask, int pos) {
         if (mask == 0) {
             return 0;
         }
@@ -5047,13 +4507,13 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         if ((mask & Tnfa.ABS_END) != 0) {
             bits |= PROBE_HIT_END;
         }
-        if (pos == eBase && (mask & Tnfa.END_TEXT) != 0) {
+        if (pos == r.eBase && (mask & Tnfa.END_TEXT) != 0) {
             bits |= PROBE_HIT_END | PROBE_REQUIRE_END;
         }
-        if (pos == wTo && (mask & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0) {
+        if (pos == r.wTo && (mask & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY)) != 0) {
             bits |= PROBE_HIT_END | PROBE_REQUIRE_END;
         }
-        if (pos != wFrom && pos >= wTo && (mask & Tnfa.GRAPH_BOUNDARY) != 0) {
+        if (pos != r.wFrom && pos >= r.wTo && (mask & Tnfa.GRAPH_BOUNDARY) != 0) {
             bits |= PROBE_HIT_END | PROBE_REQUIRE_END;
         }
         return bits;
@@ -5083,18 +4543,17 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * its {@code \b} — java's backtracker pruned the branch at the
      * {@code \A}).
      */
-    private int evaluatedEndProbeBits(int mask, CharSequence input, int pos, int to, int bBase, int eBase, int wFrom,
-        int wTo, int gBase, int gbO) {
+    private int evaluatedEndProbeBits(Rgn r, int mask, int pos) {
         int bits = 0;
-        if (pos == eBase && (mask & (Tnfa.BEGIN_TEXT | Tnfa.BEGIN_TEXT_UNIX)) != 0) {
+        if (pos == r.eBase && (mask & (Tnfa.BEGIN_TEXT | Tnfa.BEGIN_TEXT_UNIX)) != 0) {
             bits |= PROBE_HIT_END;
         }
         int wordPart = mask & (Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY);
-        if (wordPart == 0 || pos != wTo) {
+        if (wordPart == 0 || pos != r.wTo) {
             return bits;
         }
         int other = mask & ~(Tnfa.WORD_BOUNDARY | Tnfa.NO_WORD_BOUNDARY);
-        if (other != 0 && !maskSatisfiedRgn(input, pos, to, other, bBase, eBase, wFrom, wTo, gBase, gbO)) {
+        if (other != 0 && !r.holds(pos, other)) {
             return bits; // the branch was pruned before its word gate — java never read the pair
         }
         return bits | PROBE_HIT_END | PROBE_REQUIRE_END;
@@ -5112,19 +4571,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * {@code "a\n"} matches at 0 only; on {@code "a\r\nb"} at 0 and 3).
      * </ul>
      */
-    private boolean lineBegin(String s, int pos, int len) {
-        char prev = s.charAt(pos - 1);
-        if (!terminators.isUnit(prev)) {
-            return false;
-        }
-        if (terminators.hasPair() && prev == terminators.pairLo() && pos < len
-            && s.charAt(pos) == terminators.pairHi()) {
-            return false; // interior of the two-unit terminator
-        }
-        return emptyLastLine || pos < len;
-    }
-
-    /** CharSequence twin of {@link #lineBegin(String, int, int)}. */
     private boolean lineBegin(CharSequence s, int pos, int len) {
         char prev = s.charAt(pos - 1);
         if (!terminators.isUnit(prev)) {
@@ -5144,16 +4590,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * minus {@code \r\n} interiors (JDK: {@code (?m)$} on {@code "a\r\nb"}
      * matches at 1 and 4, never at 2).
      */
-    private boolean lineEnd(String s, int pos, int len) {
-        char c = s.charAt(pos);
-        if (!terminators.isUnit(c)) {
-            return false;
-        }
-        return !(terminators.hasPair() && c == terminators.pairHi() && pos > 0
-            && s.charAt(pos - 1) == terminators.pairLo());
-    }
-
-    /** CharSequence twin of {@link #lineEnd(String, int, int)}. */
     private boolean lineEnd(CharSequence s, int pos, int len) {
         char c = s.charAt(pos);
         if (!terminators.isUnit(c)) {
@@ -5236,31 +4672,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * at 2 and 3 — {@code \r} is then a plain char, so the interior
      * exclusion is off).
      */
-    private boolean finalEnd(String s, int pos, int len) {
-        if (pos == len) {
-            return true;
-        }
-        if (pos > len) {
-            return false;
-        }
-        char c = s.charAt(pos);
-        if (!terminators.isUnit(c)) {
-            return false;
-        }
-        if (terminators.hasPair() && c == terminators.pairHi() && pos > 0
-            && s.charAt(pos - 1) == terminators.pairLo()) {
-            return false; // interior of the final pair — the pairLo position owns it
-        }
-        if (terminators.hasPair() && c == terminators.pairLo()) {
-            if (pos + 1 == len) {
-                return true;
-            }
-            return s.charAt(pos + 1) == terminators.pairHi() && pos + 2 == len;
-        }
-        return pos + 1 == len; // every other unit
-    }
-
-    /** CharSequence twin of {@link #finalEnd(String, int, int)}. */
     private boolean finalEnd(CharSequence s, int pos, int len) {
         if (pos == len) {
             return true;
@@ -5724,96 +5135,24 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                 return SW_PENDING; // pair-completing unit at the frontier
             }
             int c = Alphabet.decode(m, pos, f);
-            int base = stateBase[state];
-            int count = (sm[state] >>> 1) & 0xFFFF;
-            int chosen = -1, chosenTarget = 0;
-            int ri;
-            if (asciiRangeFlat != null && c < latinLimit) {
-                // Disjoint ranges: the flat table is exact (see extractFrom).
-                ri = asciiRangeFlat[state * latinLimit + c];
-            } else if (wide != null) {
-                ri = wideRangeIndex(state, c);
-            } else {
-                ri = Integer.MIN_VALUE;
+            int o = stepEntry(rg, rhp, state, rangeIndex(state, c), c, m.walkPosFlags);
+            if (o == NEEDS_FLAGS) {
+                int pf = streamPositionFlags(m, pos);
+                if (pf == SPF_PEND) {
+                    return SW_PENDING;
+                }
+                m.walkPosFlags = pf;
+                o = stepEntry(rg, rhp, state, rangeIndex(state, c), c, pf);
             }
-            if (ri == Integer.MIN_VALUE) {
-                // Binary search rightmost entry with lo <= c, walk back over
-                // containing entries; the MOST SPECIFIC satisfied mask owns
-                // the step (see extractFrom).
-                int rlo = 0, rhi = count - 1, anchor = -1;
-                while (rlo <= rhi) {
-                    int mid = (rlo + rhi) >>> 1;
-                    if (rg[(base + mid) * 5] <= c) {
-                        anchor = mid;
-                        rlo = mid + 1;
-                    } else {
-                        rhi = mid - 1;
-                    }
-                }
-                int best = -1, bestSpec = -1;
-                for (int i = anchor; i >= 0 && rhp[base + i] >= c; i--) {
-                    int o = (base + i) * 5;
-                    if (c <= rg[o + 1]) {
-                        int requiredMask = rg[o + 4];
-                        if (requiredMask != 0) {
-                            if (m.walkPosFlags < 0) {
-                                int pf = streamPositionFlags(m, pos);
-                                if (pf == SPF_PEND) {
-                                    return SW_PENDING;
-                                }
-                                m.walkPosFlags = pf;
-                            }
-                            if ((m.walkPosFlags & requiredMask) != requiredMask) {
-                                continue;
-                            }
-                        }
-                        int spec = Integer.bitCount(requiredMask);
-                        if (spec >= bestSpec) {
-                            best = i;
-                            bestSpec = spec;
-                        } // >= : lower index wins ties
-                    }
-                }
-                if (best >= 0) {
-                    int o = (base + best) * 5;
-                    int target = rg[o + 2];
-                    if (target < 0) {
-                        // Dead marker of the owning context: no continuation
-                        // under this posFlags — a recorded accept still reports.
-                        return m.walkHaveAccept ? SW_CONFIRMED : SW_DIED;
-                    }
-                    chosen = o;
-                    chosenTarget = target;
-                }
-            } else if (ri >= 0) {
-                int o = (base + ri) * 5;
-                int target = rg[o + 2];
-                if (target >= 0) {
-                    int requiredMask = rg[o + 4];
-                    boolean ok = requiredMask == 0;
-                    if (!ok) {
-                        if (m.walkPosFlags < 0) {
-                            int pf = streamPositionFlags(m, pos);
-                            if (pf == SPF_PEND) {
-                                return SW_PENDING;
-                            }
-                            m.walkPosFlags = pf;
-                        }
-                        ok = (m.walkPosFlags & requiredMask) == requiredMask;
-                    }
-                    if (ok) {
-                        chosen = o;
-                        chosenTarget = target;
-                    }
-                }
-            }
-            if (chosen < 0) {
+            if (o < 0) {
+                // A dead marker of the owning context: no continuation under
+                // these posFlags — a recorded accept still reports.
                 return m.walkHaveAccept ? SW_CONFIRMED : SW_DIED;
             }
             // Target entry mask is evaluated before the transition's ops run
             // (a mask-failing transition is never taken — see extractFrom).
             int width = c > 0xFFFF ? 2 : 1;
-            int entryReqNext = stateEntryMask[chosenTarget];
+            int entryReqNext = stateEntryMask[rg[o + 2]];
             if (entryReqNext != 0) {
                 int r = streamMaskSatisfied(m, pos + width, entryReqNext);
                 if (r == SME_PEND) {
@@ -5823,13 +5162,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                     return m.walkHaveAccept ? SW_CONFIRMED : SW_DIED;
                 }
             }
-            if (regs != null) {
-                int opsOff = rg[chosen + 3];
-                if (opsOff != 0) {
-                    applyOps(op, opsOff, regs, pos, tree);
-                }
-            }
-            m.walkState = chosenTarget;
+            applyEntryOps(rg, o, regs, pos, tree);
+            m.walkState = rg[o + 2];
             m.walkPos = pos + width;
             m.walkAcceptDone = false;
             m.walkPosFlags = -1;

@@ -291,6 +291,7 @@ public class Matcher implements java.util.regex.MatchResult {
         armGBase(0);
         MatchResult m = wholeEngine.matchWhole(input, scratch);
         hasMatch = m != null;
+        hasMatch = m != null;
         if (hasMatch) {
             match = m;
             lastMatchStart = m.start(0);
@@ -309,14 +310,20 @@ public class Matcher implements java.util.regex.MatchResult {
         armGBase(0);
         MatchResult m = engine.match(input, 0, scratch);
         if (m != null && m.start(0) == 0) {
-            match = m;
-            hasMatch = true;
-            lastMatchStart = m.start(0);
-            lastMatchEnd = m.end(0);
-            return true;
+            return adopt(m);
         }
         hasMatch = false;
         return false;
+    }
+
+    /** Record {@code m} as the current match — the one bookkeeping block
+     *  behind every successful operation (the generated shells inline it). */
+    private boolean adopt(MatchResult m) {
+        match = m;
+        hasMatch = true;
+        lastMatchStart = m.start(0);
+        lastMatchEnd = m.end(0);
+        return true;
     }
 
     public boolean find() {
@@ -370,11 +377,7 @@ public class Matcher implements java.util.regex.MatchResult {
             hasMatch = false;
             return false;
         }
-        match = m;
-        hasMatch = true;
-        lastMatchStart = m.start(0);
-        lastMatchEnd = m.end(0);
-        return true;
+        return adopt(m);
     }
 
     // ---- region bounds (the java.util.regex Matcher family) ----
@@ -493,13 +496,7 @@ public class Matcher implements java.util.regex.MatchResult {
      * {@link NullPointerException} exactly like the JDK's.
      */
     public String replaceAll(Function<java.util.regex.MatchResult, String> replacer) {
-        reset();
-        StringBuilder sb = new StringBuilder();
-        while (find()) {
-            appendReplacement(sb, replacer);
-        }
-        appendTail(sb);
-        return sb.toString();
+        return replaceLoop(new StringBuilder(), replacer, null, true);
     }
 
     /**
@@ -507,11 +504,25 @@ public class Matcher implements java.util.regex.MatchResult {
      * function's answer (see {@link #replaceAll(java.util.function.Function)}).
      */
     public String replaceFirst(Function<java.util.regex.MatchResult, String> replacer) {
+        return replaceLoop(new StringBuilder(), replacer, null, false);
+    }
+
+    /** The replace loop behind both spellings: exactly one replacement
+     *  unless {@code all}; the function form when {@code replacer} is
+     *  given, the literal form otherwise. */
+    private String replaceLoop(StringBuilder sb, Function<java.util.regex.MatchResult, String> replacer,
+        String replacement, boolean all) {
         reset();
-        StringBuilder sb = new StringBuilder();
-        if (find()) {
-            appendReplacement(sb, replacer);
-        }
+        do {
+            if (!find()) {
+                break;
+            }
+            if (replacer != null) {
+                appendReplacement(sb, replacer);
+            } else {
+                appendReplacement(sb, replacement);
+            }
+        } while (all);
         appendTail(sb);
         return sb.toString();
     }
@@ -522,11 +533,7 @@ public class Matcher implements java.util.regex.MatchResult {
      * function's answer for the current match.
      */
     public Matcher appendReplacement(StringBuilder sb, Function<java.util.regex.MatchResult, String> replacer) {
-        ensureMatch();
-        if (appendPos < lastMatchStart) {
-            sb.append(input, appendPos, lastMatchStart);
-        }
-        appendPos = lastMatchEnd;
+        appendHead(sb);
         String r = replacer.apply(toMatchResult());
         if (r == null) {
             throw new NullPointerException("replacer function returned null");
@@ -585,11 +592,7 @@ public class Matcher implements java.util.regex.MatchResult {
             hasMatch = false;
             return false;
         }
-        match = m;
-        hasMatch = true;
-        lastMatchStart = m.start(0);
-        lastMatchEnd = m.end(0);
-        return true;
+        return adopt(m);
     }
 
     private boolean lookingAtInRegion() {
@@ -613,11 +616,7 @@ public class Matcher implements java.util.regex.MatchResult {
             hasMatch = false;
             return false;
         }
-        match = m;
-        hasMatch = true;
-        lastMatchStart = m.start(0);
-        lastMatchEnd = m.end(0);
-        return true;
+        return adopt(m);
     }
 
     private boolean matchesInRegion() {
@@ -659,11 +658,7 @@ public class Matcher implements java.util.regex.MatchResult {
             hasMatch = false;
             return false;
         }
-        match = m;
-        hasMatch = true;
-        lastMatchStart = m.start(0);
-        lastMatchEnd = m.end(0);
-        return true;
+        return adopt(m);
     }
 
     /**
@@ -841,31 +836,25 @@ public class Matcher implements java.util.regex.MatchResult {
     // ---- replacement ----
 
     public String replaceAll(String replacement) {
-        reset();
-        StringBuilder sb = new StringBuilder();
-        while (find()) {
-            appendReplacement(sb, replacement);
-        }
-        appendTail(sb);
-        return sb.toString();
+        return replaceLoop(new StringBuilder(), null, replacement, true);
     }
 
     public String replaceFirst(String replacement) {
-        reset();
-        StringBuilder sb = new StringBuilder();
-        if (find()) {
-            appendReplacement(sb, replacement);
-        }
-        appendTail(sb);
-        return sb.toString();
+        return replaceLoop(new StringBuilder(), null, replacement, false);
     }
 
-    public Matcher appendReplacement(StringBuilder sb, String replacement) {
+    /** appendReplacement's prologue: the input up to the match, and the
+     *  append position moved to the match's end. */
+    private void appendHead(StringBuilder sb) {
         ensureMatch();
         if (appendPos < lastMatchStart) {
             sb.append(input, appendPos, lastMatchStart);
         }
         appendPos = lastMatchEnd;
+    }
+
+    public Matcher appendReplacement(StringBuilder sb, String replacement) {
+        appendHead(sb);
         appendReplacementInternal(sb, replacement);
         return this;
     }

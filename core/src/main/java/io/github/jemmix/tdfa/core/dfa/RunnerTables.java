@@ -34,9 +34,14 @@ final class RunnerTables {
     }
 
     /**
-     * Build flat per-state range-index lookup: {@code [state * limit + c] → range index} (-1 = dead).
+     * Build a flat per-state Latin-1 lookup table, {@code [state * limit + c]}:
+     * the range INDEX when {@code target} is false, the TARGET state when
+     * true ({@code -1} = dead in both). {@code limit} is 256 (Latin-1) for
+     * DFAs under {@code LATIN1_MAX_STATES} states, else 128. Codepoints
+     * 128..255 are single UTF-16 units and never surrogate halves, so
+     * indexing them directly is exact.
      */
-    static int[] buildAsciiRangeFlat(Tdfa tdfa, int limit) {
+    static int[] buildFlat(Tdfa tdfa, int limit, boolean target) {
         int[] sm = tdfa.stateMeta, rg = tdfa.ranges;
         int[] flat = new int[tdfa.stateCount * limit];
         Arrays.fill(flat, -1);
@@ -45,36 +50,9 @@ final class RunnerTables {
             int base = tdfa.stateBase[s], cnt = (meta >>> 1) & 0xFFFF;
             for (int i = 0; i < cnt; i++) {
                 int o = (base + i) * 5;
-                int lo = Math.max(rg[o], 0);
-                int hi = Math.min(rg[o + 1], limit - 1);
-                for (int c = lo; c <= hi; c++) {
-                    flat[s * limit + c] = i;
-                }
-            }
-        }
-        return flat;
-    }
-
-    /**
-     * Build flat per-state target lookup: {@code [state * limit + c] → target state}
-     * (-1 = dead). {@code limit} is 256 (Latin-1) for DFAs under
-     * {@code LATIN1_MAX_STATES} states, else 128. Codepoints 128..255 are single
-     * UTF-16 units and never surrogate halves, so indexing them directly is exact.
-     */
-    static int[] buildAsciiTarget(Tdfa tdfa, int limit) {
-        int[] sm = tdfa.stateMeta, rg = tdfa.ranges;
-        int[] flat = new int[tdfa.stateCount * limit];
-        Arrays.fill(flat, -1);
-        for (int s = 0; s < tdfa.stateCount; s++) {
-            int meta = sm[s];
-            int base = tdfa.stateBase[s], cnt = (meta >>> 1) & 0xFFFF;
-            for (int i = 0; i < cnt; i++) {
-                int o = (base + i) * 5;
-                int lo = Math.max(rg[o], 0);
-                int hi = Math.min(rg[o + 1], limit - 1);
-                int target = rg[o + 2];
-                for (int c = lo; c <= hi; c++) {
-                    flat[s * limit + c] = target;
+                int v = target ? rg[o + 2] : i;
+                for (int c = Math.max(rg[o], 0), hi = Math.min(rg[o + 1], limit - 1); c <= hi; c++) {
+                    flat[s * limit + c] = v;
                 }
             }
         }
@@ -303,13 +281,8 @@ final class RunnerTables {
         // adjacent LONE symbols re-encoded as a well-formed pair can never
         // be matched by the codepoint-decoding walk, so the needle would
         // only produce doomed candidates. Not a usable prefix.
-        for (int i = bestOff; i < bestOff + bestLen - 1; i++) {
-            char c0 = step[i], c1 = step[i + 1];
-            if (c0 >= 0xD800 && c0 <= 0xDBFF && c1 >= 0xDC00 && c1 <= 0xDFFF) {
-                return null;
-            }
-        }
-        return new TdfaRunner.PrefixChain(new String(step, bestOff, bestLen), bestOff);
+        String needle = new String(step, bestOff, bestLen);
+        return lonePairAdjacent(needle) ? null : new TdfaRunner.PrefixChain(needle, bestOff);
     }
 
     static void setBit(long[] bits, int c) {
@@ -336,12 +309,29 @@ final class RunnerTables {
             return bits;
         }
         for (int i = 0; i + 1 < ranges.length; i += 2) {
-            int lo = Math.max(ranges[i], 0), hi = Math.min(ranges[i + 1], 0xFFFF);
-            for (int c = lo; c <= hi; c++) {
-                bits[c >>> 6] |= 1L << (c & 63);
-            }
+            setRangeBits(bits, ranges[i], ranges[i + 1]);
         }
         return bits;
+    }
+
+    /** Set the bits of the codepoints {@code [lo, hi]} clipped to the BMP. */
+    static void setRangeBits(long[] bits, int lo, int hi) {
+        for (int c = Math.max(lo, 0), end = Math.min(hi, 0xFFFF); c <= end; c++) {
+            bits[c >>> 6] |= 1L << (c & 63);
+        }
+    }
+
+    /** Two adjacent LONE symbols (a high then a low surrogate) that
+     *  re-encode as a well-formed pair: unit-wise needle scans would match
+     *  input pairs against what the alphabet defines as two codepoints. */
+    static boolean lonePairAdjacent(CharSequence needle) {
+        for (int i = 0; i + 1 < needle.length(); i++) {
+            char c0 = needle.charAt(i), c1 = needle.charAt(i + 1);
+            if (c0 >= 0xD800 && c0 <= 0xDBFF && c1 >= 0xDC00 && c1 <= 0xDFFF) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -430,20 +420,10 @@ final class RunnerTables {
             }
         }
         // Lone-surrogate adjacency: the needle is built from single BMP
-        // symbols, each appended as its raw unit. Two adjacent LONE
-        // symbols (high then low) re-encode as a well-formed surrogate
-        // PAIR — the same unit text as the pair codepoint they are not.
-        // Unit-wise indexOf then matches input pairs against what the
-        // alphabet defines as two lone codepoints (e.g.
-        // (?i:\uD800)\uDFFF would match 𐏿 = \uD800\uDFFF whole).
+        // symbols, each appended as its raw unit (see lonePairAdjacent —
+        // e.g. (?i:\uD800)\uDFFF would match 𐏿 = \uD800\uDFFF whole).
         // Rejected here; the DFA walk handles the shape correctly (it
         // decodes).
-        for (int i = 0; i < sb.length() - 1; i++) {
-            char c0 = sb.charAt(i), c1 = sb.charAt(i + 1);
-            if (c0 >= 0xD800 && c0 <= 0xDBFF && c1 >= 0xDC00 && c1 <= 0xDFFF) {
-                return null;
-            }
-        }
-        return sb.length() > 0 ? sb.toString() : null;
+        return sb.length() > 0 && !lonePairAdjacent(sb) ? sb.toString() : null;
     }
 }
