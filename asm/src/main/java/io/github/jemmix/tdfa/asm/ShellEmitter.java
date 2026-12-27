@@ -36,9 +36,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * time in whatever runtime loaded the compile's classes — except the
  * reflection tail, which links {@code core.compile} types directly (the
  * {@code :asm → :core} edge). The emitted pattern implements no API
- * interface; each facade drives its own codegen on top — it mints a
- * per-pattern subclass implementing its own {@code Pattern}, in its own
- * module, with no help from (and no knowledge in) this one.
+ * interface; each facade wraps the result on top — {@link ApiShells}
+ * mints, with the facade's own interface and proxy, a per-pattern
+ * subclass implementing its {@code Pattern}.
  *
  * <pre>
  * final class GenNNNPattern extends core.compile.TDFAPattern {
@@ -137,53 +137,23 @@ public final class ShellEmitter {
             mv.visitCode();
             // Op-mode bookkeeping for the cold hitEnd/requireEnd probe: an
             // unanchored find, and the search start it scans from.
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpAnchored", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpWhole", "Z");
-            // Region routing: an active region leaves the inlined fast path —
-            // the machinery find() owns the bounds family (one predictable
-            // never-taken branch on the hot path).
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "regionTo", "I");
-            Label noRegion = new Label();
-            mv.visitJumpInsn(Opcodes.IFLT, noRegion); // -1 = no region
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, "find", "()Z", false);
-            mv.visitInsn(Opcodes.IRETURN);
-            mv.visitLabel(noRegion);
-            // Retarget routing: usePattern rebound the machinery engines — a
-            // retargeted shell serves through them (same never-taken branch).
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, PATMAT, "retargeted", "Z");
-            Label fastFind = new Label();
-            mv.visitJumpInsn(Opcodes.IFEQ, fastFind);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, "find", "()Z", false);
-            mv.visitInsn(Opcodes.IRETURN);
-            mv.visitLabel(fastFind);
+            emitOpMode(mv, false, false);
+            emitSlowRoutes(mv, "find");
             // locals: 1 = start, 2 = m
             Label elseStart = new Label(), startDone = new Label();
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "hasMatch", "Z");
+            getThis(mv, "hasMatch", "Z");
             mv.visitJumpInsn(Opcodes.IFEQ, elseStart);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "lastMatchEnd", "I");
+            getThis(mv, "lastMatchEnd", "I");
             mv.visitVarInsn(Opcodes.ISTORE, 1);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "lastMatchStart", "I");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "lastMatchEnd", "I");
+            getThis(mv, "lastMatchStart", "I");
+            getThis(mv, "lastMatchEnd", "I");
             Label noBump = new Label();
             mv.visitJumpInsn(Opcodes.IF_ICMPNE, noBump);
             mv.visitIincInsn(1, 1);
             mv.visitLabel(noBump);
             mv.visitJumpInsn(Opcodes.GOTO, startDone);
             mv.visitLabel(elseStart);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "appendPos", "I");
+            getThis(mv, "appendPos", "I");
             mv.visitVarInsn(Opcodes.ISTORE, 1);
             mv.visitLabel(startDone);
             // lastSearchFrom = start (the failed-search probe's scan origin)
@@ -192,36 +162,20 @@ public final class ShellEmitter {
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastSearchFrom", "I");
             // if (start > inputLength) { hasMatch = false; return false; }
             mv.visitVarInsn(Opcodes.ILOAD, 1);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "inputLength", "I");
+            getThis(mv, "inputLength", "I");
             Label notPast = new Label();
             mv.visitJumpInsn(Opcodes.IF_ICMPLE, notPast);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "hasMatch", "Z");
+            putBool(mv, "hasMatch", false);
             // searchSkipped = true — the early return keeps the last search's flags
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "searchSkipped", "Z");
+            putBool(mv, "searchSkipped", true);
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitInsn(Opcodes.IRETURN);
             mv.visitLabel(notPast);
             // searchSkipped = false (this find executes a search)
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "searchSkipped", "Z");
+            putBool(mv, "searchSkipped", false);
             // m = p.eng.match(input, start, this.scratch)  — carrier-aware entry:
             // the matcher's buffers pool across find() iterations.
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, matOwner, "p", patDesc);
-            mv.visitFieldInsn(Opcodes.GETFIELD, patOwner, "eng", engDesc);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "input", CS);
-            mv.visitVarInsn(Opcodes.ILOAD, 1);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "scratch", SCRATCH_D);
-            mv.visitMethodInsn(concrete ? Opcodes.INVOKEVIRTUAL : Opcodes.INVOKEINTERFACE, engOwner, "match",
-                "(" + CS + "I" + SCRATCH_D + ")L" + RESULT + ";", !concrete);
+            emitEngineMatch(mv, patOwner, patDesc, matOwner, engDesc, engOwner, concrete, 1);
             mv.visitVarInsn(Opcodes.ASTORE, 2);
             emitAcceptTail(mv);
             mv.visitMaxs(0, 0);
@@ -231,44 +185,18 @@ public final class ShellEmitter {
             mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "matches", "()Z", null, null);
             mv.visitCode();
             // Op-mode bookkeeping for the cold hitEnd/requireEnd probe: an
-            // anchored op (the machinery path on the region route stores it
-            // again — harmless, same value), and this op executes — the
-            // flags become its own.
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpAnchored", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpWhole", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "searchSkipped", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "regionTo", "I");
-            Label mNoRegion = new Label();
-            mv.visitJumpInsn(Opcodes.IFLT, mNoRegion);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, "matches", "()Z", false);
-            mv.visitInsn(Opcodes.IRETURN);
-            mv.visitLabel(mNoRegion);
-            // Retarget routing (see find()).
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, PATMAT, "retargeted", "Z");
-            Label mFast = new Label();
-            mv.visitJumpInsn(Opcodes.IFEQ, mFast);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, "matches", "()Z", false);
-            mv.visitInsn(Opcodes.IRETURN);
-            mv.visitLabel(mFast);
+            // anchored, whole op — and this op executes, so the flags
+            // become its own.
+            emitOpMode(mv, true, true);
+            putBool(mv, "searchSkipped", false);
+            emitSlowRoutes(mv, "matches");
             // locals: 1 = m
             // RegexEngine w = p.wholeEngine(); m = w.matchWhole(input, this.scratch)
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitFieldInsn(Opcodes.GETFIELD, matOwner, "p", patDesc);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, TDFAPATTERN, "wholeEngine", "()L" + WHOLE_ITF + ";", false);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "input", CS);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "scratch", SCRATCH_D);
+            getThis(mv, "input", CS);
+            getThis(mv, "scratch", SCRATCH_D);
             mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, WHOLE_ITF, "matchWhole",
                 "(" + CS + SCRATCH_D + ")L" + RESULT + ";", true);
             mv.visitVarInsn(Opcodes.ASTORE, 1);
@@ -286,22 +214,9 @@ public final class ShellEmitter {
             mv.visitVarInsn(Opcodes.ALOAD, 1);
             Label mNull2 = new Label();
             mv.visitJumpInsn(Opcodes.IFNULL, mNull2);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "match", "L" + RESULT + ";");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, "start", "(I)I", false);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastMatchStart", "I");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, "end", "(I)I", false);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastMatchEnd", "I");
+            emitRecordMatch(mv, 1);
             mv.visitLabel(mNull2);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "hasMatch", "Z");
+            getThis(mv, "hasMatch", "Z");
             mv.visitInsn(Opcodes.IRETURN);
             mv.visitMaxs(0, 0);
             mv.visitEnd();
@@ -309,44 +224,12 @@ public final class ShellEmitter {
             // public boolean lookingAt()
             mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "lookingAt", "()Z", null, null);
             mv.visitCode();
-            // Op-mode bookkeeping (see matches()).
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpAnchored", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastOpWhole", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "searchSkipped", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "regionTo", "I");
-            Label lNoRegion = new Label();
-            mv.visitJumpInsn(Opcodes.IFLT, lNoRegion);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, "lookingAt", "()Z", false);
-            mv.visitInsn(Opcodes.IRETURN);
-            mv.visitLabel(lNoRegion);
-            // Retarget routing (see find()).
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, PATMAT, "retargeted", "Z");
-            Label lFast = new Label();
-            mv.visitJumpInsn(Opcodes.IFEQ, lFast);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, "lookingAt", "()Z", false);
-            mv.visitInsn(Opcodes.IRETURN);
-            mv.visitLabel(lFast);
+            // Op-mode bookkeeping (see matches()): anchored, not whole.
+            emitOpMode(mv, true, false);
+            putBool(mv, "searchSkipped", false);
+            emitSlowRoutes(mv, "lookingAt");
             // m = p.eng.match(input, 0, this.scratch); if (m != null && m.start(0) == 0) accept else false
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, matOwner, "p", patDesc);
-            mv.visitFieldInsn(Opcodes.GETFIELD, patOwner, "eng", engDesc);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "input", CS);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, CORE_MATCHER, "scratch", SCRATCH_D);
-            mv.visitMethodInsn(concrete ? Opcodes.INVOKEVIRTUAL : Opcodes.INVOKEINTERFACE, engOwner, "match",
-                "(" + CS + "I" + SCRATCH_D + ")L" + RESULT + ";", !concrete);
+            emitEngineMatch(mv, patOwner, patDesc, matOwner, engDesc, engOwner, concrete, -1);
             mv.visitVarInsn(Opcodes.ASTORE, 1);
             mv.visitVarInsn(Opcodes.ALOAD, 1);
             Label laNull = new Label();
@@ -357,29 +240,12 @@ public final class ShellEmitter {
             Label laFail = new Label();
             mv.visitJumpInsn(Opcodes.IFNE, laFail); // start != 0 → fail
             // accept
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "match", "L" + RESULT + ";");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_1);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "hasMatch", "Z");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, "start", "(I)I", false);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastMatchStart", "I");
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, "end", "(I)I", false);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastMatchEnd", "I");
+            emitRecordMatch(mv, 1);
             mv.visitInsn(Opcodes.ICONST_1);
             mv.visitInsn(Opcodes.IRETURN);
             mv.visitLabel(laNull);
             mv.visitLabel(laFail);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(Opcodes.ICONST_0);
-            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "hasMatch", "Z");
+            putBool(mv, "hasMatch", false);
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitInsn(Opcodes.IRETURN);
             mv.visitMaxs(0, 0);
@@ -484,30 +350,94 @@ public final class ShellEmitter {
         Label notNull = new Label();
         mv.visitVarInsn(Opcodes.ALOAD, 2);
         mv.visitJumpInsn(Opcodes.IFNONNULL, notNull);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "hasMatch", "Z");
+        putBool(mv, "hasMatch", false);
         mv.visitInsn(Opcodes.ICONST_0);
         mv.visitInsn(Opcodes.IRETURN);
         mv.visitLabel(notNull);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "match", "L" + RESULT + ";");
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "hasMatch", "Z");
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, "start", "(I)I", false);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastMatchStart", "I");
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitVarInsn(Opcodes.ALOAD, 2);
-        mv.visitInsn(Opcodes.ICONST_0);
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, "end", "(I)I", false);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastMatchEnd", "I");
+        emitRecordMatch(mv, 2);
         mv.visitInsn(Opcodes.ICONST_1);
         mv.visitInsn(Opcodes.IRETURN);
+    }
+
+    /** Record {@code m} (local {@code m}) as the current match: {@code match = m; hasMatch = true; lastMatchStart/End = m.group(0)}. */
+    private static void emitRecordMatch(MethodVisitor mv, int m) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitVarInsn(Opcodes.ALOAD, m);
+        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "match", "L" + RESULT + ";");
+        putBool(mv, "hasMatch", true);
+        String[] bounds = {"lastMatchStart", "start", "lastMatchEnd", "end"};
+        for (int i = 0; i < bounds.length; i += 2) {
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
+            mv.visitVarInsn(Opcodes.ALOAD, m);
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, RESULT, bounds[i + 1], "(I)I", false);
+            mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, bounds[i], "I");
+        }
+    }
+
+    /** {@code m = p.eng.match(input, start, this.scratch)} — carrier-aware engine entry; {@code start < 0} passes 0. */
+    private static void emitEngineMatch(MethodVisitor mv, String patOwner, String patDesc, String matOwner,
+        String engDesc, String engOwner, boolean concrete, int start) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitFieldInsn(Opcodes.GETFIELD, matOwner, "p", patDesc);
+        mv.visitFieldInsn(Opcodes.GETFIELD, patOwner, "eng", engDesc);
+        getThis(mv, "input", CS);
+        if (start < 0) {
+            mv.visitInsn(Opcodes.ICONST_0);
+        } else {
+            mv.visitVarInsn(Opcodes.ILOAD, start);
+        }
+        getThis(mv, "scratch", SCRATCH_D);
+        mv.visitMethodInsn(concrete ? Opcodes.INVOKEVIRTUAL : Opcodes.INVOKEINTERFACE, engOwner, "match",
+            "(" + CS + "I" + SCRATCH_D + ")L" + RESULT + ";", !concrete);
+    }
+
+    /**
+     * The never-taken hot-path exits to the machinery implementation of
+     * {@code op}, leaving the fast path after them: an active region (the
+     * machinery owns the bounds family) and a retargeted shell (usePattern
+     * rebound the machinery engines).
+     */
+    private static void emitSlowRoutes(MethodVisitor mv, String op) {
+        getThis(mv, "regionTo", "I");
+        Label noRegion = new Label();
+        mv.visitJumpInsn(Opcodes.IFLT, noRegion); // -1 = no region
+        delegateOp(mv, op);
+        mv.visitLabel(noRegion);
+        // Retarget routing (see find()).
+        getThis(mv, PATMAT, "retargeted", "Z");
+        Label fast = new Label();
+        mv.visitJumpInsn(Opcodes.IFEQ, fast);
+        delegateOp(mv, op);
+        mv.visitLabel(fast);
+    }
+
+    /** {@code return super.op();} */
+    private static void delegateOp(MethodVisitor mv, String op) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, CORE_MATCHER, op, "()Z", false);
+        mv.visitInsn(Opcodes.IRETURN);
+    }
+
+    /** The op-mode bookkeeping for the cold hitEnd/requireEnd probe: this op's anchored/whole mode. */
+    private static void emitOpMode(MethodVisitor mv, boolean anchored, boolean whole) {
+        putBool(mv, "lastOpAnchored", anchored);
+        putBool(mv, "lastOpWhole", whole);
+    }
+
+    private static void putBool(MethodVisitor mv, String field, boolean value) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitInsn(value ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+        mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, field, "Z");
+    }
+
+    private static void getThis(MethodVisitor mv, String field, String desc) {
+        getThis(mv, CORE_MATCHER, field, desc);
+    }
+
+    private static void getThis(MethodVisitor mv, String owner, String field, String desc) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitFieldInsn(Opcodes.GETFIELD, owner, field, desc);
     }
 
     /** Best-effort debug dump of the emitted shell pair; a failed dump must

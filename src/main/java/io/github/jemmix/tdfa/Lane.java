@@ -1,5 +1,6 @@
 package io.github.jemmix.tdfa;
 
+import io.github.jemmix.tdfa.asm.ApiShells;
 import io.github.jemmix.tdfa.asm.AsmEngineBackend;
 import io.github.jemmix.tdfa.core.compile.PatternCompiler;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
@@ -19,8 +20,8 @@ import io.github.jemmix.tdfa.core.unicode.UnicodeProviders;
  * machinery below is facade-blind end to end — it compiles a core-typed
  * {@link TDFAPattern} with no knowledge of this facade — and this
  * funnel performs the one facade-owned step on the way out: this
- * module's own codegen ({@link Shells}) mints the API-typed subclass of
- * the machinery shell, serializing through this module's own
+ * module's types; {@link io.github.jemmix.tdfa.asm.ApiShells} mints the
+ * API-typed subclass of the machinery shell, serializing through this module's own
  * {@link SerializationProxy}. Same pipeline, same budgets, same core
  * shells; the lane is the one argument the two facades differ by.
  */
@@ -67,7 +68,7 @@ final class Lane {
         TDFAPattern p = PatternCompiler.compile(regex, flags, factory, AsmEngineBackend.INSTANCE, provider,
             UnicodeProviders::get, observer, lane);
         // The one facade-owned step: mint this facade's API-typed subclass
-        // of the machinery shell (this module's own codegen).
-        return Shells.mint(p);
+        // of the machinery shell (ApiShells, with this facade's own types).
+        return (Pattern) ApiShells.mint(p, Pattern.class, SerializationProxy.class);
     }
 }

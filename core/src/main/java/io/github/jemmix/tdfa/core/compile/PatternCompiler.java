@@ -316,13 +316,13 @@ public final class PatternCompiler {
     }
 
     /**
-     * Quote a pattern source for {@link #LITERAL}: escape every
-     * metacharacter so the parser reads the string as pure literals —
-     * the same alphabet the facades' {@code Pattern.quote} escapes (every
-     * character outside that set is a plain literal atom in both
-     * engines' grammars).
+     * Quote a pattern source: escape every metacharacter so the parser
+     * reads the string as pure literals — the {@link #LITERAL} compile
+     * rewrite, and both facades' {@code Pattern.quote} (every character
+     * outside that set is a plain literal atom in both engines'
+     * grammars).
      */
-    static String quoteLiteral(String s) {
+    public static String quoteLiteral(String s) {
         if (s.isEmpty()) {
             return "";
         }
