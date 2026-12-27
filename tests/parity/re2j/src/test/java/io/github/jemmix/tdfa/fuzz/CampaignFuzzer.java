@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
 
 /**
  * Timeboxed fuzz campaigns for the TODO.md fuzzer items the overnight
@@ -259,17 +260,11 @@ public final class CampaignFuzzer {
      *  run's {@link Counts} — the smoke gate reads the soft-kind set to
      *  assert the enumerated domain boundary. */
     static Counts runMode(String mode, long seed, long seconds, long maxCases, Path outRoot) {
-        long fuzzWork = DifferentialFuzzer.fuzzWorkBudget();
-        String prevWork =
-            fuzzWork > 0 ? System.setProperty("tdfa.budget.compile.compute", Long.toString(fuzzWork)) : null;
+        String prevWork = DifferentialFuzzer.scopeWorkBudget();
         try {
             return runModeScoped(mode, seed, seconds, maxCases, outRoot);
         } finally {
-            if (prevWork != null) {
-                System.setProperty("tdfa.budget.compile.compute", prevWork);
-            } else if (fuzzWork > 0) {
-                System.clearProperty("tdfa.budget.compile.compute");
-            }
+            DifferentialFuzzer.restoreWorkBudget(prevWork);
         }
     }
 
@@ -372,7 +367,7 @@ public final class CampaignFuzzer {
             // folds fully. When the two disagree the case is fold-ambiguous (the
             // engines' universes legitimately differ there) — skip, don't guess.
             try {
-                jurAlt = computeJur(
+                jurAlt = DifferentialFuzzer.compute(
                     java.util.regex.Pattern.compile(c.pattern(), c.jurFlags() | DifferentialFuzzer.JUR_UCASE),
                     c.input());
                 if (jur != null && !jur.equals(jurAlt)) {
@@ -386,7 +381,7 @@ public final class CampaignFuzzer {
         }
         if (jp != null) {
             try {
-                jur = computeJur(jp, c.input());
+                jur = DifferentialFuzzer.compute(jp, c.input());
             } catch (RuntimeException | StackOverflowError e) {
                 counts.soft("JUR_ORACLE_THREW");
                 camp.rec(caseSeed, "JUR_ORACLE_THREW", "pattern", c.pattern(), "input", c.input(), "flags",
@@ -755,19 +750,7 @@ public final class CampaignFuzzer {
      *  engine side of the family-6 comparison (WBS 4d: no more skeleton
      *  stripping; group participation is hard evidence). */
     static void spanEngine(StringBuilder sb, MatchResult m) {
-        sb.append(m.start(0)).append("..").append(m.end(0));
-        int gc = m.groupCount();
-        if (gc > 0) {
-            sb.append(" (");
-            for (int i = 1; i <= gc; i++) {
-                if (i > 1) {
-                    sb.append(' ');
-                }
-                int s = m.start(i);
-                sb.append(s < 0 ? "-" : s + ".." + m.end(i));
-            }
-            sb.append(')');
-        }
+        DifferentialFuzzer.spans(sb, m.start(0), m.end(0), m.groupCount(), m::start, m::end);
     }
 
     /** The same protocol over java.util.regex (find(from)-managed loop). */
@@ -777,7 +760,7 @@ public final class CampaignFuzzer {
         boolean found = false;
         int n = 0;
         while (from <= in.length()) {
-            java.util.regex.Matcher m = p.matcher(in);
+            Matcher m = p.matcher(in);
             if (!m.find(from)) {
                 break;
             }
@@ -794,7 +777,7 @@ public final class CampaignFuzzer {
         }
         sb.append(!found ? "F=false" : n == DifferentialFuzzer.MAX_MATCHES ? "(cap)" : "")
             .append(p.matcher(in).matches() ? " M=true" : " M=false");
-        java.util.regex.Matcher m2 = p.matcher(in);
+        Matcher m2 = p.matcher(in);
         sb.append(" R=").append(m2.find(in.length() / 2) ? m2.start() + ".." + m2.end() : "-");
         return sb.toString();
     }
@@ -830,60 +813,8 @@ public final class CampaignFuzzer {
         }
     }
 
-    /** Five-probe span protocol for the jur lane (mirrors the soak's compute). */
-    static String computeJur(java.util.regex.Pattern p, CharSequence in) {
-        StringBuilder sb = new StringBuilder(96);
-        java.util.regex.Matcher m = p.matcher(in);
-        boolean found = m.find();
-        if (found) {
-            spanJur(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            spanJur(sb, m);
-            while (++n < DifferentialFuzzer.MAX_MATCHES && m.find()) {
-                spanJur(sb, m);
-            }
-        }
-        sb.append(n == DifferentialFuzzer.MAX_MATCHES ? "]+$" : "]");
-        java.util.regex.Matcher mm = p.matcher(in);
-        if (mm.matches()) {
-            spanJur(sb.append(" M=true "), mm);
-        } else {
-            sb.append(" M=false");
-        }
-        java.util.regex.Matcher ml = p.matcher(in);
-        if (ml.lookingAt()) {
-            spanJur(sb.append(" L=true "), ml);
-        } else {
-            sb.append(" L=false");
-        }
-        java.util.regex.Matcher mr = p.matcher(in);
-        if (mr.find(in.length() / 2)) {
-            spanJur(sb.append(" R=true "), mr);
-        } else {
-            sb.append(" R=false");
-        }
-        return sb.toString();
-    }
-
-    static void spanJur(StringBuilder sb, java.util.regex.Matcher m) {
-        sb.append(m.start()).append("..").append(m.end());
-        int gc = m.groupCount();
-        if (gc > 0) {
-            sb.append(" (");
-            for (int i = 1; i <= gc; i++) {
-                if (i > 1) {
-                    sb.append(' ');
-                }
-                int s = m.start(i);
-                sb.append(s < 0 ? "-" : s + ".." + m.end(i));
-            }
-            sb.append(')');
-        }
+    static void spanJur(StringBuilder sb, Matcher m) {
+        DifferentialFuzzer.spans(sb, m.start(), m.end(), m.groupCount(), m::start, m::end);
     }
 
     static boolean hasLoneSurrogate(String s) {
@@ -937,7 +868,7 @@ public final class CampaignFuzzer {
         int cut = protocol.indexOf(" M=");
         String fi = cut >= 0 ? protocol.substring(0, cut) : protocol;
         List<int[]> out = new ArrayList<>();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\.\\.(\\d+)").matcher(fi);
+        Matcher m = java.util.regex.Pattern.compile("(\\d+)\\.\\.(\\d+)").matcher(fi);
         while (m.find()) {
             out.add(new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))});
         }
@@ -1118,7 +1049,7 @@ public final class CampaignFuzzer {
         if (close < 0) {
             return out;
         }
-        java.util.regex.Matcher m =
+        Matcher m =
             java.util.regex.Pattern.compile("\\d+\\.\\.\\d+( \\([^()]*\\))?").matcher(proto.substring(open + 3, close));
         while (m.find()) {
             out.add(m.group());
@@ -1338,43 +1269,14 @@ public final class CampaignFuzzer {
      * identical to the soak protocol so strings compare directly. */
     static String findIterate(TDFAPattern p, CharSequence in) {
         StringBuilder sb = new StringBuilder(96);
-        io.github.jemmix.tdfa.core.engine.Matcher m = p.matcher(in);
-        boolean found = m.find();
-        if (found) {
-            DifferentialFuzzer.spanTdfa(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            DifferentialFuzzer.spanTdfa(sb, m);
-            while (++n < DifferentialFuzzer.MAX_MATCHES && m.find()) {
-                DifferentialFuzzer.spanTdfa(sb, m);
-            }
-        }
-        sb.append(n == DifferentialFuzzer.MAX_MATCHES ? "]+$" : "]");
+        DifferentialFuzzer.findIterate(sb, p.matcher(in), DifferentialFuzzer.TDFA.find(),
+            DifferentialFuzzer.TDFA.span());
         return sb.toString();
     }
 
     static String pikeIterate(PikeSim sim, CharSequence in) {
         StringBuilder sb = new StringBuilder(96);
-        PikeSim.PikeMatcher m = sim.matcher(in);
-        boolean found = m.find();
-        if (found) {
-            spanPike(sb.append("F=true "), m);
-        } else {
-            sb.append("F=false");
-        }
-        sb.append(" I=[");
-        int n = 0;
-        if (found) {
-            spanPike(sb, m);
-            while (++n < DifferentialFuzzer.MAX_MATCHES && m.find()) {
-                spanPike(sb, m);
-            }
-        }
-        sb.append(n == DifferentialFuzzer.MAX_MATCHES ? "]+$" : "]");
+        DifferentialFuzzer.findIterate(sb, sim.matcher(in), m -> m.find(), (x, m, probe) -> spanPike(x, m));
         return sb.toString();
     }
 
@@ -1848,8 +1750,8 @@ public final class CampaignFuzzer {
         System.out.println("input:   " + DifferentialFuzzer.escape(c.input()));
         System.out.println("tdfaFlags: " + c.tdfaFlags() + "  jurFlags: " + c.jurFlags());
         try {
-            System.out.println(
-                "jur:     " + computeJur(java.util.regex.Pattern.compile(c.pattern(), c.jurFlags()), c.input()));
+            System.out.println("jur:     "
+                + DifferentialFuzzer.compute(java.util.regex.Pattern.compile(c.pattern(), c.jurFlags()), c.input()));
         } catch (RuntimeException e) {
             System.out.println("jur:     <reject> " + e);
         }

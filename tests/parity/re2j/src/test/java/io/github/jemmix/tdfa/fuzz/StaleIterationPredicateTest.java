@@ -21,37 +21,32 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class StaleIterationPredicateTest {
 
+    /** The campaign seeds: pattern, oracle protocol, engine protocol, and
+     *  what each one shows. Both the predicate test and the classifier
+     *  test walk this one table. */
+    private static final String[][] SEEDS = {
+        {"((\\s))*\\s",
+            "F=true 4..5 (- 4..5) I=[4..5 (- 4..5)15..16 (- 15..16)] M=false L=false R=true 15..16 (- 15..16)",
+            "F=true 4..5 (- -) I=[4..5 (- -)15..16 (- -)] M=false L=false R=true 15..16 (- -)",
+            "seed 7340427838858965240: oracle g2 4..5 in-span, ours none"},
+        {"(?:(b))*b", "F=true 18..19 (18..19) I=[18..19 (18..19)] M=false L=false R=true 18..19 (18..19)",
+            "F=true 18..19 (-) I=[18..19 (-)] M=false L=false R=true 18..19 (-)", "seed 2135724555999141656"},
+        {"(?:( ))* ", "F=true 4..5 (4..5) I=[4..5 (4..5)] M=false L=false R=false",
+            "F=true 4..5 (-) I=[4..5 (-)] M=false L=false R=false", "seed 1900010144022828840"},
+        {"((\ud800\udc00))*\ud800\udc00", "F=true 0..2 (- 0..2) I=[0..2 (- 0..2)] M=false L=true 0..2 (- 0..2) R=false",
+            "F=true 0..2 (- -) I=[0..2 (- -)] M=false L=true 0..2 (- -) R=false", "seed 1606260156672107336"},
+        {"(?:.(9)){0,}\\d", "F=true 4..5 (4..5) I=[4..5 (4..5)] M=false L=false R=false",
+            "F=true 4..5 (-) I=[4..5 (-)] M=false L=false R=false", "seed 179386094230408747"},
+        {"((((\ud800\udfff)){0,}\\D)(\udc00))x?",
+            "F=true 3..6 (3..5 - 3..5 5..6) I=[3..6 (3..5 - 3..5 5..6)] M=false L=false R=false",
+            "F=true 3..6 (3..5 - - 5..6) I=[3..6 (3..5 - - 5..6)] M=false L=false R=false",
+            "triage seed 2858084537373459748: g3 3..5 in-span, ours none"},};
+
     @Test
     void campaignSeedsTrip() {
-        // seed 7340427838858965240 — `((\s))*\s`, F= stale span equals the
-        // one-unit match, R= the same shape at the tab
-        assertThat(stale("((\\s))*\\s",
-            "F=true 4..5 (- 4..5) I=[4..5 (- 4..5)15..16 (- 15..16)] M=false L=false" + " R=true 15..16 (- 15..16)",
-            "F=true 4..5 (- -) I=[4..5 (- -)15..16 (- -)] M=false L=false" + " R=true 15..16 (- -)"))
-            .as("seed 7340427838858965240: oracle g2 4..5 in-span, ours none").isTrue();
-        // seed 2135724555999141656 — `(?:(b))*b`
-        assertThat(
-            stale("(?:(b))*b", "F=true 18..19 (18..19) I=[18..19 (18..19)] M=false L=false R=true 18..19 (18..19)",
-                "F=true 18..19 (-) I=[18..19 (-)] M=false L=false R=true 18..19 (-)"))
-            .as("seed 2135724555999141656").isTrue();
-        // seed 1900010144022828840 — `(?:( ))* ` (flags 2 at draw time)
-        assertThat(stale("(?:( ))* ", "F=true 4..5 (4..5) I=[4..5 (4..5)] M=false L=false R=false",
-            "F=true 4..5 (-) I=[4..5 (-)] M=false L=false R=false")).as("seed 1900010144022828840").isTrue();
-        // seed 1606260156672107336 — the supplementary twin, L= clause
-        assertThat(stale("((\ud800\udc00))*\ud800\udc00",
-            "F=true 0..2 (- 0..2) I=[0..2 (- 0..2)] M=false L=true 0..2 (- 0..2)" + " R=false",
-            "F=true 0..2 (- -) I=[0..2 (- -)] M=false L=true 0..2 (- -) R=false")).as("seed 1606260156672107336")
-            .isTrue();
-        // seed 179386094230408747 — the failed-restart variant: the write
-        // came from the attempt at 3, the accepted attempt at 4 reports it
-        assertThat(stale("(?:.(9)){0,}\\d", "F=true 4..5 (4..5) I=[4..5 (4..5)] M=false L=false R=false",
-            "F=true 4..5 (-) I=[4..5 (-)] M=false L=false R=false")).as("seed 179386094230408747").isTrue();
-        // the triage record 2858084537373459748 — skeleton agrees at HEAD,
-        // the residual innermost g3 3..5 is this family
-        assertThat(stale("((((\ud800\udfff)){0,}\\D)(\udc00))x?",
-            "F=true 3..6 (3..5 - 3..5 5..6) I=[3..6 (3..5 - 3..5 5..6)] M=false L=false R=false",
-            "F=true 3..6 (3..5 - - 5..6) I=[3..6 (3..5 - - 5..6)] M=false L=false R=false"))
-            .as("triage seed 2858084537373459748: g3 3..5 in-span, ours none").isTrue();
+        for (String[] seed : SEEDS) {
+            assertThat(stale(seed[0], seed[1], seed[2])).as(seed[3]).isTrue();
+        }
     }
 
     @Test
@@ -103,25 +98,9 @@ class StaleIterationPredicateTest {
 
     @Test
     void classifierClaimsTheCampaignSeeds() {
-        // end-to-end: the seeds' recorded protocols run through the real
-        // domain classifier (the batch path's reclassification), each
-        // landing as the documented skip
-        claim("((\\s))*\\s",
-            "F=true 4..5 (- 4..5) I=[4..5 (- 4..5)15..16 (- 15..16)] M=false L=false" + " R=true 15..16 (- 15..16)",
-            "F=true 4..5 (- -) I=[4..5 (- -)15..16 (- -)] M=false L=false" + " R=true 15..16 (- -)");
-        claim("(?:(b))*b", "F=true 18..19 (18..19) I=[18..19 (18..19)] M=false L=false R=true 18..19 (18..19)",
-            "F=true 18..19 (-) I=[18..19 (-)] M=false L=false R=true 18..19 (-)");
-        claim("(?:( ))* ", "F=true 4..5 (4..5) I=[4..5 (4..5)] M=false L=false R=false",
-            "F=true 4..5 (-) I=[4..5 (-)] M=false L=false R=false");
-        claim("((\ud800\udc00))*\ud800\udc00",
-            "F=true 0..2 (- 0..2) I=[0..2 (- 0..2)] M=false L=true 0..2 (- 0..2)" + " R=false",
-            "F=true 0..2 (- -) I=[0..2 (- -)] M=false L=true 0..2 (- -) R=false");
-        claim("(?:.(9)){0,}\\d", "F=true 4..5 (4..5) I=[4..5 (4..5)] M=false L=false R=false",
-            "F=true 4..5 (-) I=[4..5 (-)] M=false L=false R=false");
-        // the triage record: skeleton agrees at HEAD, only g3 3..5 differs
-        claim("((((\ud800\udfff)){0,}\\D)(\udc00))x?",
-            "F=true 3..6 (3..5 - 3..5 5..6) I=[3..6 (3..5 - 3..5 5..6)] M=false L=false R=false",
-            "F=true 3..6 (3..5 - - 5..6) I=[3..6 (3..5 - - 5..6)] M=false L=false R=false");
+        for (String[] seed : SEEDS) {
+            claim(seed[0], seed[1], seed[2]);
+        }
     }
 
     private static void claim(String pattern, String oracle, String vm) {

@@ -1,6 +1,5 @@
 package io.github.jemmix.tdfa.bench;
 
-import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -17,6 +16,7 @@ import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * 64 KB scan head-to-head vs SafeRE — the regime where scan throughput (not
@@ -72,66 +72,9 @@ public class SafeReScanBench {
                 case "luNoMatch" -> "[\\p{Lu}\\d]{5,}";
                 default -> throw new UnsupportedOperationException(slug);
             };
-            switch (engine) {
-                case "jur" -> {
-                    var p = java.util.regex.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n++;
-                        }
-                        return n;
-                    };
-                }
-                case "re2j" -> {
-                    var p = com.google.re2j.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n++;
-                        }
-                        return n;
-                    };
-                }
-                case "safere" -> {
-                    var p = org.safere.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n++;
-                        }
-                        return n;
-                    };
-                }
-                case "vm" -> {
-                    var p = io.github.jemmix.tdfa.Pattern.compile(regex, 0, TdfaRunner::new);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n++;
-                        }
-                        return n;
-                    };
-                }
-                case "asm" -> {
-                    var p = io.github.jemmix.tdfa.Pattern.compile(regex);
-                    scan = s -> {
-                        int n = 0;
-                        var m = p.matcher(s);
-                        while (m.find()) {
-                            n++;
-                        }
-                        return n;
-                    };
-                }
-                default -> throw new UnsupportedOperationException(engine);
-            }
+            scan = Engines.count(engine, regex);
             // Count contract: every engine must agree with java.util.regex.
-            var oracle = java.util.regex.Pattern.compile(regex).matcher(input);
+            var oracle = Pattern.compile(regex).matcher(input);
             int expected = 0;
             while (oracle.find()) {
                 expected++;

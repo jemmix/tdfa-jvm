@@ -1,6 +1,5 @@
 package io.github.jemmix.tdfa.bench;
 
-import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -16,6 +15,7 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -52,14 +52,11 @@ public class SafeReCompileBench {
                 case "dates" -> "\\d{2}/\\d{2}/\\d{4}";
                 default -> throw new UnsupportedOperationException(slug);
             };
-            compile = switch (engine) {
-                case "jur" -> () -> java.util.regex.Pattern.compile(regex);
-                case "re2j" -> () -> com.google.re2j.Pattern.compile(regex);
-                case "safere" -> () -> org.safere.Pattern.compile(regex);
-                case "vm" -> () -> io.github.jemmix.tdfa.Pattern.compile(regex, 0, TdfaRunner::new);
-                case "asm" -> () -> io.github.jemmix.tdfa.Pattern.compile(regex);
-                default -> throw new UnsupportedOperationException(engine);
-            };
+            Function<String, Object> lane = Engines.COMPILE.get(engine);
+            if (lane == null) {
+                throw new UnsupportedOperationException(engine);
+            }
+            compile = () -> lane.apply(regex);
         }
     }
 
