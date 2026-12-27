@@ -3,6 +3,7 @@ package io.github.jemmix.tdfa;
 import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
 import io.github.jemmix.tdfa.core.budget.Budgets;
 import io.github.jemmix.tdfa.core.budget.WorkMeter;
+import io.github.jemmix.tdfa.core.compile.CompiledRegex;
 import io.github.jemmix.tdfa.core.compile.PatternMatcher;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
@@ -306,6 +307,27 @@ public final class OracleKit {
             sb.append(';').append(m.start(g)).append(',').append(m.end(g));
         }
         return sb.toString();
+    }
+
+    /**
+     * One row per input: the core tier's find-to-exhaustion matches as
+     * {@code [start,end);g1 start,g1 end; ...} (a dash for a null group).
+     */
+    public static List<String> coreFindRows(String pattern, String[] inputs) {
+        CompiledRegex r = CompiledRegex.compile(pattern);
+        List<String> out = new ArrayList<>();
+        for (String s : inputs) {
+            StringBuilder row = new StringBuilder();
+            for (MatchResult m : r.findAll(s)) {
+                row.append('[').append(m.start(0)).append(',').append(m.end(0)).append(')');
+                for (int g = 1; g <= m.groupCount(); g++) {
+                    row.append(';').append(m.start(g) < 0 ? "-" : m.start(g) + "," + m.end(g));
+                }
+                row.append(' ');
+            }
+            out.add(row.toString());
+        }
+        return out;
     }
 
     // ===== data =====

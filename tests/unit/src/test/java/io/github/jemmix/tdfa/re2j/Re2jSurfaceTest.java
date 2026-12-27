@@ -31,10 +31,10 @@ class Re2jSurfaceTest {
     @Test
     void dollarMatchesEndOfTextOnlyTheRe2Reading() {
         // RE2 axis: $ == \z. java.util.regex allows a final terminator.
-        assertThat(Pattern.compile("a$").matcher("a\n").find()).isFalse();
-        assertThat(Pattern.compile("a$").matcher("a").find()).isTrue();
+        assertThat(re2Finds("a$", "a\n")).isFalse();
+        assertThat(re2Finds("a$", "a")).isTrue();
         // Contrast: the jur facade default matches "a\n" here.
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("a$").matcher("a\n").find()).isTrue();
+        assertThat(jurFinds("a$", "a\n")).isTrue();
     }
 
     @Test
@@ -56,18 +56,18 @@ class Re2jSurfaceTest {
     @Test
     void caratRecognizesOnlyNewlineAsTerminator() {
         // RE2 axis: \r is not a line terminator.
-        assertThat(Pattern.compile("(?m)^b").matcher("a\rb").find()).isFalse();
+        assertThat(re2Finds("(?m)^b", "a\rb")).isFalse();
         // Contrast: the jur facade default recognizes the full JDK set.
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("(?m)^b").matcher("a\rb").find()).isTrue();
+        assertThat(jurFinds("(?m)^b", "a\rb")).isTrue();
     }
 
     @Test
     void inlineUFoldsTheFullUniverseByDefault() {
         // RE2 fold universe: bare (?i) is the full simple-fold set —
         // the kelvin sign is in k's orbit.
-        assertThat(Pattern.compile("(?i)k").matcher("\u212A").find()).isTrue();
+        assertThat(re2Finds("(?i)k", "\u212A")).isTrue();
         // Contrast: the jur facade default folds ASCII only.
-        assertThat(io.github.jemmix.tdfa.Pattern.compile("(?i)k").matcher("\u212A").find()).isFalse();
+        assertThat(jurFinds("(?i)k", "\u212A")).isFalse();
     }
 
     @Test
@@ -231,5 +231,13 @@ class Re2jSurfaceTest {
         try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bos.toByteArray()))) {
             assertThat(in.readObject()).isEqualTo(jur);
         }
+    }
+
+    private static boolean re2Finds(String pattern, CharSequence input) {
+        return Pattern.compile(pattern).matcher(input).find();
+    }
+
+    private static boolean jurFinds(String pattern, CharSequence input) {
+        return io.github.jemmix.tdfa.Pattern.compile(pattern).matcher(input).find();
     }
 }
