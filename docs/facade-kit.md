@@ -26,10 +26,11 @@ Three selections plus a shell:
    classes).
 3. **A shell** — the API surface: your `Pattern`/`Matcher` types, your
    flag roster and validation, your serialization proxy. Copy the
-   shipped triple: `Lane` (the compile funnel), `Shells` (the API-typed
-   subclass minting), `SerializationProxy` (pattern + flags + semantics
-   payload; recompile on read). The machinery below the funnel is
-   facade-blind.
+   shipped pair: `Lane` (the compile funnel) and `SerializationProxy`
+   (pattern + flags + semantics payload; recompile on read); the
+   API-typed subclass minting is the shared `asm.ApiShells`, handed the
+   facade's interface and proxy classes. The machinery below the funnel
+   is facade-blind.
 
 For any PCRE-family engine (ECMAScript, Python, .NET, Ruby, PCRE2),
 that is the whole job: point 1 is data, point 2 is a preset, point 3 is
@@ -104,7 +105,7 @@ A compat facade is only as good as its oracle. Do not skip this:
 
 1. `Grammar`/`Semantics` selections + flag roster validation in your
    `Lane` funnel (copy a shipped one).
-2. `Shells` + `SerializationProxy` for your API types.
+2. `SerializationProxy` for your API type; mint through `asm.ApiShells.mint(core, Pattern.class, SerializationProxy.class)`.
 3. Default provider policy (fold universe!) — facade-owned on purpose
    (see `Re2FoldUniverse`).
 4. A conformance suite against your engine's oracle, corpus + fuzz.
