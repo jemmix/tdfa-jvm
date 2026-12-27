@@ -79,7 +79,7 @@ final class FlatDfa {
     boolean wholeSideComplete;
     /**
      * Per-entry hi-prefix of {@link #wholeRanges} (assigned by
-     * {@link #buildHiPrefix}); null when no side table.
+     * {@code TdfaMaterializer.buildHiPrefix}); null when no side table.
      */
     int[] wholeHiPrefix;
     /**
