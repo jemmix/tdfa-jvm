@@ -30,10 +30,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class CaseInsensitiveTest {
 
-    private static Stream<RegexEngineFactory> factories() {
-        return Stream.<RegexEngineFactory>of(null, TdfaRunner::new);
-    }
-
     private static Matcher match(String pattern, String input, RegexEngineFactory f) {
         // re2j surface: this file pins the re2j fold contract — full Unicode
         // simple folding under plain (?i) — the surface's baked-in lane; the
@@ -136,6 +132,23 @@ class CaseInsensitiveTest {
         assertThat(CaseFoldTable.foldRanges(0x1C85)).isEqualTo(te);
     }
 
+    /** The re2j surface's fold verdict on both tiers: the pattern finds (or, for {@code foldsNot}, does not find) the input. */
+    private static void folds(String what, String pattern, String input, RegexEngineFactory f) {
+        assertThat(match(pattern, input, f)).as(what).isNotNull();
+    }
+
+    private static void foldsNot(String what, String pattern, String input, RegexEngineFactory f) {
+        assertThat(match(pattern, input, f)).as(what).isNull();
+    }
+
+    private static void foldsNot(String pattern, String input, RegexEngineFactory f) {
+        assertThat(match(pattern, input, f)).as("%s on %s", pattern, input).isNull();
+    }
+
+    private static void folds(String pattern, String input, RegexEngineFactory f) {
+        assertThat(match(pattern, input, f)).as("%s on %s", pattern, input).isNotNull();
+    }
+
     private static boolean containsCp(int[] ranges, int cp) {
         for (int i = 0; i + 1 < ranges.length; i += 2) {
             if (cp >= ranges[i] && cp <= ranges[i + 1]) {
@@ -148,46 +161,46 @@ class CaseInsensitiveTest {
     // ===== (?iu) literal fold =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldLiteralS(RegexEngineFactory f) {
-        assertThat(match("(?iu)s", "\u017F", f)).as("(?iu)s → ſ").isNotNull();
-        assertThat(match("(?iu)S", "\u017F", f)).as("(?iu)S → ſ").isNotNull();
+        folds("(?iu)s → ſ", "(?iu)s", "\u017F", f);
+        folds("(?iu)S → ſ", "(?iu)S", "\u017F", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldLiteralK(RegexEngineFactory f) {
-        assertThat(match("(?iu)k", "\u212A", f)).as("(?iu)k → K").isNotNull();
+        folds("(?iu)k → K", "(?iu)k", "\u212A", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldLiteralOmega(RegexEngineFactory f) {
-        assertThat(match("(?iu)\u03A9", "\u03C9", f)).as("(?iu)Ω → ω").isNotNull();
+        folds("(?iu)Ω → ω", "(?iu)\u03A9", "\u03C9", f);
     }
 
     /** Plain (?i) folds FULL Unicode simple folding (re2j parity — verified
      *  against re2j: (?i)s matches ſ, (?i)k matches K). */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void plainIFoldMatchesLongS(RegexEngineFactory f) {
-        assertThat(match("(?i)s", "\u017F", f)).as("(?i)s → ſ").isNotNull();
+        folds("(?i)s → ſ", "(?i)s", "\u017F", f);
     }
 
     /** Turkic İ/ı stay out of the i-orbit under plain (?i) — simple-fold
      *  semantics, re2j and Go parity (they match themselves, nothing else). */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void plainIFoldKeepsTurkicIPairInert(RegexEngineFactory f) {
-        assertThat(match("(?i)i", "i", f)).isNotNull();
-        assertThat(match("(?i)i", "I", f)).isNotNull();
-        assertThat(match("(?i)i", "\u0130", f)).as("(?i)i must not match İ").isNull();
-        assertThat(match("(?i)i", "\u0131", f)).as("(?i)i must not match ı").isNull();
-        assertThat(match("(?i)\u0130", "i", f)).as("(?i)İ must not match i").isNull();
-        assertThat(match("(?i)\u0130", "\u0131", f)).as("(?i)İ must not match ı").isNull();
-        assertThat(match("(?i)\u0131", "\u0131", f)).as("(?i)ı matches itself").isNotNull();
-        assertThat(match("(?i)[i\u0131]", "\u0131", f)).isNotNull();
-        assertThat(match("(?i)[i\u0131]", "\u0130", f)).as("class fold must not pull in İ").isNull();
+        folds("(?i)i", "i", f);
+        folds("(?i)i", "I", f);
+        foldsNot("(?i)i must not match İ", "(?i)i", "\u0130", f);
+        foldsNot("(?i)i must not match ı", "(?i)i", "\u0131", f);
+        foldsNot("(?i)İ must not match i", "(?i)\u0130", "i", f);
+        foldsNot("(?i)İ must not match ı", "(?i)\u0130", "\u0131", f);
+        folds("(?i)ı matches itself", "(?i)\u0131", "\u0131", f);
+        folds("(?i)[i\u0131]", "\u0131", f);
+        foldsNot("class fold must not pull in İ", "(?i)[i\u0131]", "\u0130", f);
     }
 
     /** Cyrillic historic letters fold with their partners under plain (?i),
@@ -198,32 +211,32 @@ class CaseInsensitiveTest {
      *  lane: FoldCaseParityTest (bridge folds with the oracle by
      *  construction). */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void plainIFoldHistoricCyrillic(RegexEngineFactory f) {
-        assertThat(match("(?i)\u0442", "\u1C84", f)).as("(?i)т → Ꚅ").isNotNull();
-        assertThat(match("(?i)\u0442", "\u1C85", f)).as("(?i)т → ꚅ").isNotNull();
-        assertThat(match("(?i)\u1C85", "\u0442", f)).as("(?i)ꚅ → т").isNotNull();
-        assertThat(match("(?i)\u1C80", "\u0432", f)).as("(?i)Ꚁ → в").isNotNull();
-        assertThat(match("(?i)\u1C80", "\u0412", f)).as("(?i)Ꚁ → В").isNotNull();
-        assertThat(match("(?i)\u0432", "\u1C80", f)).as("(?i)в → Ꚁ").isNotNull();
+        folds("(?i)т → Ꚅ", "(?i)\u0442", "\u1C84", f);
+        folds("(?i)т → ꚅ", "(?i)\u0442", "\u1C85", f);
+        folds("(?i)ꚅ → т", "(?i)\u1C85", "\u0442", f);
+        folds("(?i)Ꚁ → в", "(?i)\u1C80", "\u0432", f);
+        folds("(?i)Ꚁ → В", "(?i)\u1C80", "\u0412", f);
+        folds("(?i)в → Ꚁ", "(?i)\u0432", "\u1C80", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldMultiCharLiteral(RegexEngineFactory f) {
-        assertThat(match("(?iu)ss", "\u017Fs", f)).isNotNull();
-        assertThat(match("(?iu)ss", "s\u017F", f)).isNotNull();
-        assertThat(match("(?iu)ss", "\u017F\u017F", f)).isNotNull();
+        folds("(?iu)ss", "\u017Fs", f);
+        folds("(?iu)ss", "s\u017F", f);
+        folds("(?iu)ss", "\u017F\u017F", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldQuotedLiteral(RegexEngineFactory f) {
-        assertThat(match("(?iu)\\Qs\\E", "\u017F", f)).isNotNull();
+        folds("(?iu)\\Qs\\E", "\u017F", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldWithCapture(RegexEngineFactory f) {
         Matcher m = match("(?iu)(s)", "\u017F", f);
         assertThat(m).isNotNull();
@@ -232,7 +245,7 @@ class CaseInsensitiveTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldInAlternation(RegexEngineFactory f) {
         Matcher m = match("(?iu)(s|t)", "\u017F", f);
         assertThat(m).isNotNull();
@@ -240,14 +253,14 @@ class CaseInsensitiveTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldNoFalseMatch(RegexEngineFactory f) {
-        assertThat(match("(?iu)s", "x", f)).isNull();
-        assertThat(match("(?iu)s", "5", f)).isNull();
+        foldsNot("(?iu)s", "x", f);
+        foldsNot("(?iu)s", "5", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodeFoldRepetition(RegexEngineFactory f) {
         Matcher m = match("(?iu)(s+)", "\u017F\u017F", f);
         assertThat(m).isNotNull();
@@ -256,14 +269,14 @@ class CaseInsensitiveTest {
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void foldToggleOffMidPattern(RegexEngineFactory f) {
-        assertThat(match("(?iu)s(?-i)s", "\u017Fs", f)).isNotNull();
-        assertThat(match("(?iu)s(?-i)s", "\u017FS", f)).isNull();
+        folds("(?iu)s(?-i)s", "\u017Fs", f);
+        foldsNot("(?iu)s(?-i)s", "\u017FS", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void foldWithDotall(RegexEngineFactory f) {
         Matcher m = match("(?isu)s.", "\u017F\nx", f);
         assertThat(m).isNotNull();
@@ -279,17 +292,17 @@ class CaseInsensitiveTest {
      * counterparts. java.util.regex matches ſ here; our engine does not.
      */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void rangeClassShouldIncludeFoldEquivalent(RegexEngineFactory f) {
         Matcher m = match("(?iu)[r-t]", "\u017F", f);
         assertThat(m).as("(?iu)[r-t] should match ſ (fold-equiv of s in range) — BUG: returns null").isNotNull();
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void rangeClassAsciiFold(RegexEngineFactory f) {
-        assertThat(match("(?iu)[a-z]", "G", f)).isNotNull();
-        assertThat(match("(?iu)[A-Z]", "g", f)).isNotNull();
+        folds("(?iu)[a-z]", "G", f);
+        folds("(?iu)[A-Z]", "g", f);
     }
 
     // ===== Negated class fold =====
@@ -301,27 +314,27 @@ class CaseInsensitiveTest {
      * our engine incorrectly matches.
      */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void negatedClassShouldExcludeFoldEquivalent(RegexEngineFactory f) {
         Matcher m = match("(?iu)[^s]", "\u017F", f);
         assertThat(m).as("(?iu)[^s] should NOT match ſ — BUG: returns non-null").isNull();
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void negatedClassExcludesAsciiFold(RegexEngineFactory f) {
         // (?i)[^s] on S — should NOT match (S is fold-equiv of s)
-        assertThat(match("(?i)[^s]", "S", f)).isNull();
+        foldsNot("(?i)[^s]", "S", f);
         // (?i)[^s] on x — SHOULD match
-        assertThat(match("(?i)[^s]", "x", f)).isNotNull();
+        folds("(?i)[^s]", "x", f);
     }
 
     // ===== ASCII char-class fold (works correctly) =====
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void asciiCharClassFold(RegexEngineFactory f) {
-        assertThat(match("(?iu)[sx]", "S", f)).isNotNull();
+        folds("(?iu)[sx]", "S", f);
     }
 
     /** The shorthand fold — re2j's reading, kept on this surface by the
@@ -330,51 +343,51 @@ class CaseInsensitiveTest {
      *  {@code ShorthandFoldParityTest}). re2j folds the class tables
      *  themselves: the s-orbit of {@code a-z} pulls ſ into {@code \w}. */
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void shorthandFoldUnderCi(RegexEngineFactory f) {
-        assertThat(match("(?i)\\w", "\u017F", f)).as("(?i)\\w → ſ (re2j folds the table)").isNotNull();
-        assertThat(match("(?i)[\\w]", "\u017F", f)).as("(?i)[\\w] → ſ").isNotNull();
-        assertThat(match("(?i)[a\\w]", "\u017F", f)).as("(?i)[a\\w] → ſ").isNotNull();
-        assertThat(match("(?i)\\W", "\u017F", f)).as("(?i)\\W folds the positive set first: ſ excluded").isNull();
-        assertThat(match("(?i)\\w", "\u0131", f)).as("ı outside every ASCII-word orbit").isNull();
+        folds("(?i)\\w → ſ (re2j folds the table)", "(?i)\\w", "\u017F", f);
+        folds("(?i)[\\w] → ſ", "(?i)[\\w]", "\u017F", f);
+        folds("(?i)[a\\w] → ſ", "(?i)[a\\w]", "\u017F", f);
+        foldsNot("(?i)\\W folds the positive set first: ſ excluded", "(?i)\\W", "\u017F", f);
+        foldsNot("ı outside every ASCII-word orbit", "(?i)\\w", "\u0131", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void foldClassSingleChar(RegexEngineFactory f) {
-        assertThat(match("(?i)a", "A", f)).isNotNull();
+        folds("(?i)a", "A", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void foldLiteralInConcat(RegexEngineFactory f) {
-        assertThat(match("(?i)hello", "HeLLo", f)).isNotNull();
+        folds("(?i)hello", "HeLLo", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void scopedCaseInsensitiveNoLeak(RegexEngineFactory f) {
-        assertThat(match("a(?i:bc)d", "aBCd", f)).isNotNull();
-        assertThat(match("a(?i:bc)d", "abcd", f)).isNotNull();
+        folds("a(?i:bc)d", "aBCd", f);
+        folds("a(?i:bc)d", "abcd", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void negatedClassUnderCi(RegexEngineFactory f) {
-        assertThat(match("(?i)[^a-z]", "A", f)).isNull();
-        assertThat(match("(?i)[^a-z]", "5", f)).isNotNull();
+        foldsNot("(?i)[^a-z]", "A", f);
+        folds("(?i)[^a-z]", "5", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void unicodePropertyFold(RegexEngineFactory f) {
-        assertThat(match("(?i)\\p{Ll}", "A", f)).isNotNull();
-        assertThat(match("(?i)\\p{Lu}", "a", f)).isNotNull();
-        assertThat(match("(?i)\\p{Greek}", "\u0391", f)).isNotNull();
+        folds("(?i)\\p{Ll}", "A", f);
+        folds("(?i)\\p{Lu}", "a", f);
+        folds("(?i)\\p{Greek}", "\u0391", f);
     }
 
     @ParameterizedTest
-    @MethodSource("factories")
+    @MethodSource("io.github.jemmix.tdfa.OracleKit#tiers")
     void findAllFoldEquivalentsInStream(RegexEngineFactory f) {
         Pattern r = Pattern.compile("(?iu)s", 0, f);
         String input = "s S \u017F s";
