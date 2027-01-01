@@ -31,6 +31,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Hand-rolled iterative-descent parser for a PCRE-ish subset:
@@ -105,6 +106,9 @@ public final class Parser {
 
     // POSIX character classes — ASCII-only, matching re2j's CharGroup tables.
     // Note: [:space:] INCLUDES \v (U+000B) per POSIX, unlike Perl's \s.
+    /** The ASCII POSIX family java re-reads under the Unicode shorthand
+     *  flag; {@link UnicodeDataProvider#isPosixFamily}. */
+    private static final Set<String> POSIX_FAMILY = UnicodeDataProvider.POSIX_FAMILY;
     private static final int[] R_POSIX_ALNUM = {'0', '9', 'A', 'Z', 'a', 'z'};
     private static final int[] R_POSIX_ALPHA = {'A', 'Z', 'a', 'z'};
     private static final int[] R_POSIX_ASCII = {0, 0x7F};
@@ -833,6 +837,7 @@ public final class Parser {
      *  property classes under bare CI already (verified against a live
      *  java.util.regex: {@code (?i)\p{Lu}} matches {@code é} without
      *  UNICODE_CASE). */
+
     private int[] foldUniverse(int cp) {
         return CaseFoldTable.universeFold(cp, unicodeCase || unicodeShorthand, provider);
     }
@@ -2177,7 +2182,12 @@ public final class Parser {
         //   \p{^X} → (T, T) → complement=T
         //   \P{X}  → (F, F) → complement=T
         //   \P{^X} → (F, T) → complement=F
-        int[] t = provider.tableFor(name);
+        // Under (?u) / UNICODE_CHARACTER_CLASS java reads the POSIX family
+        // (\p{Lower}, \p{Alpha}, ...) by its Unicode predicates — the reading
+        // it gives the same names behind Is (live-JDK probed). The JDK-reading
+        // provider keys that reading by the Is spelling.
+        int[] t =
+            unicodeShorthand && POSIX_FAMILY.contains(name) ? provider.tableFor("Is" + name) : provider.tableFor(name);
         if (t == null) {
             throw fail(this, "unknown character class name: " + name);
         }

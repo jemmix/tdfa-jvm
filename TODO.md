@@ -24,7 +24,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] `CANON_EQ` class content normalization: 725+ cells differ ([triage](docs/jdk-suite-triage.md))
 - [ ] `\X` truncates ZWJ sequences with emoji modifiers ([triage](docs/jdk-suite-triage.md))
 - [ ] Lenient parser: JDK-invalid syntax compiles ([triage](docs/jdk-suite-triage.md))
-- [ ] `\p{}` POSIX, `Is`/`In`, `javaXxx` names rejected ([triage](docs/jdk-suite-triage.md))
+- [ ] Bare `(?i)` on a letter-category property ([triage](docs/jdk-suite-triage.md))
 - [ ] API: exception type, messages, `namedGroups()`, `usePattern` ([triage](docs/jdk-suite-triage.md))
 
 - [ ] Watch JDK-8381696; leak skips auto-retire via probe ([analysis](docs/jdk-8381696-restart-tag-leak-fix.md))

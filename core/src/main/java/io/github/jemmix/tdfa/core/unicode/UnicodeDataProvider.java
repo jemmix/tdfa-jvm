@@ -1,5 +1,10 @@
 package io.github.jemmix.tdfa.core.unicode;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
 /**
  * Pluggable source of Unicode property/script tables for {@code \p{...}} and
  * {@code \P{...}} regex syntax. Implementations return flattened {@code int[]}
@@ -15,11 +20,13 @@ package io.github.jemmix.tdfa.core.unicode;
  *       {@code S}, {@code C}, {@code Z})</li>
  *   <li>Scripts: {@code Latin}, {@code Greek}, {@code Han}, {@code Old_South_Arabian}, ...</li>
  * </ul>
- * tdfa additionally consults two derived-property names for the Unicode-aware
+ * tdfa additionally consults two derived properties for the Unicode-aware
  * {@code \w}/{@code \b} set (returning {@code null} for them is legal — the
  * parser then approximates, see {@code Parser.computeUnicodeWordRanges}):
  * <ul>
- *   <li>{@code "Alpha"} — the Unicode {@code Alphabetic} derived property</li>
+ *   <li>the Unicode {@code Alphabetic} derived property — {@link #alphabeticTable()}
+ *       (a provider may key it {@code "Alpha"}, as the generated ones do; the
+ *       JDK-reading provider keeps that spelling for java's ASCII family)</li>
  *   <li>{@code "Join_Control"} — U+200C/U+200D</li>
  * </ul>
  *
@@ -44,6 +51,12 @@ package io.github.jemmix.tdfa.core.unicode;
  * falling back to different Unicode tables.
  */
 public interface UnicodeDataProvider {
+
+    /** java.util.regex's POSIX family names, exact-case — the ones the
+     *  {@code (?u)} / {@code UNICODE_CHARACTER_CLASS} flag re-reads by their
+     *  Unicode predicates (the {@code Is} spelling of the same name). */
+    Set<String> POSIX_FAMILY = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("Lower", "Upper", "ASCII",
+        "Alnum", "Alpha", "Digit", "Punct", "Graph", "Blank", "Print", "Cntrl", "XDigit", "Space")));
     /**
      * Flattened lo/hi ranges for the named property, or {@code null} if the
      * name is unknown. The name is matched as-is (case-sensitive, no
@@ -60,6 +73,17 @@ public interface UnicodeDataProvider {
      * {@link #tableFor(String)}" — i.e. no extra codepoints gained by
      * case folding.
      */
+
+    /**
+     * The Unicode {@code Alphabetic} derived property — the {@code (?u)} word
+     * set's letter component. A separate entry point because the name is
+     * this engine's, not a property spelling: the JDK-reading provider keeps
+     * {@code "Alpha"} for java's ASCII family.
+     */
+    default int[] alphabeticTable() {
+        return tableFor("Alpha");
+    }
+
     int[] foldTableFor(String name);
 
     /**

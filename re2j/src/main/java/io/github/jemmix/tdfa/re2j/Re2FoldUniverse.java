@@ -39,6 +39,13 @@ public final class Re2FoldUniverse implements UnicodeDataProvider {
     }
 
     @Override
+    public int[] alphabeticTable() {
+        // the word set's letters pass through too: a provider that forwards
+        // every name must forward the one the base keys by itself
+        return UnicodeProviders.get().alphabeticTable();
+    }
+
+    @Override
     public boolean suppliesFoldUniverse() {
         return true;
     }

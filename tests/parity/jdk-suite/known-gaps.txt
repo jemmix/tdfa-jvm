@@ -23,9 +23,11 @@
 # G1 nested character classes and class-group operands in &&: fixed 2027-01-01.
 # The corpus runners still stop on their first divergence — now the
 # rejected \p{...} names (A1), and the rejected \Q...\E in a class (A12).
-RegExTest#processTestCases | api-gap | Pattern = \p{LC} | A1
-RegExTest#processBMPTestCases | api-gap | Pattern = \p{IsL} | A1
-RegExTest#processSupplementaryTestCases | api-gap | Pattern = [\p{InHIGH_SURROGATES}\p{InLOW_SURROGATES}] | A1
+# (A1 fixed 2027-01-01: the \p{...} names. The corpus runners stop now on
+# G6's lenient {^InGreek}.)
+RegExTest#processTestCases | engine-bug | Pattern = a{^InGreek} | G6
+RegExTest#processBMPTestCases | engine-bug | Pattern = あ{^InGreek} | G6
+RegExTest#processSupplementaryTestCases | engine-bug | Pattern = 𐁡{^InGreek} | G6
 # (G2 fixed 2027-01-01: findFromTest passes.)
 # G3 fixed 2027-01-01 (the class crash). ceTest now stops further on, at a
 # cell of G12: java's CANON_EQ class-content normalization.
@@ -40,14 +42,12 @@ RegExTest#illegalRepetitionRange | engine-bug | Expected PatternSyntaxException 
 # (G7 and G8 fixed 2027-01-01: CaseFoldingTest passes, 5 884 errors -> 0.)
 
 # ---- API gaps: the surface the tests bind to is missing or shaped differently ----
-# A1 \p{...} names: POSIX family, Is/In prefixes, javaXxx classes rejected
-RegExTest#caseInsensitivePMatch | api-gap | unknown character class name: Lower | A1
-RegExTest#expoBacktracking | api-gap | unknown character class name: XDigit | A1
-RegExTest#groupCurlyNotFoundSuppTest | api-gap | unknown character class name: IsControl | A1
-RegExTest#javaCharClassTest | api-gap | unknown character class name: javaLowerCase | A1
-RegExTest#nonBmpClassComplementTest | api-gap | unknown character class name: InMathematicalAlphanumericSymbols | A1
-RegExTest#unicodeClassesTest | api-gap | unknown character class name: Lower | A1
-RegExTest#unicodePropertiesTest | api-gap | unknown character class name: IsLu | A1
+# A13: under bare (?i) java reads a letter-category property as the union
+# of the cased categories — (?i)\p{Lt}{4} matches "abcd" without UNICODE_CASE.
+RegExTest#caseInsensitivePMatch | api-gap | expected [true] but found [false] | A13
+# the pattern is a 100-alternative expression; it exceeds the determinization
+# budget (a clean PatternTooLargeException — the documented refusal edge).
+RegExTest#expoBacktracking | by-design | pattern too large: TDFA determinization budget exceeded | compile budget
 # A2 the (?c) flag (JDK 26 canonical classes)
 RegExTest#embeddedFlags | api-gap | invalid or unsupported Perl syntax | A2
 # A3 PatternSyntaxException messages: text and caret layout
