@@ -107,7 +107,7 @@ public final class Parser {
     // POSIX character classes — ASCII-only, matching re2j's CharGroup tables.
     // Note: [:space:] INCLUDES \v (U+000B) per POSIX, unlike Perl's \s.
     /** The ASCII POSIX family java re-reads under the Unicode shorthand
-     *  flag; {@link UnicodeDataProvider#isPosixFamily}. */
+     *  flag; {@link UnicodeDataProvider#POSIX_FAMILY}. */
     private static final Set<String> POSIX_FAMILY = UnicodeDataProvider.POSIX_FAMILY;
     private static final int[] R_POSIX_ALNUM = {'0', '9', 'A', 'Z', 'a', 'z'};
     private static final int[] R_POSIX_ALPHA = {'A', 'Z', 'a', 'z'};
