@@ -21,7 +21,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Possessive exit-accept race: 56 cells differ ([boundary](docs/atomic-groups.md#the-boundary-the-exits-accept-can-precede-the-iterations-completion))
 - [ ] Atomic invocations need a kernel split; shapes refuse ([record](docs/fuzz-jur-2026-11-25.md#the-overnight-soak-2026-122324-what-it-found-what-landed-what-refuses))
 - [ ] `(?iu)` single-member class misses titlecase partner ([triage](docs/jdk-suite-triage.md))
-- [ ] `reset()` keeps `hitEnd`/`requireEnd`; `region()` crash ([triage](docs/jdk-suite-triage.md))
+- [ ] `find(n)`, `region()` messages differ from java's ([triage](docs/jdk-suite-triage.md))
 - [ ] `CANON_EQ` class of composed chars throws ([triage](docs/jdk-suite-triage.md))
 - [ ] `\X` truncates ZWJ sequences with emoji modifiers ([triage](docs/jdk-suite-triage.md))
 - [ ] Lenient parser: JDK-invalid syntax compiles ([triage](docs/jdk-suite-triage.md))
