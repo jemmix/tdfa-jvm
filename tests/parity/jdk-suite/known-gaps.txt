@@ -26,8 +26,7 @@
 RegExTest#processTestCases | api-gap | Pattern = \p{LC} | A1
 RegExTest#processBMPTestCases | api-gap | Pattern = \p{IsL} | A1
 RegExTest#processSupplementaryTestCases | api-gap | Pattern = [\p{InHIGH_SURROGATES}\p{InLOW_SURROGATES}] | A1
-# G2 find() after a failed find() can succeed again
-RegExTest#findFromTest | engine-bug | expected [false] but found [true] | G2
+# (G2 fixed 2027-01-01: findFromTest passes.)
 # G3 CANON_EQ over a class holding composed chars throws
 RegExTest#ceTest | engine-bug | toIndex = 8 | G3
 # G4 \X truncates a ZWJ sequence that carries emoji modifiers

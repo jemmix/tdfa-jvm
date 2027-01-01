@@ -51,8 +51,8 @@ public final class OracleKit {
 
     /** The re2j surface's lane: every axis set. */
     public static final Semantics RE2 = Semantics.of().unixLines().unicodeCase().codepointBoundaries().emptyLastLine()
-        .endOfTextOnly().emptyIterationSpans().shorthandFold().spaceTable(ClassTable.SPACE_RE2)
-        .escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
+        .endOfTextOnly().emptyIterationSpans().shorthandFold().findRestartsFromBeginning()
+        .spaceTable(ClassTable.SPACE_RE2).escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
 
     /** Both tiers as facade engine factories: the ASM default (null) and the VM. */
     public static final RegexEngineFactory[] TIERS = {null, TdfaRunner::new};

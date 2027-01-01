@@ -92,8 +92,11 @@ public final class Semantics implements Serializable {
 
     private static final int PLAIN_WORD_PAIR_BIT = 1024;
 
-    private static final int POLICY_BITS = UNICODE_CASE_BIT | CODEPOINT_BOUNDARIES_BIT | EMPTY_LAST_LINE_BIT
-        | END_OF_TEXT_ONLY_BIT | EMPTY_ITERATION_SPANS_BIT | SHORTHAND_FOLD_BIT | PLAIN_WORD_PAIR_BIT;
+    private static final int FIND_RESTART_BIT = 2048;
+
+    private static final int POLICY_BITS =
+        UNICODE_CASE_BIT | CODEPOINT_BOUNDARIES_BIT | EMPTY_LAST_LINE_BIT | END_OF_TEXT_ONLY_BIT
+            | EMPTY_ITERATION_SPANS_BIT | SHORTHAND_FOLD_BIT | PLAIN_WORD_PAIR_BIT | FIND_RESTART_BIT;
 
     // ---- retired v1 bits (reserved; translated at the wire boundary) ----
 
@@ -182,6 +185,9 @@ public final class Semantics implements Serializable {
         if ((bits & PLAIN_WORD_PAIR_BIT) != 0) {
             s = s.plainWordPair();
         }
+        if ((bits & FIND_RESTART_BIT) != 0) {
+            s = s.findRestartsFromBeginning();
+        }
         if ((bits & UNIX_LINES_BIT) != 0) {
             s = s.terminators(Terminators.NL_ONLY);
         }
@@ -261,6 +267,20 @@ public final class Semantics implements Serializable {
      */
     public Semantics plainWordPair() {
         return with(PLAIN_WORD_PAIR_BIT);
+    }
+
+    /**
+     * Axis: a {@code find()} with no match to continue from scans from the
+     * BEGINNING of the input — re2j's contract ("the end of the last match,
+     * or else the beginning of the input"), so a {@code find()} after an
+     * exhausted iteration finds the first match again. Unset is
+     * java.util.regex's: its {@code last} is written by a success alone, so
+     * a failed {@code find()} resumes at the last match's end (0 after a
+     * reset) and fails again. Consulted at match time by the matcher and the
+     * emitted shells' inlined {@code find()}.
+     */
+    public Semantics findRestartsFromBeginning() {
+        return with(FIND_RESTART_BIT);
     }
 
     /**
@@ -397,6 +417,11 @@ public final class Semantics implements Serializable {
         return (bits & PLAIN_WORD_PAIR_BIT) != 0;
     }
 
+    /** Axis set? (A find() with no match state scans from the beginning.) */
+    public boolean isFindRestartsFromBeginning() {
+        return (bits & FIND_RESTART_BIT) != 0;
+    }
+
     /** Axis set? (Zero-width final loop iterations report their group spans.) */
     public boolean isEmptyIterationSpans() {
         return (bits & EMPTY_ITERATION_SPANS_BIT) != 0;
@@ -456,9 +481,9 @@ public final class Semantics implements Serializable {
     public String toString() {
         StringBuilder sb = new StringBuilder("Semantics[");
         String[] names = {"UNICODE_CASE", "CODEPOINT_BOUNDARIES", "EMPTY_LAST_LINE", "END_OF_TEXT_ONLY",
-            "EMPTY_ITERATION_SPANS", "SHORTHAND_FOLD"};
+            "EMPTY_ITERATION_SPANS", "SHORTHAND_FOLD", "PLAIN_WORD_PAIR", "FIND_RESTART"};
         int[] axisBits = {UNICODE_CASE_BIT, CODEPOINT_BOUNDARIES_BIT, EMPTY_LAST_LINE_BIT, END_OF_TEXT_ONLY_BIT,
-            EMPTY_ITERATION_SPANS_BIT, SHORTHAND_FOLD_BIT};
+            EMPTY_ITERATION_SPANS_BIT, SHORTHAND_FOLD_BIT, PLAIN_WORD_PAIR_BIT, FIND_RESTART_BIT};
         boolean first = true;
         for (int i = 0; i < names.length; i++) {
             if ((bits & axisBits[i]) != 0) {

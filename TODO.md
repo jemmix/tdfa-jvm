@@ -21,7 +21,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Possessive exit-accept race: 56 cells differ ([boundary](docs/atomic-groups.md#the-boundary-the-exits-accept-can-precede-the-iterations-completion))
 - [ ] Atomic invocations need a kernel split; shapes refuse ([record](docs/fuzz-jur-2026-11-25.md#the-overnight-soak-2026-122324-what-it-found-what-landed-what-refuses))
 - [ ] `(?iu)` single-member class misses titlecase partner ([triage](docs/jdk-suite-triage.md))
-- [ ] `find()` after failed `find()` succeeds again ([triage](docs/jdk-suite-triage.md))
+- [ ] `reset()` keeps `hitEnd`/`requireEnd`; `region()` crash ([triage](docs/jdk-suite-triage.md))
 - [ ] `CANON_EQ` class of composed chars throws ([triage](docs/jdk-suite-triage.md))
 - [ ] `\X` truncates ZWJ sequences with emoji modifiers ([triage](docs/jdk-suite-triage.md))
 - [ ] Lenient parser: JDK-invalid syntax compiles ([triage](docs/jdk-suite-triage.md))
@@ -31,7 +31,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Watch JDK-8381696; leak skips auto-retire via probe ([analysis](docs/jdk-8381696-restart-tag-leak-fix.md))
 - [ ] Local overnight cross-rung soak; refresh README numbers
 - [ ] Verify TDFA(1) conformance vs paper wording (lookahead delay)
-- [ ] Matcher find() restart origin: per-lane ([oracle README](vendor/re2j-oracle/README.md#the-one-known-residual))
 - [ ] File upstream: re2j byte[] finds line starts inside multibyte ([pin](tests/parity/re2j/src/test/java/io/github/jemmix/tdfa/parity/ObjectMethodsParityTest.java))
 
 ## Performance

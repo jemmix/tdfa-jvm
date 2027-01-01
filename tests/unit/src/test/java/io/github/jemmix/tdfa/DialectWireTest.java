@@ -30,14 +30,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DialectWireTest {
 
     /** The retired v1 bits, all four, plus every policy bit. */
-    private static final int V1_ALL = 1 | 64 | 128 | 512 | 2 | 4 | 8 | 16 | 32 | 256;
+    private static final int V1_ALL = 1 | 64 | 128 | 512 | 2 | 4 | 8 | 16 | 32 | 256 | 1024 | 2048;
 
     @Test
     void v1BitsTranslateToStockComponents() {
         Semantics fromBits = Semantics.ofBits(V1_ALL);
-        Semantics expected = Semantics.of().unicodeCase().codepointBoundaries().emptyLastLine().endOfTextOnly()
-            .emptyIterationSpans().shorthandFold().terminators(Terminators.NL_ONLY).spaceTable(ClassTable.SPACE_RE2)
-            .escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
+        Semantics expected =
+            Semantics.of().unicodeCase().codepointBoundaries().emptyLastLine().endOfTextOnly().emptyIterationSpans()
+                .shorthandFold().plainWordPair().findRestartsFromBeginning().terminators(Terminators.NL_ONLY)
+                .spaceTable(ClassTable.SPACE_RE2).escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
         assertThat(fromBits).isEqualTo(expected);
         // and the bit encoding is the fixed point: bits → policy → bits
         assertThat(fromBits.bits()).isEqualTo(V1_ALL);

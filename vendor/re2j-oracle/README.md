@@ -132,18 +132,18 @@ repository's published sha1 and md5):
   `implementationVersion()` answers `null`, and `OracleIdentityTest`
   fails. The archive stays the single committed source of truth.
 
-## The one known residual
+## The one known residual — closed 2027-01-01
 
 `find()` with no match state to continue from scans from the **start of
 the input** (re2j's contract: "the end of the last match, or else the
-beginning of the input"). The surface scans from the append position
-instead, which is the same thing except after an `appendReplacement` — the
-next `find()` then resumes at the append position rather than re-finding
-the first match. TODO.md tracks it: closing it means carrying the lane
-into the matcher's emitted `find()` — a matcher-protocol change, not an
-oracle bump — because the jur facade's reading differs: java resumes from
-the end of the last successful match since the reset, so a `find()` after
-an exhausted iteration stays `false` where the surface answers `true`.
+beginning of the input"), where java resumes from the end of the last
+successful match since the reset — a `find()` after an exhausted iteration
+stays `false` there. The surface used to scan from the append position
+for both lanes. The lane is now carried into the matcher
+(`Semantics.findRestartsFromBeginning`, read by `Matcher.find()` and the
+emitted shells' inlined copy): the re2j surface restarts from the
+beginning exactly as its oracle does — after an `appendReplacement` too —
+and the jur surface follows java.
 
 ## The fold universe: what the oracle does, and how we target it
 

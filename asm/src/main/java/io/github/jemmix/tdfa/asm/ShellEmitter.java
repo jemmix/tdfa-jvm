@@ -140,38 +140,46 @@ public final class ShellEmitter {
             emitOpMode(mv, false, false);
             emitSlowRoutes(mv, "find");
             // locals: 1 = start, 2 = m
-            Label elseStart = new Label(), startDone = new Label();
-            getThis(mv, "hasMatch", "Z");
-            mv.visitJumpInsn(Opcodes.IFEQ, elseStart);
+            // java's nextSearchIndex (Matcher.nextSearchIndex, inlined): the
+            // last match's end — written by a success alone, so a failed
+            // find resumes there and fails again — bumped past an empty
+            // match that is still the current one.
             getThis(mv, "lastMatchEnd", "I");
             mv.visitVarInsn(Opcodes.ISTORE, 1);
+            Label hasMatchNow = new Label(), startDone = new Label();
+            getThis(mv, "hasMatch", "Z");
+            mv.visitJumpInsn(Opcodes.IFNE, hasMatchNow);
+            // no match state: the lane's resume rule (Matcher.nextSearchIndex)
+            getThis(mv, "findRestartsFromBeginning", "Z");
+            mv.visitJumpInsn(Opcodes.IFEQ, startDone);
+            mv.visitInsn(Opcodes.ICONST_0);
+            mv.visitVarInsn(Opcodes.ISTORE, 1);
+            mv.visitJumpInsn(Opcodes.GOTO, startDone);
+            // ... a match: bump past it when it was empty
+            mv.visitLabel(hasMatchNow);
             getThis(mv, "lastMatchStart", "I");
             getThis(mv, "lastMatchEnd", "I");
-            Label noBump = new Label();
-            mv.visitJumpInsn(Opcodes.IF_ICMPNE, noBump);
+            mv.visitJumpInsn(Opcodes.IF_ICMPNE, startDone);
             mv.visitIincInsn(1, 1);
-            mv.visitLabel(noBump);
-            mv.visitJumpInsn(Opcodes.GOTO, startDone);
-            mv.visitLabel(elseStart);
-            getThis(mv, "appendPos", "I");
-            mv.visitVarInsn(Opcodes.ISTORE, 1);
             mv.visitLabel(startDone);
             // lastSearchFrom = start (the failed-search probe's scan origin)
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitVarInsn(Opcodes.ILOAD, 1);
             mv.visitFieldInsn(Opcodes.PUTFIELD, CORE_MATCHER, "lastSearchFrom", "I");
-            // if (start > inputLength) { hasMatch = false; return false; }
+            // if (start > inputLength) { bumpedOut = true; return false; } —
+            // the previous match stays current (java leaves first/last alone)
             mv.visitVarInsn(Opcodes.ILOAD, 1);
             getThis(mv, "inputLength", "I");
             Label notPast = new Label();
             mv.visitJumpInsn(Opcodes.IF_ICMPLE, notPast);
-            putBool(mv, "hasMatch", false);
+            putBool(mv, "bumpedOut", true);
             // searchSkipped = true — the early return keeps the last search's flags
             putBool(mv, "searchSkipped", true);
             mv.visitInsn(Opcodes.ICONST_0);
             mv.visitInsn(Opcodes.IRETURN);
             mv.visitLabel(notPast);
             // searchSkipped = false (this find executes a search)
+            putBool(mv, "bumpedOut", false);
             putBool(mv, "searchSkipped", false);
             // m = p.eng.match(input, start, this.scratch)  — carrier-aware entry:
             // the matcher's buffers pool across find() iterations.
@@ -188,6 +196,7 @@ public final class ShellEmitter {
             // anchored, whole op — and this op executes, so the flags
             // become its own.
             emitOpMode(mv, true, true);
+            putBool(mv, "bumpedOut", false);
             putBool(mv, "searchSkipped", false);
             emitSlowRoutes(mv, "matches");
             // locals: 1 = m
@@ -226,6 +235,7 @@ public final class ShellEmitter {
             mv.visitCode();
             // Op-mode bookkeeping (see matches()): anchored, not whole.
             emitOpMode(mv, true, false);
+            putBool(mv, "bumpedOut", false);
             putBool(mv, "searchSkipped", false);
             emitSlowRoutes(mv, "lookingAt");
             // m = p.eng.match(input, 0, this.scratch); if (m != null && m.start(0) == 0) accept else false
