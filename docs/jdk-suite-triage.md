@@ -23,6 +23,10 @@ it found.
 > - **G7 fixed** — escaped literals fold under `(?i)`. `CaseFoldingTest`:
 >   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
 >   on both tiers against the live JDK.
+> - **G8 fixed** — a contiguous fold orbit is read as ranges.
+>   `CaseFoldingTest`: 4 → 0, green. Pinned by `ClassMemberOrbitTest`, 144
+>   cells on both tiers against the live JDK; 37 056 cells (every cased
+>   code point as a single-member class) agree with the JDK.
 
 ## What runs
 
@@ -196,7 +200,15 @@ reading of `(?iu)` (JDK-8360459) is therefore **already right** for raw
 literals; an earlier draft of this page called it missing, from a probe
 that had used the escaped spelling.
 
-### G8 — a single-member class misses the titlecase partner under `(?iu)`
+### G8 — a single-member class misses the titlecase partner under `(?iu)` — FIXED
+
+> Fixed 2027-01-01. The fold universe answers an orbit as flattened lo/hi
+> RANGES; `Resolve.addOrbit` read it as a list of singletons, so an orbit
+> that is one contiguous run kept only its two ends. Every other orbit is
+> made of one-point ranges, which is why only the digraph triples were
+> wrong. On the re2j lane the same misreading cost the same 8 cells (the
+> lane's documented Cyrillic divergence is untouched: 819 cells before and
+> after).
 
 ```
 (?iu)[ǆ]     on "ǅ" (U+01C5)   jdk true   tdfa false
@@ -206,7 +218,7 @@ that had used the escaped spelling.
 
 Same for `[ǈ]` `[ǌ]` `[ǲ]` → U+01C8, U+01CB, U+01F2: the four digraph
 triples whose titlecase member the single-member class does not reach. The
-other 4 errors of `CaseFoldingTest`. Ledger: `CaseFoldingTest` (G7 + G8).
+other 4 errors of `CaseFoldingTest`. With G7 and G8 fixed the test is green.
 
 ## A — API gaps
 
@@ -340,8 +352,8 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
 
 1. ~~**G1** — 132 silent wrong answers from one parser gap; the largest by
    far.~~ Fixed: on the JDK grammar only, so the re2j reading is untouched.
-2. **G7** (one atom kind) and **G8** (one class fold) — `(?i)` correctness,
-   5 884 errors between them.
+2. ~~**G7** (one atom kind) and **G8** (one class fold) — `(?i)`
+   correctness, 5 884 errors between them.~~ Both fixed.
 3. **G2, G3** — state and bounds bugs with one-line reproducers.
 4. **A1** — a table of names onto predicates the provider already has.
 5. **G6, A3, A4, A5** — error-surface parity.
