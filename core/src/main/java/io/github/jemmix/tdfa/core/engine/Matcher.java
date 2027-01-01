@@ -409,7 +409,7 @@ public class Matcher implements java.util.regex.MatchResult {
 
     public boolean find(int start) {
         if (start < 0 || start > inputLength) {
-            throw new IndexOutOfBoundsException("start index out of bounds: " + start);
+            throw new IndexOutOfBoundsException("Illegal start index"); // java's text
         }
         // A reset and a scan — exactly java's {@code search(start)} and re2j's
         // {@code genMatch(start, 0)}. The restart index is the scan's argument,
@@ -457,14 +457,15 @@ public class Matcher implements java.util.regex.MatchResult {
      * this resets the matcher first.
      */
     public Matcher region(int start, int end) {
+        // java's three texts, verbatim.
         if (start < 0 || start > inputLength) {
-            throw new IndexOutOfBoundsException("start index out of bounds: " + start);
+            throw new IndexOutOfBoundsException("start");
         }
         if (end < 0 || end > inputLength) {
-            throw new IndexOutOfBoundsException("end index out of bounds: " + end);
+            throw new IndexOutOfBoundsException("end");
         }
         if (start > end) {
-            throw new IndexOutOfBoundsException("start > end: " + start + " > " + end);
+            throw new IndexOutOfBoundsException("start > end");
         }
         reset();
         regionFrom = start;
@@ -873,12 +874,22 @@ public class Matcher implements java.util.regex.MatchResult {
     @Override
     public int start(int group) {
         ensureMatch();
+        checkGroup(group);
         return match.start(group);
+    }
+
+    /** java's group-index check, after its match check: a group the pattern
+     *  does not have is {@code IndexOutOfBoundsException("No group N")}. */
+    private void checkGroup(int group) {
+        if (group < 0 || group > engine.groupCount()) {
+            throw new IndexOutOfBoundsException("No group " + group);
+        }
     }
 
     @Override
     public int end(int group) {
         ensureMatch();
+        checkGroup(group);
         return match.end(group);
     }
 
@@ -901,6 +912,7 @@ public class Matcher implements java.util.regex.MatchResult {
     }
 
     public String group(String name) {
+        ensureMatch(); // java's order: the match check comes before the name's
         return group(groupIndex(name));
     }
 
@@ -916,10 +928,12 @@ public class Matcher implements java.util.regex.MatchResult {
     }
 
     public int start(String name) {
+        ensureMatch(); // java's order: the match check comes before the name's
         return start(groupIndex(name));
     }
 
     public int end(String name) {
+        ensureMatch();
         return end(groupIndex(name));
     }
 
@@ -1000,14 +1014,14 @@ public class Matcher implements java.util.regex.MatchResult {
 
     private void ensureMatch() {
         if (!hasMatch) {
-            throw new IllegalStateException("perhaps no match attempted");
+            throw new IllegalStateException("No match found"); // java's text
         }
     }
 
     private int groupIndex(String name) {
         Integer idx = engine.namedGroups().get(name);
         if (idx == null) {
-            throw new IllegalArgumentException("group '" + name + "' not found");
+            throw new IllegalArgumentException("No group with name <" + name + ">"); // java's text
         }
         return idx;
     }
