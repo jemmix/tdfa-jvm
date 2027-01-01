@@ -417,6 +417,7 @@ public final class Parser {
             }
             List<Ast> alts = null;
             List<Ast.ClassExpr.Item> kept = null;
+            int removed = 0; // items already taken out of `kept`: its indices trail ce.items'
             for (int idx = 0; idx < ce.items.size(); idx++) {
                 Ast.ClassExpr.Item item = ce.items.get(idx);
                 if (item instanceof Ast.ClassExpr.Nested) {
@@ -461,7 +462,12 @@ public final class Parser {
                         kept = kept == null ? new ArrayList<>(ce.items) : kept;
                     }
                     alts.add(x);
-                    kept.subList(idx, j).clear();
+                    // `kept` is shorter by every run already taken out: the
+                    // second expanding member of a class used to index past
+                    // its end ([abc\u00e5def\u00e0] under CANON_EQ threw).
+                    int at = idx - removed;
+                    kept.subList(at, at + (j - idx)).clear();
+                    removed += j - idx;
                     idx = j - 1;
                 }
             }
