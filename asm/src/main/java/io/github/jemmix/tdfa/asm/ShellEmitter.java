@@ -180,6 +180,7 @@ public final class ShellEmitter {
             mv.visitLabel(notPast);
             // searchSkipped = false (this find executes a search)
             putBool(mv, "bumpedOut", false);
+            putBool(mv, "searchExecuted", true);
             putBool(mv, "searchSkipped", false);
             // m = p.eng.match(input, start, this.scratch)  — carrier-aware entry:
             // the matcher's buffers pool across find() iterations.
@@ -197,6 +198,7 @@ public final class ShellEmitter {
             // become its own.
             emitOpMode(mv, true, true);
             putBool(mv, "bumpedOut", false);
+            putBool(mv, "searchExecuted", true);
             putBool(mv, "searchSkipped", false);
             emitSlowRoutes(mv, "matches");
             // locals: 1 = m
@@ -236,6 +238,7 @@ public final class ShellEmitter {
             // Op-mode bookkeeping (see matches()): anchored, not whole.
             emitOpMode(mv, true, false);
             putBool(mv, "bumpedOut", false);
+            putBool(mv, "searchExecuted", true);
             putBool(mv, "searchSkipped", false);
             emitSlowRoutes(mv, "lookingAt");
             // m = p.eng.match(input, 0, this.scratch); if (m != null && m.start(0) == 0) accept else false

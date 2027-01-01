@@ -24,8 +24,12 @@ it found.
 >   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
 >   on both tiers against the live JDK.
 > - **G2 fixed** — the find() protocol (resume origin, bump-out state).
->   `findFromTest` passes; `FindProtocolTest` pins 23 scripts. Its probe
+>   `findFromTest` passes; `FindProtocolTest` pins the scripts. Its probe
 >   filed G9–G11.
+> - **G9 + G10 fixed** — `hitEnd`/`requireEnd` answer for the last executed
+>   search across `reset()`/`reset(input)`/`region()` (which used to
+>   throw). `FindProtocolTest` 76 cells; the random-sequence probe is at
+>   0 divergences over 4 seeds x both backends apart from G11's message.
 > - **G8 fixed** — a contiguous fold orbit is read as ranges.
 >   `CaseFoldingTest`: 4 → 0, green. Pinned by `ClassMemberOrbitTest`, 144
 >   cells on both tiers against the live JDK; 37 056 cells (every cased
@@ -159,24 +163,34 @@ tdfa: find() true, find() false, find() TRUE
 
 Was the ledger's `findFromTest` (JDK-4945394).
 
-### G9 — `reset()`, `reset(input)` and `region()` keep `hitEnd`/`requireEnd`
+### G9 — `hitEnd`/`requireEnd` were re-derived from cleared state — FIXED
+
+> Fixed 2027-01-01, together with G10. java's flags belong to the last
+> EXECUTED search: its `reset()` does not touch them (after `reset()`,
+> `reset(input)` or `region()` they still answer for the search before),
+> and a matcher that never searched answers false. Ours re-derived them
+> cold from live matcher state, which a reset had just cleared. `reset()`
+> now keeps the last executed search's probe inputs (and its text —
+> `reset(input)` swaps the input first) until another search executes;
+> the shells mark execution in their inlined operations. Pinned by
+> `FindProtocolTest` (76 cells).
 
 ```
-"a*" on "aa": find() true, find() false, reset()   jdk: hitEnd=false, requireEnd=false
-                                                 tdfa: hitEnd=true, requireEnd=false
+"a*" on "aa": find(), find(), reset()
+jdk before and after the fix: hitEnd=false
+tdfa before:               hitEnd=true
 ```
 
-java's `reset()` clears both flags; ours leaves the last search's. Open.
+(An earlier draft of this entry said java's `reset()` clears the flags.
+It does not: for `$` over "ab\n" java answers `true/true` across a
+`reset(input)` to other text.)
 
-### G10 — `region()` after a failed `find()` throws
+### G10 — `hitEnd()` after a `region()` threw — FIXED
 
-```
-"\b" on "12 a": find(); find(); region(3, 4)
-tdfa: StringIndexOutOfBoundsException: Index -1 out of bounds for length 4
-```
-
-A crash on a legal call (`reset()` inside `region()` reads the cleared
-match). Open.
+> Fixed 2027-01-01. The same probe, run at the reset match's start of −1:
+> `"\b"` on "12 a", iterate to exhaustion, `region(3, 4)`, `hitEnd()` →
+> `StringIndexOutOfBoundsException: Index -1 out of bounds for length 4`
+> (java: true). G9's kept inputs close it.
 
 ### G11 — `find(n)` out-of-range message
 
@@ -395,8 +409,8 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
    far.~~ Fixed: on the JDK grammar only, so the re2j reading is untouched.
 2. ~~**G7** (one atom kind) and **G8** (one class fold) — `(?i)`
    correctness, 5 884 errors between them.~~ Both fixed.
-3. ~~**G2**~~ fixed; **G9, G10** (found by G2's probe), **G3** — state and
-   bounds bugs with one-line reproducers.
+3. ~~**G2, G9, G10**~~ fixed; **G3** — a state bug with a one-line
+   reproducer; **G11**, a message.
 4. **A1** — a table of names onto predicates the provider already has.
 5. **G6, A3, A4, A5** — error-surface parity.
 6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a

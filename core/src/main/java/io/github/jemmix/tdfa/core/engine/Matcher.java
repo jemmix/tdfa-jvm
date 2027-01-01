@@ -144,6 +144,26 @@ public class Matcher implements java.util.regex.MatchResult {
     @EmittedSurface // emitted find()/matches()/lookingAt() maintain it
     protected boolean bumpedOut;
 
+    /** Whether a search has EXECUTED since the last {@link #reset()} — the
+     *  hitEnd/requireEnd flags belong to the last executed search, and
+     *  java's reset() does not touch them: after a reset (a region(), a
+     *  find(int), a reset(input)) they still answer for the search before
+     *  it, and a matcher that never searched answers false. Set by every
+     *  executing operation; the bump-past-the-end early return executes
+     *  nothing and leaves it. */
+    @EmittedSurface // emitted find()/matches()/lookingAt() set it
+    protected boolean searchExecuted;
+
+    // The probe inputs of the last EXECUTED search, kept across reset().
+
+    private boolean probeKept;
+    private boolean kMatched, kAnchored, kWhole, kAnchoringBounds, kTransparentBounds;
+    private int kFrom, kTo, kStart, kEnd, kGBase, kGbOrigin;
+    /** The text the kept inputs index — reset(CharSequence) swaps the
+     *  input BEFORE the reset, and java's flags answer for the search
+     *  over the OLD text. */
+    private CharSequence kInput;
+
     /**
      * The lane's find() resume rule ({@link io.github.jemmix.tdfa.core.tnfa.Semantics#isFindRestartsFromBeginning()}):
      * set when the RE2 lineage's reading applies — a {@code find()} with no
@@ -197,6 +217,8 @@ public class Matcher implements java.util.regex.MatchResult {
     }
 
     public Matcher reset() {
+        keepProbeInputs();
+        searchExecuted = false;
         hasMatch = false;
         match = null;
         appendPos = 0;
@@ -233,6 +255,10 @@ public class Matcher implements java.util.regex.MatchResult {
     }
 
     public Matcher reset(CharSequence input) {
+        // The last executed search ran over the OLD text: keep its probe
+        // inputs before the swap (java's flags answer for that search).
+        keepProbeInputs();
+        searchExecuted = false;
         this.input = input;
         this.inputLength = input.length();
         return reset();
@@ -309,6 +335,7 @@ public class Matcher implements java.util.regex.MatchResult {
         lastOpWhole = true;
         bumpedOut = false;
         searchSkipped = false; // this op executes — the flags become its own
+        searchExecuted = true;
         if (regionTo >= 0) {
             return matchesInRegion();
         }
@@ -329,6 +356,7 @@ public class Matcher implements java.util.regex.MatchResult {
         lastOpWhole = false;
         bumpedOut = false;
         searchSkipped = false; // this op executes — the flags become its own
+        searchExecuted = true;
         if (regionTo >= 0) {
             return lookingAtInRegion();
         }
@@ -407,6 +435,7 @@ public class Matcher implements java.util.regex.MatchResult {
         }
         bumpedOut = false;
         searchSkipped = false;
+        searchExecuted = true;
         armGBase(start);
         MatchResult m = engine.match(input, start, scratch);
         if (m == null) {
@@ -619,6 +648,7 @@ public class Matcher implements java.util.regex.MatchResult {
         }
         bumpedOut = false;
         searchSkipped = false;
+        searchExecuted = true;
         armGBase(next);
         MatchResult m = searchRegion(from, next, to);
         if (m == null) {
@@ -781,8 +811,41 @@ public class Matcher implements java.util.regex.MatchResult {
         return engine.matchRegion(input, from, next, to, anchoringBounds, transparentBounds, scratch);
     }
 
+    /** {@link #reset()} calls this before it wipes the match state: with a
+     *  search executed since the last reset, the probe's inputs move into
+     *  the kept set (the inputs are the state reset is about to clear). */
+    private void keepProbeInputs() {
+        if (!searchExecuted) {
+            return; // nothing executed since the last keep (or a fresh matcher)
+        }
+        boolean matched = hasMatch || searchSkipped;
+        probeKept = true;
+        kMatched = matched;
+        kAnchored = lastOpAnchored;
+        kWhole = lastOpWhole;
+        kAnchoringBounds = anchoringBounds;
+        kTransparentBounds = transparentBounds;
+        kFrom = regionTo >= 0 ? regionFrom : 0;
+        kTo = regionTo >= 0 ? regionTo : inputLength;
+        kStart = matched ? lastMatchStart : lastSearchFrom;
+        kEnd = matched ? lastMatchEnd : -1;
+        kGBase = lastOpGBase;
+        kGbOrigin = scratch != null ? scratch.gbOrigin : 0;
+        kInput = input;
+    }
+
     /** The cold hitEnd/requireEnd derivation (see {@link #hitEnd()}). */
     private int probeEndFlags() {
+        if (!searchExecuted) {
+            // No search since the reset: the flags are the previous
+            // search's (java's reset leaves them), or a fresh matcher's
+            // false.
+            if (!probeKept) {
+                return 0;
+            }
+            return engine.probeEndFlags(kInput, kFrom, kTo, kAnchoringBounds, kTransparentBounds, kStart, kEnd,
+                kMatched, kAnchored, kWhole, kGBase, kGbOrigin);
+        }
         int from = regionTo >= 0 ? regionFrom : 0;
         int to = regionTo >= 0 ? regionTo : inputLength;
         // A skipped search keeps the LAST EXECUTED search's flags (java's
