@@ -26,6 +26,8 @@ it found.
 > - **G2 fixed** — the find() protocol (resume origin, bump-out state).
 >   `findFromTest` passes; `FindProtocolTest` pins the scripts. Its probe
 >   filed G9–G11.
+> - **G3 fixed** — the `CANON_EQ` class crash. Its probe filed G12;
+>   `ceTest` stays pinned, on a G12 cell.
 > - **G9 + G10 fixed** — `hitEnd`/`requireEnd` answer for the last executed
 >   search across `reset()`/`reset(input)`/`region()` (which used to
 >   throw). `FindProtocolTest` 76 cells; the random-sequence probe is at
@@ -202,10 +204,22 @@ It does not: for `$` over "ab\n" java answers `true/true` across a
 > group with name<x>". Pinned by `MatcherMessagesTest` against the live
 > JDK. (A3, the PatternSyntaxException texts, is the rest of the family.)
 
-### G3 — `CANON_EQ` over a class holding composed characters throws
+### G3 — `CANON_EQ` over a class holding composed characters throws — FIXED
+
+> Fixed 2027-01-01. `rewriteCanonEq` pulled the expanding members out of
+> a COPY of the class's item list while indexing it with the original
+> positions; the second expanding member indexed past the end. Pinned by
+> `CanonEqClassTest`, 18 cells on both tiers against the live JDK. The
+> ledger's `ceTest` gets past the crash now and stops further on, at a
+> G12 cell — re-pinned there.
+>
+> **Its probe found G12** (below): 725–859 divergent cells per 80 000 in
+> random `CANON_EQ` classes — java normalizes class CONTENT in ways this
+> engine does not.
 
 `Pattern.compile("test[abc\u00e5def\u00e0]", CANON_EQ).matcher("test\u00e5").find()`
-→ `IndexOutOfBoundsException: toIndex = 8` (jdk: true). Ledger: `ceTest`.
+→ `IndexOutOfBoundsException: toIndex = 8` (jdk: true). Was the ledger's
+`ceTest`; that test is pinned on a G12 cell now.
 
 ### G4 — `\X` truncates a ZWJ sequence that carries emoji modifiers
 
@@ -279,6 +293,26 @@ that had used the escaped spelling.
 Same for `[ǈ]` `[ǌ]` `[ǲ]` → U+01C8, U+01CB, U+01F2: the four digraph
 triples whose titlecase member the single-member class does not reach. The
 other 4 errors of `CaseFoldingTest`. With G7 and G8 fixed the test is green.
+
+### G12 — `CANON_EQ`: java's class-content normalization is not implemented
+
+A random differential over `CANON_EQ` classes built from composable
+characters (NFC and NFD spellings of Å, é, Ω, ý…, with and without
+written ranges), inputs in both spellings — **859 divergent cells per
+80 000; 725 with no written range at all**. Examples:
+
+```
+[\u030Af\u2126]   on U+03A9 (Ω)    jdk true   tdfa false
+[\u030Af\u2126]   on U+2126 (Ω)    jdk false  tdfa true
+[f-\u2126]         on "Å"          jdk true   tdfa false
+[\u2126a1-1]       on U+2126        jdk false  tdfa true
+```
+
+java normalizes the pattern's class content (endpoints and members to
+their decomposed spellings, and — when a range spans combining marks —
+matches the composed sequences too); the engine expands each single
+member to its spellings and leaves ranges as written. A feature-sized
+gap, open; the ledger's `ceTest` is pinned on its first G12 cell.
 
 ## A — API gaps
 
@@ -414,8 +448,8 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
    far.~~ Fixed: on the JDK grammar only, so the re2j reading is untouched.
 2. ~~**G7** (one atom kind) and **G8** (one class fold) — `(?i)`
    correctness, 5 884 errors between them.~~ Both fixed.
-3. ~~**G2, G9, G10, G11**~~ fixed; **G3** — a state bug with a one-line
-   reproducer.
+3. ~~**G2, G9, G10, G11**~~ fixed; **G3** fixed too — its probe filed
+   **G12**, `CANON_EQ` class normalization (feature-sized).
 4. **A1** — a table of names onto predicates the provider already has.
 5. **G6, A3, A4, A5** — error-surface parity.
 6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a
