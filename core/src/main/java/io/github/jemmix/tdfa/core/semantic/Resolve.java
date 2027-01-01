@@ -291,12 +291,51 @@ public final class Resolve {
      * under every fold universe — the SHORTHAND_FOLD policy).
      */
     private Ast classCharClass(Ast.ClassExpr ce) {
-        int n = ce.items.size();
+        return new CharClass(classRanges(ce), ce.negated);
+    }
+
+    /**
+     * A class's ranges before its caret: the union of its items, folded by
+     * the class's scoped state, intersected with every {@code &&} operand
+     * when it has them.
+     */
+    private int[] classRanges(Ast.ClassExpr ce) {
+        int[] arr = null;
+        if (!ce.items.isEmpty()) {
+            arr = unionRanges(ce);
+        }
+        if (ce.intersect != null) {
+            // An operand with nothing in it is dropped, not intersected
+            // (java's `[&&a]` is `a`): only the operands that have content
+            // take part.
+            for (List<Ast.ClassExpr.Item> operand : ce.intersect) {
+                if (operand.isEmpty()) {
+                    continue;
+                }
+                int[] right = unionRanges(operand, ce);
+                arr = arr == null ? right
+                    : RangeMath.complement(RangeMath.merge(RangeMath.complement(arr), RangeMath.complement(right)));
+            }
+        }
+        return arr == null ? new int[0] : arr;
+    }
+
+    private int[] unionRanges(Ast.ClassExpr ce) {
+        return unionRanges(ce.items, ce);
+    }
+
+    /**
+     * The union of one {@code &&} operand's items. Every operand of a class
+     * folds under the class's own scoped state (java builds each operand's
+     * predicates under the flags in force at the class).
+     */
+    private int[] unionRanges(List<Ast.ClassExpr.Item> items, Ast.ClassExpr scope) {
+        int n = items.size();
         List<int[]> itemRanges = new ArrayList<>(n);
         boolean[] writtenRange = new boolean[n];
         boolean[] shorthandItem = new boolean[n];
         for (int i = 0; i < n; i++) {
-            Ast.ClassExpr.Item it = ce.items.get(i);
+            Ast.ClassExpr.Item it = items.get(i);
             if (it instanceof Ast.ClassExpr.Member) {
                 Ast.ClassExpr.Member m = (Ast.ClassExpr.Member) it;
                 itemRanges.add(new int[]{m.lo, m.hi});
@@ -305,28 +344,29 @@ public final class Resolve {
                 Ast.ClassExpr.Table t = (Ast.ClassExpr.Table) it;
                 itemRanges.add(t.ranges);
                 shorthandItem[i] = t.shorthand;
+            } else if (it instanceof Ast.ClassExpr.Nested) {
+                Ast.ClassExpr inner = ((Ast.ClassExpr.Nested) it).expr;
+                itemRanges.add(inner.negated ? RangeMath.complement(classRanges(inner)) : classRanges(inner));
             } else {
                 Ast.ClassExpr.Shorthand s = (Ast.ClassExpr.Shorthand) it;
                 itemRanges.add(inClassShorthandRanges(s));
                 shorthandItem[i] = true;
             }
         }
-        int[] arr;
-        if (ce.ci) {
-            arr = foldExpandClass(itemRanges, writtenRange, shorthandItem, ce.uni);
-        } else {
-            int total = 0;
-            for (int[] r : itemRanges) {
-                total += r.length;
-            }
-            arr = new int[total];
-            int w = 0;
-            for (int[] r : itemRanges) {
-                System.arraycopy(r, 0, arr, w, r.length);
-                w += r.length;
-            }
+        if (scope.ci) {
+            return foldExpandClass(itemRanges, writtenRange, shorthandItem, scope.uni);
         }
-        return new CharClass(arr, ce.negated);
+        int total = 0;
+        for (int[] r : itemRanges) {
+            total += r.length;
+        }
+        int[] arr = new int[total];
+        int w = 0;
+        for (int[] r : itemRanges) {
+            System.arraycopy(r, 0, arr, w, r.length);
+            w += r.length;
+        }
+        return arr;
     }
 
     /**

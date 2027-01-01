@@ -6,13 +6,20 @@ compiled against the jur facade (`io.github.jemmix.tdfa.Pattern` /
 time the suite has run against the engine; this page is the triage of what
 it found.
 
-> **Read the counts first.** Of 841 test cases, **800 pass and 41 fail**.
-> The 41 fall under **39 ledger entries**: **11 engine bugs** (a wrong
-> answer, or invalid syntax accepted), **16 API gaps**, **11 by-design
-> refusals**, **1 JDK bug** the test pins. Every one is listed below with a
-> reproducer. Separately, a non-fail-fast sweep of the three corpus files
-> counts **266 of its 866 cases divergent** (132 wrong answers, 134
-> rejections) on this lane. Until today none of this was measured.
+> **Read the counts first.** At the wiring (2027-01-01) the suite's 931
+> test cases split **890 pass, 41 fail**; the 41 fell under **39 ledger
+> entries**: **11 engine bugs** (a wrong answer, or invalid syntax
+> accepted), **16 API gaps**, **11 by-design refusals**, **1 JDK bug** the
+> test pins. A non-fail-fast sweep of the three corpus files counted **266
+> of its 866 cases divergent** (132 wrong answers, 134 rejections) on this
+> lane. Until that day none of this was measured.
+>
+> **Fixes, as they land** (the ledger and the tests are the source of
+> truth; this line is a index):
+>
+> - **G1 fixed** — nested classes and `&&`. Corpus: 132 wrong answers →
+>   3 (the remaining three are G6's lenient `{…}`). Pinned by
+>   `NestedClassTest`, 127 cells on both tiers against the live JDK.
 
 ## What runs
 
@@ -84,11 +91,21 @@ with identical signatures. Each method has a 120 s time-out.
 
 Wrong answers, or invalid syntax accepted. All reproduce on both backends.
 
-### G1 — nested character classes and class-group operands in `&&`
+### G1 — nested character classes and class-group operands in `&&` — FIXED
 
-`parseClass` stops at the first `]`; a nested `[...]` is read as the three
-characters `[`, `…`, and the class is closed early. **132 of the corpus's
-866 cases give a wrong answer** — every wrong answer in the corpus.
+> Fixed 2027-01-01. On the JDK grammar a `[` inside a class now opens a
+> nested class (`Ast.ClassExpr.Nested`) and `&&` intersects the operands
+> (`ClassExpr.intersect`); `[[:alpha:]]` reads as java does (a nested
+> class of those characters), POSIX bracket expressions stay with the re2j
+> lane, and `[&&]` rejects as java's "Bad class syntax". An empty operand
+> is dropped, not intersected as empty. `RejectCatalogTest`'s
+> `[[:foo:]]` row moved to the re2j lane. The re2j lane's reading is
+> unchanged.
+
+Before the fix `parseClass` stopped at the first `]`; a nested `[...]` was
+read as the three characters `[`, `…`, and the class was closed early, and
+`&&` was two literal ampersands. **132 of the corpus's 866 cases gave a
+wrong answer** — every wrong answer in the corpus.
 
 ```
 [a[b]]        on "b"     jdk true   tdfa false
@@ -104,8 +121,9 @@ classes — which is why `JdkRegressionCorpusTest` reports these lines as
 reading**, re2j agreeing with tdfa. On the jur facade that framing does
 not hold; these are 132 divergences from `java.util.regex`.
 
-Ledger: `processTestCases`, `processBMPTestCases`,
-`processSupplementaryTestCases`, `charClassTest`.
+Was the ledger's `processTestCases`, `processBMPTestCases`,
+`processSupplementaryTestCases`, `charClassTest`; the first three still
+stop in the corpus, now on A1's rejected `\p{…}` names.
 
 ### G2 — `find()` after a failed `find()` can succeed again
 
@@ -296,11 +314,12 @@ short patterns pays it.
 ### H2 — the corpus, without fail-fast
 
 `process*TestCases` stop at the first mismatch. A scratch run that collects
-instead: **266 of the corpus's 866 cases diverge** on this lane — 31%.
+instead, before any fix: **266 of the corpus's 866 cases diverge** on this
+lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
 
 | | count | cause |
 |---|---|---|
-| wrong answer | 132 | G1 — all of them |
+| wrong answer | 132 → 3 | G1 (fixed); the 3 left are G6's lenient `a{^InGreek}` |
 | rejected | 82 | A1 — `\p{…}` names (`In`/`Is` prefixes, `L1`, `LC`, `ASCII`) |
 | rejected | 17 | backreference |
 | rejected | 16 | lookahead |
@@ -309,9 +328,8 @@ instead: **266 of the corpus's 866 cases diverge** on this lane — 31%.
 
 ## Suggested order
 
-1. **G1** — 132 silent wrong answers from one parser gap; the largest by
-   far, and shared with the re2j lane (fix there and the re2j reading needs
-   its own guard).
+1. ~~**G1** — 132 silent wrong answers from one parser gap; the largest by
+   far.~~ Fixed: on the JDK grammar only, so the re2j reading is untouched.
 2. **G7** (one atom kind) and **G8** (one class fold) — `(?i)` correctness,
    5 884 errors between them.
 3. **G2, G3** — state and bounds bugs with one-line reproducers.

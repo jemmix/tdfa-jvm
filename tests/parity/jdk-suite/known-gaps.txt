@@ -20,11 +20,12 @@
 # stand for several divergences of the same family.
 
 # ---- engine bugs: the answer is wrong, or invalid syntax is accepted ----
-# G1 nested character classes and class-group operands in && (132 of 866 corpus cases)
-RegExTest#processTestCases | engine-bug | Pattern = [^a-d[0-9][m-p]] | G1
-RegExTest#processBMPTestCases | engine-bug | Pattern = [あぃい[ぅうぇ]] | G1
-RegExTest#processSupplementaryTestCases | engine-bug | ---------------------------------------- | G1
-RegExTest#charClassTest | engine-bug | expected [true] but found [false] | G1
+# G1 nested character classes and class-group operands in &&: fixed 2027-01-01.
+# The corpus runners still stop on their first divergence — now the
+# rejected \p{...} names (A1), and the rejected \Q...\E in a class (A12).
+RegExTest#processTestCases | api-gap | Pattern = \p{LC} | A1
+RegExTest#processBMPTestCases | api-gap | Pattern = \p{IsL} | A1
+RegExTest#processSupplementaryTestCases | api-gap | Pattern = [\p{InHIGH_SURROGATES}\p{InLOW_SURROGATES}] | A1
 # G2 find() after a failed find() can succeed again
 RegExTest#findFromTest | engine-bug | expected [false] but found [true] | G2
 # G3 CANON_EQ over a class holding composed chars throws

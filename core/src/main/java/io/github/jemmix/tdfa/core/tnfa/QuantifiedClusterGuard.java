@@ -300,6 +300,19 @@ final class QuantifiedClusterGuard {
                         return true;
                     }
                     // \d \w \s contain no continuation code point
+                } else {
+                    // A nested class asks the same question of itself.
+                    if (canRide(((Ast.ClassExpr.Nested) item).expr)) {
+                        return true;
+                    }
+                }
+            }
+            if (ce.intersect != null) {
+                // Over-approximate: a probe hit in any && operand counts.
+                for (List<Ast.ClassExpr.Item> operand : ce.intersect) {
+                    if (canRide(new Ast.ClassExpr(operand, false, ce.ci, ce.uni))) {
+                        return true;
+                    }
                 }
             }
             return false;

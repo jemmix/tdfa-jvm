@@ -62,7 +62,11 @@ class RejectCatalogTest {
         // catalog, not this pin)
         new Row("\\0", false, "invalid escape sequence: \\0"),
         new Row("[a-\\d]", false, "invalid escape sequence: \\d"), new Row("[z-a]", false, "inverted range in class"),
-        new Row("[[:foo:]]", false, "unknown POSIX class: [:foo:]"),
+        // the class grammar forks: POSIX bracket expressions belong to the
+        // re2j lane (the jur lane reads `[:foo:]` as a nested class of
+        // those characters, as java does); the jur lane's `&&` with no
+        // content on either side is java's own rejection
+        new Row("[[:foo:]]", true, "unknown POSIX class: [:foo:]"), new Row("[&&]", false, "bad class syntax"),
         new Row("\\p{Foo}", false, "unknown character class name: Foo"),
         new Row("a{1001}", false, "invalid repeat count"), new Row("a{2,1}", false, "min > max"));
 
@@ -84,7 +88,7 @@ class RejectCatalogTest {
     void theGrammarTiedRowsAcceptInTheOtherLane() {
         // What a row rejects in one lane the other lane accepts where the
         // kit's table says so — the wording and the acceptance move together.
-        assertThatCodeQuietly("\\e", "\\R", "\\cA", "\\Z", "\\v", "\\h");
+        assertThatCodeQuietly("\\e", "\\R", "\\cA", "\\Z", "\\v", "\\h", "[[:foo:]]", "[a[b]]", "[a-z&&[^b]]");
         assertThat(io.github.jemmix.tdfa.re2j.Pattern.compile("(?U)a+?").matcher("aaa").find())
             .as("re2j binds (?U) = ungreedy").isTrue();
         assertThat(Pattern.compile("(?x)a b").matcher("ab").find()).as("jur binds the x letter").isTrue();
