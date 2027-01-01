@@ -23,6 +23,9 @@ it found.
 > - **G7 fixed** — escaped literals fold under `(?i)`. `CaseFoldingTest`:
 >   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
 >   on both tiers against the live JDK.
+> - **G2 fixed** — the find() protocol (resume origin, bump-out state).
+>   `findFromTest` passes; `FindProtocolTest` pins 23 scripts. Its probe
+>   filed G9–G11.
 > - **G8 fixed** — a contiguous fold orbit is read as ranges.
 >   `CaseFoldingTest`: 4 → 0, green. Pinned by `ClassMemberOrbitTest`, 144
 >   cells on both tiers against the live JDK; 37 056 cells (every cased
@@ -132,7 +135,21 @@ Was the ledger's `processTestCases`, `processBMPTestCases`,
 `processSupplementaryTestCases`, `charClassTest`; the first three still
 stop in the corpus, now on A1's rejected `\p{…}` names.
 
-### G2 — `find()` after a failed `find()` can succeed again
+### G2 — `find()` after a failed `find()` can succeed again — FIXED
+
+> Fixed 2027-01-01, with two neighbours the fix's own probe found in the
+> same protocol. java's `find()` starts from its `last`, which only a
+> SUCCESS writes: a failed search leaves it, so the next `find()` resumes
+> at the last match's end and fails again — in `Matcher.find()` and in the
+> generated shells' inlined copy. A `find()` that bumps past the end after
+> an empty match (java's `nextSearchIndex == first` bump) returns false
+> and leaves the previous match current — `hasMatch()` true,
+> `start()`/`end()` as they were, `group()` null — where it used to clear
+> it, which let the NEXT `find()` match the same empty match again.
+> Pinned by `FindProtocolTest`, 23 scripts x both tiers against the live
+> JDK; a 3 000-trial random-sequence probe over
+> find/matches/lookingAt/reset/region went from every trial diverging to
+> 10, all of them G9–G11 below.
 
 ```
 Pattern.compile("\\$0").matcher("This is 40 $0 message.")
@@ -140,7 +157,31 @@ jdk:  find() true, find() false, find() false
 tdfa: find() true, find() false, find() TRUE
 ```
 
-Ledger: `findFromTest` (JDK-4945394).
+Was the ledger's `findFromTest` (JDK-4945394).
+
+### G9 — `reset()`, `reset(input)` and `region()` keep `hitEnd`/`requireEnd`
+
+```
+"a*" on "aa": find() true, find() false, reset()   jdk: hitEnd=false, requireEnd=false
+                                                 tdfa: hitEnd=true, requireEnd=false
+```
+
+java's `reset()` clears both flags; ours leaves the last search's. Open.
+
+### G10 — `region()` after a failed `find()` throws
+
+```
+"\b" on "12 a": find(); find(); region(3, 4)
+tdfa: StringIndexOutOfBoundsException: Index -1 out of bounds for length 4
+```
+
+A crash on a legal call (`reset()` inside `region()` reads the cleared
+match). Open.
+
+### G11 — `find(n)` out-of-range message
+
+java: "Illegal start index"; ours: "start index out of bounds: N". Open,
+with A3's message family.
 
 ### G3 — `CANON_EQ` over a class holding composed characters throws
 
@@ -354,7 +395,8 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
    far.~~ Fixed: on the JDK grammar only, so the re2j reading is untouched.
 2. ~~**G7** (one atom kind) and **G8** (one class fold) — `(?i)`
    correctness, 5 884 errors between them.~~ Both fixed.
-3. **G2, G3** — state and bounds bugs with one-line reproducers.
+3. ~~**G2**~~ fixed; **G9, G10** (found by G2's probe), **G3** — state and
+   bounds bugs with one-line reproducers.
 4. **A1** — a table of names onto predicates the provider already has.
 5. **G6, A3, A4, A5** — error-surface parity.
 6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a

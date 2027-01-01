@@ -216,9 +216,10 @@ public final class Tnfa {
      *  {@code Semantics} — the one named bundle in core (Tdfa's drifted
      *  seven-axis twin died with its legacy constructors); a preset is
      *  data, nothing branches on its identity. */
-    private static final Semantics ALL_AXES = Semantics.of().unixLines().unicodeCase().codepointBoundaries()
-        .emptyLastLine().endOfTextOnly().emptyIterationSpans().shorthandFold().terminators(Terminators.NL_ONLY)
-        .spaceTable(ClassTable.SPACE_RE2).escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
+    private static final Semantics ALL_AXES =
+        Semantics.of().unixLines().unicodeCase().codepointBoundaries().emptyLastLine().endOfTextOnly()
+            .emptyIterationSpans().shorthandFold().findRestartsFromBeginning().terminators(Terminators.NL_ONLY)
+            .spaceTable(ClassTable.SPACE_RE2).escapes(EscapeAlphabet.RE2_MINIMAL).flagBindings(FlagBindings.RE2);
 
     /** Fullest entry: the StartS-selection fact (see
      *  {@link #hasSupplementaryStarts}) rides beside the policy. */

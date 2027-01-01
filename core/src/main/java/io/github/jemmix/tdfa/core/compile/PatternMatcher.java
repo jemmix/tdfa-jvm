@@ -45,6 +45,8 @@ public class PatternMatcher extends Matcher {
     public PatternMatcher(TDFAPattern pattern, CharSequence input) {
         super(pattern.engine(), pattern.wholeEngine(), input);
         this.pattern = pattern;
+        // The lane's find() resume rule (Semantics.findRestartsFromBeginning)
+        findRestartsFromBeginning = pattern.semantics().isFindRestartsFromBeginning();
     }
 
     /**

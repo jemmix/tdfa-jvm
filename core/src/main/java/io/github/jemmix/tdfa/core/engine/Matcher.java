@@ -132,6 +132,28 @@ public class Matcher implements java.util.regex.MatchResult {
     @EmittedSurface // emitted find()/matches()/lookingAt() maintain it
     protected boolean searchSkipped;
 
+    /**
+     * The find() that bumps past the input after an empty match (java's
+     * {@code nextSearchIndex > to}): it returns false and executes no
+     * search, and java leaves the previous match current — {@code hasMatch}
+     * true, {@code start()}/{@code end()} as they were, the flags as they
+     * were — while {@code group()} answers {@code null}. Read by
+     * {@link #group(int)}; written by {@link #find()} here and by the
+     * emitted shells' inlined copy of it.
+     */
+    @EmittedSurface // emitted find()/matches()/lookingAt() maintain it
+    protected boolean bumpedOut;
+
+    /**
+     * The lane's find() resume rule ({@link io.github.jemmix.tdfa.core.tnfa.Semantics#isFindRestartsFromBeginning()}):
+     * set when the RE2 lineage's reading applies — a {@code find()} with no
+     * match to continue from scans from the beginning — read by
+     * {@link #nextSearchIndex()} and by the emitted shells' inlined copy.
+     * Unset: java.util.regex's reading, resume at the last match's end.
+     */
+    @EmittedSurface // emitted find() reads the field
+    protected boolean findRestartsFromBeginning;
+
     /** The {@code \G} base — java's {@code oldLast} protocol, source-pinned
      *  (vendored Matcher.search/match): a match operation has executed
      *  since the last reset ({@code reset()}, and {@code region()}/
@@ -189,6 +211,7 @@ public class Matcher implements java.util.regex.MatchResult {
         // `oldLast = last` end-of-op rule).
         lastMatchStart = -1;
         lastMatchEnd = 0;
+        bumpedOut = false;
         gBaseSet = false;
         regionFrom = 0;
         regionTo = -1;
@@ -284,6 +307,7 @@ public class Matcher implements java.util.regex.MatchResult {
     public boolean matches() {
         lastOpAnchored = true;
         lastOpWhole = true;
+        bumpedOut = false;
         searchSkipped = false; // this op executes — the flags become its own
         if (regionTo >= 0) {
             return matchesInRegion();
@@ -303,6 +327,7 @@ public class Matcher implements java.util.regex.MatchResult {
     public boolean lookingAt() {
         lastOpAnchored = true;
         lastOpWhole = false;
+        bumpedOut = false;
         searchSkipped = false; // this op executes — the flags become its own
         if (regionTo >= 0) {
             return lookingAtInRegion();
@@ -332,16 +357,26 @@ public class Matcher implements java.util.regex.MatchResult {
         if (regionTo >= 0) {
             return findInRegion();
         }
-        int start;
-        if (hasMatch) {
-            start = lastMatchEnd;
-            if (lastMatchStart == lastMatchEnd) {
-                start++;
-            }
-        } else {
-            start = appendPos;
+        return scanFrom(nextSearchIndex());
+    }
+
+    /**
+     * java.util.regex's find() origin - its {@code last}, bumped by one when
+     * the previous match was empty and is still the current one ({@code
+     * nextSearchIndex == first}). {@code last} is written by a SUCCESS alone:
+     * a failed search leaves it where it was, so the next find() resumes from
+     * the last match's end (0 after a reset) and fails again the same way - it
+     * never rescans the input before it.
+     */
+    private int nextSearchIndex() {
+        if (!hasMatch && findRestartsFromBeginning) {
+            return 0; // the re2j reading: no match state, scan from the beginning
         }
-        return scanFrom(start);
+        int next = lastMatchEnd;
+        if (hasMatch && lastMatchStart == lastMatchEnd) {
+            next++;
+        }
+        return next;
     }
 
     public boolean find(int start) {
@@ -366,10 +401,11 @@ public class Matcher implements java.util.regex.MatchResult {
         // end bumps start past the last valid scan origin.
         lastSearchFrom = Math.min(start, inputLength);
         if (start > inputLength) {
-            hasMatch = false;
+            bumpedOut = true;
             searchSkipped = true; // flags stay the last search's (java's early return)
             return false;
         }
+        bumpedOut = false;
         searchSkipped = false;
         armGBase(start);
         MatchResult m = engine.match(input, start, scratch);
@@ -568,10 +604,7 @@ public class Matcher implements java.util.regex.MatchResult {
     private boolean findInRegion() {
         int from = regionFrom;
         int to = regionTo;
-        int next = hasMatch ? lastMatchEnd : appendPos;
-        if (hasMatch && lastMatchStart == lastMatchEnd) {
-            next++;
-        }
+        int next = Math.max(nextSearchIndex(), from);
         if (next < from) {
             next = from;
         }
@@ -580,11 +613,11 @@ public class Matcher implements java.util.regex.MatchResult {
         // — java's Start loop starts there and dies immediately).
         lastSearchFrom = Math.min(next, to);
         if (next > to) {
-            hasMatch = false;
-            match = null;
+            bumpedOut = true;
             searchSkipped = true; // flags stay the last search's (java's early return)
             return false;
         }
+        bumpedOut = false;
         searchSkipped = false;
         armGBase(next);
         MatchResult m = searchRegion(from, next, to);
@@ -793,6 +826,9 @@ public class Matcher implements java.util.regex.MatchResult {
 
     @Override
     public String group(int group) {
+        if (bumpedOut) {
+            return null; // java's view after the bump-past-the-end early return
+        }
         int s = start(group);
         int e = end(group);
         if (s < 0 || e < 0) {
