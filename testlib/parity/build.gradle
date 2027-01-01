@@ -14,9 +14,9 @@ repositories {
 }
 
 dependencies {
-    // The four columns: sim reference (:lib:pikesim → :core), engine facade (→ :asm),
+    // The four columns: sim reference (:testlib:pikesim → :core), engine facade (→ :asm),
     // and the external oracle re2j.
-    api project(':lib:pikesim')
+    api project(':testlib:pikesim')
     api project(':')
     api project(':re2j')
     // re2j is the oracle's API at COMPILE time only. Which re2j answers at

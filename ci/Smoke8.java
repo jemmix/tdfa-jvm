@@ -24,8 +24,8 @@ import java.nio.charset.StandardCharsets;
  * (Pattern/PatternMatcher, both surfaces — default engine path generates
  * the per-pattern ASM shell on the JDK 8 runtime, emitted V1_8) plus the
  * core-tier pipeline directly (parse/TNFA/TDFA, the table interpreter
- * TdfaRunner). pikesim and the unicode data modules ship Java 25 bytecode
- * and cannot load on 8 by design. Exits non-zero on any mismatch.
+ * TdfaRunner). the testlib pikesim reference and the unicode data modules ship Java 25
+ * bytecode and cannot load on 8 by design. Exits non-zero on any mismatch.
  *
  * <p>Deliberately plain Java 8: no var, no records, no factory methods.
  */

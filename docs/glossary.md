@@ -619,7 +619,7 @@ defining file(s), not every occurrence.
   compilation gate hashes them via `ArtifactFingerprint`).
 - **floor (Java 8 floor / floor policy / floor modules)** — the minimum
   bytecode level: core, asm, facade, re2j ship Java 8 (proved by real-JDK-8
-  builds and Smoke8); pikesim and the unicode modules ride the Java 25
+  builds and Smoke8); pikesim (a testlib module) and the unicode modules ride the Java 25
   floor.
 - **leg** — one parallel matrix instance of a CI job ("a 5-leg matrix").
 - **rides** — piggybacks on: a task "rides `check`", tables "ride the wide
