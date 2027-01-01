@@ -8,6 +8,7 @@ import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.budget.WorkMeter;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
+import io.github.jemmix.tdfa.core.dfa.RunnerSeam;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.engine.MatchResult;
@@ -1253,10 +1254,10 @@ public final class CampaignFuzzer {
             }
         }
         // (d) routing: find() over a non-String input is served by GENERIC.
-        TdfaRunner.setTracing(true);
-        TdfaRunner.traceSnapshot();
+        RunnerSeam.setTracing(true);
+        RunnerSeam.traceSnapshot();
         pr.vm.matcher(cb).find();
-        List<TdfaRunner.Strategy> trace = TdfaRunner.traceSnapshot();
+        List<TdfaRunner.Strategy> trace = RunnerSeam.traceSnapshot();
         if (!trace.contains(TdfaRunner.Strategy.GENERIC)) {
             counts.hard("SEQ_ROUTING");
             camp.rec(caseSeed, "SEQ_ROUTING", "pattern", pattern, "input", input, "trace", trace);
@@ -1351,16 +1352,16 @@ public final class CampaignFuzzer {
         // matches() routes through matchWhole, which always serves/traces
         // ANCHORED — ANCHORED_FAST is the engine-tier matches() rung
         // (RegexEngine consumers), so the facade can never observe it.
-        TdfaRunner.setTracing(true);
+        RunnerSeam.setTracing(true);
         List<TdfaRunner.Strategy> trace;
         if (c.matchesProbe()) {
-            TdfaRunner.traceSnapshot();
+            RunnerSeam.traceSnapshot();
             engineRunner(c.pattern()).matches(c.input());
-            trace = TdfaRunner.traceSnapshot();
+            trace = RunnerSeam.traceSnapshot();
         } else {
-            TdfaRunner.traceSnapshot();
+            RunnerSeam.traceSnapshot();
             pr.vm.matcher(c.input()).find();
-            trace = TdfaRunner.traceSnapshot();
+            trace = RunnerSeam.traceSnapshot();
         }
         TdfaRunner.Strategy expected = switch (c.family()) {
             case "literal" -> TdfaRunner.Strategy.LITERAL;
@@ -1830,14 +1831,14 @@ public final class CampaignFuzzer {
         if (pr.vm != null) {
             System.out.println("vm:      " + DifferentialFuzzer.compute(pr.vm, c.input()));
         }
-        TdfaRunner.setTracing(true);
-        TdfaRunner.traceSnapshot();
+        RunnerSeam.setTracing(true);
+        RunnerSeam.traceSnapshot();
         if (c.matchesProbe()) {
             engineRunner(c.pattern()).matches(c.input());
         } else {
             pr.vm.matcher(c.input()).find();
         }
-        System.out.println("trace:   " + TdfaRunner.traceSnapshot());
+        System.out.println("trace:   " + RunnerSeam.traceSnapshot());
     }
 
     // ================ bookkeeping ================

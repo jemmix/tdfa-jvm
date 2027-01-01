@@ -2,6 +2,7 @@ package io.github.jemmix.tdfa;
 
 import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
+import io.github.jemmix.tdfa.core.dfa.RunnerSeam;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.engine.MatchResult;
@@ -33,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * CAND_SCAN_MAX=64, Latin-1 128/256, and the trigger window 2048), at the
  * engine tier ({@link RegexEngine}) and through the facade
  * ({@code Pattern.matcher}), with the trace hook enabled via
- * {@link TdfaRunner#setTracing(boolean)}.
+ * {@link RunnerSeam#setTracing(boolean)}.
  */
 class StrategyConformanceTest {
 
@@ -64,12 +65,12 @@ class StrategyConformanceTest {
 
     @BeforeAll
     static void enableTracing() {
-        TdfaRunner.setTracing(true);
+        RunnerSeam.setTracing(true);
     }
 
     @AfterAll
     static void disableTracing() {
-        TdfaRunner.setTracing(false);
+        RunnerSeam.setTracing(false);
     }
 
     /** Interpreter engine over the compiled DFA. */
@@ -152,17 +153,17 @@ class StrategyConformanceTest {
     void graphBoundaryArtifactRidesTheLadderOnString() {
         for (String p : new String[]{"\\b{g}.{2,}9", "\\b{g}z"}) {
             RegexEngine vm = vm(p);
-            TdfaRunner.traceSnapshot();
+            RunnerSeam.traceSnapshot();
             boolean found = vm.find("abcdefghij");
-            List<TdfaRunner.Strategy> t = TdfaRunner.traceSnapshot();
+            List<TdfaRunner.Strategy> t = RunnerSeam.traceSnapshot();
             assertThat(found).as("find %s", p).isFalse();
             assertThat(t).as("graph ladder routing %s (vm=%s)", p, t).isNotEmpty()
                 .doesNotContain(TdfaRunner.Strategy.GENERIC);
             // The seam keeps its posture: a CharSequence input routes the
             // generic walk (the origin threads through the region bases).
-            TdfaRunner.traceSnapshot();
+            RunnerSeam.traceSnapshot();
             vm.find(new StringBuilder("abcdefghij"));
-            List<TdfaRunner.Strategy> cs = TdfaRunner.traceSnapshot();
+            List<TdfaRunner.Strategy> cs = RunnerSeam.traceSnapshot();
             assertThat(cs).as("graph CharSequence routing %s (vm=%s)", p, cs).contains(TdfaRunner.Strategy.GENERIC);
         }
     }

@@ -9,6 +9,8 @@ repositories {
 dependencies {
     testImplementation project(':')
     testImplementation project(':re2j')
+    // RunnerSeam (the runner's test-only strategy-trace / forced-rung seam) lives there.
+    testImplementation project(':testlib:parity')
     testImplementation project(':unicode:v6_0')
     testImplementation project(':unicode:v17_0')
     testImplementation platform('org.junit:junit-bom:5.10.2'),

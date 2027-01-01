@@ -24,6 +24,15 @@
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
 
+    <!-- TdfaRunner.SEAM is the test seam: production only reads it (null =
+         no instrumentation); the sole writer is the test suites'
+         RunnerSeam (testlib), which must sit outside the shipped
+         modules. -->
+    <Match classregex="^io\.github\.jemmix\.tdfa\.core\.dfa\.TdfaRunner$">
+        <Bug pattern="UWF_UNWRITTEN_FIELD"/>
+        <Field name="SEAM"/>
+    </Match>
+
     <!-- Shared builder vocabulary (Range/OpSeq/DfaStateBuilder) is public
          pipeline surface since the core package tree: determinize builds
          it, regopt rewrites Range.ops in place (BT22 §6.3), the

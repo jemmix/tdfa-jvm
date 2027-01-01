@@ -5,6 +5,7 @@ import io.github.jemmix.tdfa.core.ast.Alphabet;
 import io.github.jemmix.tdfa.core.budget.PatternTooLargeException;
 import io.github.jemmix.tdfa.core.budget.UnsupportedPatternException;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
+import io.github.jemmix.tdfa.core.dfa.RunnerSeam;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.parser.PatternSyntaxException;
 import io.github.jemmix.tdfa.parity.LayeredComparator;
@@ -137,7 +138,7 @@ import java.util.function.Predicate;
  * <p>Cross-rung differential (on by default, {@code -Pfuzz.crossRung=0}
  * off): after the normal protocol, every case is re-run on the VM engine
  * with each complete-search ladder rung forced via
- * {@link TdfaRunner#setForcedStrategy} — ORIGIN_SIM, RAW_SCAN,
+ * {@link RunnerSeam#setForcedStrategy} — ORIGIN_SIM, RAW_SCAN,
  * WALK_RESTART. A forced rung must return the identical protocol string to
  * the natural ladder (any rung can serve any find() alone), so every case
  * doubles as a fast-rung-vs-complete-rung oracle the re2j comparison cannot
@@ -1674,24 +1675,24 @@ public final class DifferentialFuzzer {
         boolean graphArtifact = vm.engine() instanceof TdfaRunner tr && tr.usesGraphemeBounds();
         // Idempotent-on; the per-case snapshots below (same worker thread as
         // the normal probes) bound every thread's trace buffer.
-        TdfaRunner.setTracing(true);
+        RunnerSeam.setTracing(true);
         List<String> out = multi ? o.mvt : o.cross;
         String pfx = multi ? "MVT_RUNG " : "";
         for (TdfaRunner.Strategy f : FORCED_RUNGS) {
-            TdfaRunner.traceSnapshot(); // residue: this case's natural-probe traces
-            TdfaRunner.setForcedStrategy(f);
+            RunnerSeam.traceSnapshot(); // residue: this case's natural-probe traces
+            RunnerSeam.setForcedStrategy(f);
             String forced;
             List<TdfaRunner.Strategy> routed;
             try {
                 forced = multi ? computeMulti(vm, in, null, null) : compute(vm, in);
-                routed = TdfaRunner.traceSnapshot();
+                routed = RunnerSeam.traceSnapshot();
             } catch (RuntimeException e) {
-                TdfaRunner.traceSnapshot();
+                RunnerSeam.traceSnapshot();
                 out.add(
                     pfx + "THREW " + tag + f + " " + e.getClass().getSimpleName() + ": " + firstLine(e.getMessage()));
                 continue;
             } finally {
-                TdfaRunner.setForcedStrategy(null);
+                RunnerSeam.setForcedStrategy(null);
             }
             if (!forced.equals(base)) {
                 out.add(pfx + "MISMATCH " + tag + f + ": forced [" + forced + "] ladder [" + base + "]");

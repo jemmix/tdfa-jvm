@@ -35,7 +35,7 @@ against `main` at #91:
 | G2 — walk-block memo | `WalkIndex` | `walkBlocksArr` (volatile COW), `walkBlockCount`, `chargedBytes` (guarded), `walkBlockIdx` cells **+ in-place `pub[b]` writes** | per-runner, cross-thread |
 | G3 — artifact-derived lazy caches | `Tdfa` | `stopMaskTableCache` (volatile), `posFlagDepsCache`, `absBeginBoundCache` (benign-race) | per-artifact, cross-thread |
 | G4 — emitted-tier residue | `TdfaAsmBackend` | generated `WORD_RANGES` (`private static`, written in emitted `<init>`) | per-emitted-class |
-| G5 — test/debug statics | `TdfaRunner` | `TRACE`, `anyForced` (volatile statics, runtime settable); `TRACE_BUF`, `FORCED` (final `ThreadLocal` refs) | JVM-global |
+| G5 — test/debug statics | `TdfaRunner` | `SEAM` (one volatile static: the test suites' `RunnerSeam`, null in production — it owns the strategy-trace buffer and the forced-rung state) | JVM-global |
 
 The remaining mutability in scope is **sanctioned by design** and needs
 a disposition, not a fix: per-call carriers (`Matcher`'s seven
@@ -108,7 +108,7 @@ binary-search fallback that is always correct.
 | G2 `WalkIndex` | ~~Honest shape, flattened~~ → **deleted** — measured a wash at best (within noise on many-range wide-class walks) and 13–31 % *slower* than the binary search on few-range classes, with zero warmth value ([tradeoffs](search-dfa-memo-tradeoffs.md), #98) | The honest-cache conversion (W3, #96) made deletion safe; dispatch keeps the exact first-class fallback |
 | G3 `Tdfa` caches | **Precompute at construction**; delete the three fields — *landed (W4)* | Pure functions of final tables, each already computed on every runner/engine construction anyway — the "most precomputed" category, literally |
 | G4 `WORD_RANGES` | **`static final`** via `ACC_FINAL` (emitted classes assign static finals in `<init>` via PUTSTATIC across JDK 8–26 — the `ENTRY_MASK` pattern) | The one non-final emitted field; the second-instance rebind hazard dies |
-| G5 statics | **Stay, on the documented allowlist** the finality gate enforces: `TRACE`/`anyForced` (test instruments, off the answer path), `TRACE_BUF`/`FORCED` (final containers) | Conformance/fuzz hooks; WTRACE-style freeze-at-init already covers the compile knobs |
+| G5 statics | **Stay, on the documented allowlist** the finality gate enforces: `SEAM` (the one test-instrument static; the buffers and forced-rung state moved into the testlib `RunnerSeam`) | Conformance/fuzz hooks; the per-position `WTRACE` prints are deleted |
 | Per-call carriers | **None** — named as the sanctioned destination in the gate (per-`Matcher`, contractually single-threaded) | This is where match-time state *should* live |
 | Compile-time builders | **Out of the match-time invariant's scope** — gate allowlist, "compile-time only, never reachable from a compiled Pattern" | `DfaStateBuilder`, `Range.ops`, emitter counters die at compile |
 
