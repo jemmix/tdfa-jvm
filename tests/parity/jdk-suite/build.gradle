@@ -1,0 +1,319 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+// The vendored OpenJDK tests are JDK 26 sources (MatchResult's default
+// methods, Character.isEmoji...): compiled at --release 26 and run on 26,
+// the same major as the CI lane.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 26
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    testImplementation project(':')
+    // Two frameworks because the JDK uses two: RegExTest is TestNG
+    // (@DataProvider), the rest JUnit.
+    testImplementation platform('org.junit:junit-bom:5.10.2'),
+            'org.junit.jupiter:junit-jupiter',
+            'org.junit.jupiter:junit-jupiter-params',
+            'org.testng:testng:7.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// The vendored test sources and data (materialized by the root
+// :prepareVendor from vendor/archives/openjdk-regex-*.tar.gz + the two
+// patches in vendor/patches/openjdk-regex/ — the facade-type rewrite and
+// the surface-gap edits, each tagged [tdfa]). Lives under the ROOT
+// project's build/.
+def generatedJava = rootProject.layout.buildDirectory.dir('generated/sources/openjdk-regex/java')
+def generatedResources = rootProject.layout.buildDirectory.dir('generated/resources/openjdk-regex')
+
+sourceSets {
+    test {
+        java.srcDir generatedJava
+        resources.srcDir generatedResources
+    }
+}
+
+tasks.named('compileTestJava') {
+    dependsOn rootProject.tasks.named('prepareVendor')
+}
+
+tasks.named('processTestResources') {
+    dependsOn rootProject.tasks.named('prepareVendor')
+}
+
+// ---- what the tests read from disk ----
+// RegExTest finds its corpus next to the sources through test.src, and the
+// UCD-driven tests reach the Unicode data through the JDK test-lib's
+// UCDFiles, which resolves <test.root>/../../src/java.base/share/data/
+// unicodedata. The vendored data is laid out at that shape so UCDFiles
+// stays verbatim. The four files are the JDK's own at the vendored SHA
+// (byte-identical to vendor/ucd/17.0.0's CaseFolding, emoji-data and
+// GraphemeBreakProperty).
+def ucdRoot = new File(layout.buildDirectory.get().asFile, 'jdk-suite/ucd')
+
+tasks.register('materializeUcdRoot', Sync) {
+    description = 'Lays the vendored UCD data out at the path shape the JDK tests resolve.'
+    group = 'verification'
+    dependsOn rootProject.tasks.named('prepareVendor')
+    from new File(generatedResources.get().asFile, 'openjdk-regex/unicodedata')
+    into new File(ucdRoot, 'src/java.base/share/data/unicodedata')
+    // UCDFiles resolves <test.root>/../../src/...; the `..` needs the
+    // directory it climbs out of to exist.
+    doLast {
+        new File(ucdRoot, 'test/jdk').mkdirs()
+    }
+    outputs.dir new File(ucdRoot, 'test/jdk')
+}
+
+def commonTest = { Test t, boolean vm ->
+    t.dependsOn tasks.named('materializeUcdRoot')
+    t.systemProperty 'test.src', new File(generatedResources.get().asFile, 'openjdk-regex').absolutePath
+    t.systemProperty 'test.root', new File(ucdRoot, 'test/jdk').absolutePath
+    t.systemProperty 'tdfa.engine', vm ? 'VM' : 'ASM'
+    // RegExTest is @key randomness: seeded per run by jdk.test.lib's
+    // RandomFactory unless the "seed" property is set. The gate is
+    // reproducible by default; -PjdkSuite.seed=... replays a run.
+    t.systemProperty 'seed', providers.gradleProperty('jdkSuite.seed').getOrElse('20260101')
+    // One minted class per compiled pattern; the whole-code-point sweeps
+    // churn through thousands.
+    t.jvmArgs '-Xmx2g', '-XX:+HeapDumpOnOutOfMemoryError'
+    t.testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
+}
+
+// ---- the known-gap ledger (tests/parity/jdk-suite/known-gaps.txt) ----
+// Parsed here; one `Gap` per line. See the file's header for the contract.
+class Gap {
+    String clazz
+    String method
+    String category
+    String signature
+    String note
+
+    String key() { "${clazz}#${method}" }
+}
+
+def knownGapsFile = file('known-gaps.txt')
+def parseKnownGaps = {
+    def gaps = []
+    knownGapsFile.readLines('UTF-8').eachWithIndex { line, i ->
+        if (line.trim().isEmpty() || line.trim().startsWith('#')) {
+            return
+        }
+        def parts = line.split(' \\| ', -1)
+        if (parts.length != 4 || !(parts[0] ==~ /[A-Za-z0-9_.]+#[A-Za-z0-9_]+/)) {
+            throw new GradleException("${knownGapsFile.name}:${i + 1}: expected `Class#method | category | signature | note`, got: ${line}")
+        }
+        def gap = new Gap(clazz: parts[0].substring(0, parts[0].indexOf('#')),
+                method: parts[0].substring(parts[0].indexOf('#') + 1),
+                category: parts[1], signature: parts[2], note: parts[3])
+        if (!(gap.category in ['engine-bug', 'api-gap', 'by-design', 'jdk-bug'])) {
+            throw new GradleException("${knownGapsFile.name}:${i + 1}: unknown category `${gap.category}`")
+        }
+        gaps += gap
+    }
+    if (gaps*.key().toSet().size() != gaps.size()) {
+        throw new GradleException("${knownGapsFile.name}: duplicate Class#method entries")
+    }
+    gaps
+}
+// RegExTest is the suite's one TestNG class; every other entry is JUnit.
+def gapsOf = { String framework -> parseKnownGaps().findAll { (it.clazz == 'RegExTest') == (framework == 'testng') } }
+
+// ---- the verdict on a run ----
+// Taken from Gradle's own test events: afterTest sees every test, including
+// the ones a framework SKIPS, and carries the failure itself. Delivered
+// when the task ends — the framework's XML report does not exist yet.
+//
+//   gate   — nothing may be skipped: a skipped test is a green run over a
+//            test that never executed (a TestNG data provider that throws
+//            skips its method without failing it).
+//   ledger — every gap must have run and must still fail the way it is
+//            recorded. Anything else means the pin lies. A parameterized
+//            invocation reports under its display name and a TestNG data
+//            provider row under `method[row]`; a testcase answers to every
+//            name on its descriptor chain (the method is the parent).
+def namesOf = { desc ->
+    def names = [] as Set
+    for (def d = desc; d != null; d = d.parent) {
+        names << d.name
+        names << d.displayName
+    }
+    names
+}
+
+def gateVerdict = { Test t ->
+    def skipped = []
+    t.afterTest { desc, result ->
+        if (result.resultType == TestResult.ResultType.SKIPPED) {
+            skipped << "${desc.className}.${desc.name}" + (result.exception == null ? '' : " (${result.exception.message})")
+        }
+    }
+    t.doLast {
+        if (!skipped.isEmpty()) {
+            throw new GradleException("${t.path}: ${skipped.size()} test(s) skipped — a skipped test is not a pass:\n  " +
+                    skipped.join('\n  '))
+        }
+    }
+}
+
+def SKIPPED_MARK = '(skipped) '
+
+def ledgerVerdict = { Test t, boolean testNg ->
+    def gaps = gapsOf(testNg ? 'testng' : 'junit')
+    def messages = [:]   // gap key -> the failures seen for it (a pass adds none)
+    t.afterTest { desc, result ->
+        def names = namesOf(desc)
+        gaps.each { gap ->
+            if (desc.className == gap.clazz && names.any { n -> n == gap.method || n.startsWith(gap.method + '(') || n.startsWith(gap.method + '[') }) {
+                def seen = messages.computeIfAbsent(gap.key()) { [] }
+                if (result.resultType == TestResult.ResultType.FAILURE && result.exception != null) {
+                    seen << (result.exception.message ?: result.exception.toString())
+                } else if (result.resultType == TestResult.ResultType.SKIPPED) {
+                    seen << SKIPPED_MARK + (result.exception == null ? '' : ' ' + result.exception.message)
+                }
+            }
+        }
+    }
+    t.doLast {
+        def problems = []
+        gaps.each { gap ->
+            def seen = messages[gap.key()]
+            if (seen == null) {
+                problems << "${gap.key()}: ran no test — renamed or removed upstream, or the filter missed it"
+            } else if (seen.isEmpty()) {
+                problems << "${gap.key()}: now PASSES — fix acknowledged, remove the line"
+            } else if (seen.every { it.startsWith(SKIPPED_MARK) }) {
+                problems << "${gap.key()}: SKIPPED, not failed — ${seen*.substring(SKIPPED_MARK.length()).unique().join(' | ')}"
+            } else if (!seen.every { it.contains(gap.signature) }) {
+                // EVERY failure must be the recorded one: a data-provider
+                // row that starts failing another way is a regression, not
+                // the pin.
+                def strangers = seen.findAll { !it.contains(gap.signature) }
+                        .collect { it.readLines() ? it.readLines()[0] : '' }.unique()
+                problems << "${gap.key()}: fails differently than recorded (every failure should contain " +
+                        "`${gap.signature}`), got: ${strangers.take(3).join(' | ')}"
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new GradleException("known-gaps ledger is stale (${knownGapsFile.name}):\n  " + problems.join('\n  '))
+        }
+        logger.lifecycle("known-gaps ledger: ${gaps.size()} ${testNg ? 'TestNG' : 'JUnit'} " +
+                "entr${gaps.size() == 1 ? 'y' : 'ies'} still fail as recorded")
+    }
+}
+
+def perMethodTimeoutMs = 120_000
+def testNgSuites = layout.buildDirectory.dir('jdk-suite/testng')
+
+def testNgTask = { String name, String desc, boolean vm, boolean ledger ->
+    tasks.maybeCreate(name, Test).configure {
+        description = desc
+        group = 'verification'
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = sourceSets.test.runtimeClasspath
+        commonTest(it, vm)
+        inputs.file knownGapsFile
+        dependsOn tasks.named('writeTestNgSuites')
+        useTestNG {
+            // The filter lives in the suite file :writeTestNgSuites derives
+            // from known-gaps.txt — one file per kind.
+            suiteXmlFiles << new File(testNgSuites.get().asFile, ledger ? 'ledger.xml' : 'gate.xml')
+        }
+        if (ledger) {
+            // The ledger's tests are SUPPOSED to fail: the task's verdict
+            // is ledgerVerdict, not the pass/fail count. (The gates never
+            // set this.)
+            ignoreFailures = true
+            ledgerVerdict(it, true)
+        } else {
+            gateVerdict(it)
+        }
+    }
+}
+
+def jUnitTask = { String name, String desc, boolean vm, boolean ledger ->
+    tasks.maybeCreate(name, Test).configure {
+        description = desc
+        group = 'verification'
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = sourceSets.test.runtimeClasspath
+        commonTest(it, vm)
+        inputs.file knownGapsFile
+        useJUnitPlatform()
+        if (ledger) {
+            ignoreFailures = true   // see the note in testNgTask
+        }
+        filter {
+            gapsOf('junit').each { gap ->
+                if (ledger) {
+                    includeTestsMatching("${gap.clazz}.${gap.method}")
+                } else {
+                    excludeTestsMatching("${gap.clazz}.${gap.method}")
+                }
+            }
+            if (!ledger) {
+                // NamedGroupsTests is @run main: JdkMainSuiteTest runs it.
+                excludeTestsMatching('NamedGroupsTests')
+            }
+        }
+        ledger ? ledgerVerdict(it, false) : gateVerdict(it)
+    }
+}
+
+// One suite file per TestNG task, written by hand: the per-method
+// <methods> nodes and the per-test `time-out` are plain XML here, and the
+// files are task inputs.
+tasks.register('writeTestNgSuites') {
+    description = 'Writes the TestNG suite files (gate: all but the ledger; ledger: only the ledger).'
+    group = 'verification'
+    inputs.file knownGapsFile
+    outputs.dir testNgSuites
+    doLast {
+        def dir = testNgSuites.get().asFile
+        dir.mkdirs()
+        ['gate': false, 'ledger': true].each { kind, ledger ->
+            def methods = gapsOf('testng').collect { gap ->
+                ledger ? "      <include name=\"${gap.method}\"/>" : "      <exclude name=\"${gap.method}\"/>"
+            }.join('\n')
+            def xml = """<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<suite name="jdk-regex-${kind}" verbose="0">
+  <test name="${kind}" time-out="${perMethodTimeoutMs}">
+    <classes>
+      <class name="RegExTest">
+        <methods>
+${methods}
+        </methods>
+      </class>
+    </classes>
+  </test>
+</suite>
+"""
+            new File(dir, "${kind}.xml").text = xml
+        }
+    }
+}
+
+// ---- the gates: everything except the ledger; any failure or skip is a new finding ----
+testNgTask('testTestNg', 'Runs the vendored OpenJDK RegExTest against the jur facade (ASM backend), minus the known gaps.', false, false)
+testNgTask('testTestNgOnVm', 'Runs the vendored OpenJDK RegExTest against the jur facade (VM backend), minus the known gaps.', true, false)
+jUnitTask('test', 'Runs the vendored OpenJDK JUnit regex tests against the jur facade (ASM backend), minus the known gaps.', false, false)
+jUnitTask('testOnVm', 'Runs the vendored OpenJDK JUnit regex tests against the jur facade (VM backend), minus the known gaps.', true, false)
+
+// ---- the ledgers: only the known gaps; each must still fail as recorded ----
+testNgTask('knownGapLedgerTestNg', 'Proves every TestNG entry of known-gaps.txt still fails exactly as recorded.', false, true)
+jUnitTask('knownGapLedger', 'Proves every JUnit entry of known-gaps.txt still fails exactly as recorded.', false, true)
+
+tasks.named('check') {
+    dependsOn tasks.named('testTestNg'), tasks.named('testTestNgOnVm'),
+            tasks.named('testOnVm'), tasks.named('knownGapLedger'), tasks.named('knownGapLedgerTestNg')
+}

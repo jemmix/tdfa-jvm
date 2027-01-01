@@ -193,6 +193,15 @@ at compile time
   Fowler's testregex corpus, OpenJDK's `java.util.regex` regression corpus,
   and a layered oracle (re2j / reference Pike VM / VM / ASM) that pins any
   divergence to a single layer.
+- **The OpenJDK's own regex test classes, against the jur facade**
+  (`:tests:parity:jdk-suite`, first run 2027-01-01): of 841 test cases
+  **800 pass and 41 fail** — 11 engine bugs, 16 API gaps, 11 by-design
+  refusals, 1 JDK bug the test pins — and **266 of the regression corpus's
+  866 cases diverge** on this lane, 132 of them silently wrong
+  (nested character classes). Every failure is pinned in an exact ledger
+  (`known-gaps.txt`): the gates run everything else and refuse any skip,
+  and the ledger fails when a pin is fixed, regresses, or stops matching
+  ([triage](docs/jdk-suite-triage.md)).
 - API-compat, member by member — reflection checks against the LIVE JDK
   classes (jur facade, matcher and MatchResult snapshot) and the re2j
   oracle's own classes (re2j facade), beside the jur matcher family's

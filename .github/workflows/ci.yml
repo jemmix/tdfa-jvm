@@ -3,7 +3,7 @@ name: ci
 # Deliberately minimal and boring.
 # Floor policy: core+asm+facade+re2j ship Java 8 bytecode; pikesim/unicode
 # ship Java 25 (latest LTS). Jobs:
-#   check: a 5-leg matrix, all on the public-repo ARM pool (ubuntu-24.04-arm
+#   check: a 6-leg matrix, all on the public-repo ARM pool (ubuntu-24.04-arm
 #       — comparable core count to ubuntu-latest, faster single core, far
 #       shorter queue). The old single `check` job put ~95% of its ~11 min
 #       into four test tasks; the legs give each of them a whole runner:
@@ -23,6 +23,9 @@ name: ci
 #                     single vendored ExecTest class — intra-suite forking
 #                     cannot split one class across forks, so parallelism
 #                     comes from one runner per leg instead.
+#         parity-jdk-suite — the OpenJDK's own regex tests, compiled against
+#                     the jur facade (:tests:parity:jdk-suite:check: TestNG +
+#                     JUnit, ASM + VM, and the known-gaps ledger)
 #   jars-and-tests: THE floor proof — core+asm+facade+re2j compiled by a
 #       REAL JDK 8 javac (Gradle toolchain, -PrealJdk8), the rest by JDK 25;
 #       then the unit tests are compiled AND run on JDK 25 against the
@@ -57,8 +60,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # -x by NAME drops every task of that name in every project;
+          # the jdk-suite's framework-split tasks are named out here so
+          # the lint leg stays lint and their leg below owns them.
           - leg: lint
-            gradle: 'check -x test -x testOnVm'
+            gradle: 'check -x test -x testOnVm -x testTestNg -x testTestNgOnVm -x knownGapLedger -x knownGapLedgerTestNg'
           - leg: unit
             gradle: ':tests:unit:test :tests:parity:rebar:test -Ptdfa.testForks=3'
           - leg: parity-re2j
@@ -67,6 +73,10 @@ jobs:
             gradle: ':tests:parity:re2j-suite:test'
           - leg: parity-re2j-suite-vm
             gradle: ':tests:parity:re2j-suite:testOnVm'
+          # The OpenJDK's own regex tests against the jur facade, both
+          # backends, plus the known-gaps ledger (docs/jdk-suite-triage.md).
+          - leg: parity-jdk-suite
+            gradle: ':tests:parity:jdk-suite:check'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5

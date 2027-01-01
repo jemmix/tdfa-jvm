@@ -1,0 +1,83 @@
+# Known gaps of the jur facade, as seen by the JDK's own regex tests.
+#
+# The LEDGER of what :tests:parity:jdk-suite does not pass, and why. Every
+# line is a divergence from java.util.regex that the suite currently hits —
+# nothing else may fail: the gating tasks exclude exactly these methods and
+# must be green, and the ledger tasks run ONLY these methods and fail unless
+# each one still fails the way it is recorded here. A line that stops
+# failing (fixed), fails for another reason (regressed behind the pin), or
+# runs no test at all (renamed, or the filter missed it) breaks the ledger:
+# re-triage, then fix the engine or move the line — never delete a line to
+# get green.
+#
+#   Class#method | category | failure signature | note
+#
+# category          one of engine-bug, api-gap, by-design, jdk-bug
+# failure signature a substring of the recorded failure message
+#
+# The triage with reproducers and counts: docs/jdk-suite-triage.md.
+# RegExTest itself stops at a method's first assertion, so one line can
+# stand for several divergences of the same family.
+
+# ---- engine bugs: the answer is wrong, or invalid syntax is accepted ----
+# G1 nested character classes and class-group operands in && (132 of 866 corpus cases)
+RegExTest#processTestCases | engine-bug | Pattern = [^a-d[0-9][m-p]] | G1
+RegExTest#processBMPTestCases | engine-bug | Pattern = [あぃい[ぅうぇ]] | G1
+RegExTest#processSupplementaryTestCases | engine-bug | ---------------------------------------- | G1
+RegExTest#charClassTest | engine-bug | expected [true] but found [false] | G1
+# G2 find() after a failed find() can succeed again
+RegExTest#findFromTest | engine-bug | expected [false] but found [true] | G2
+# G3 CANON_EQ over a class holding composed chars throws
+RegExTest#ceTest | engine-bug | toIndex = 8 | G3
+# G4 \X truncates a ZWJ sequence that carries emoji modifiers
+RegExTest#grapheme | engine-bug | Failed pattern \X | G4
+# G5 \0007 (octal escape followed by a digit)
+RegExTest#octalTest | engine-bug | expected [true] but found [false] | G5
+# G6 lenient parser: JDK-invalid syntax compiles
+RegExTest#badIntersectionSyntax | engine-bug | Expected PatternSyntaxException to be thrown, but nothing was thrown | G6
+RegExTest#illegalRepetitionRange | engine-bug | Expected PatternSyntaxException to be thrown, but nothing was thrown | G6
+# G7 + G8 (?iu): escaped literals do not fold; a single-member class misses titlecase
+CaseFoldingTest#testUnicodeCaseInsensitiveMatch | engine-bug | expected: <5884> but was: <0> | G7 G8
+
+# ---- API gaps: the surface the tests bind to is missing or shaped differently ----
+# A1 \p{...} names: POSIX family, Is/In prefixes, javaXxx classes rejected
+RegExTest#caseInsensitivePMatch | api-gap | unknown character class name: Lower | A1
+RegExTest#expoBacktracking | api-gap | unknown character class name: XDigit | A1
+RegExTest#groupCurlyNotFoundSuppTest | api-gap | unknown character class name: IsControl | A1
+RegExTest#javaCharClassTest | api-gap | unknown character class name: javaLowerCase | A1
+RegExTest#nonBmpClassComplementTest | api-gap | unknown character class name: InMathematicalAlphanumericSymbols | A1
+RegExTest#unicodeClassesTest | api-gap | unknown character class name: Lower | A1
+RegExTest#unicodePropertiesTest | api-gap | unknown character class name: IsLu | A1
+# A2 the (?c) flag (JDK 26 canonical classes)
+RegExTest#embeddedFlags | api-gap | invalid or unsupported Perl syntax | A2
+# A3 PatternSyntaxException messages: text and caret layout
+RegExTest#errorMessageCaretIndentation | api-gap | expected [true] but found [false] | A3
+RegExTest#invalidGroupName | api-gap | expected [true] but found [false] | A3
+RegExTest#unescapedBackslash | api-gap | expected [true] but found [false] | A3
+# A4 appendReplacement with an unknown group name in the replacement
+RegExTest#stringBufferCheckAppendException | api-gap | Expected IllegalArgumentException to be thrown, but nothing was thrown | A4
+RegExTest#stringBuilderCheckIllegalArgumentException | api-gap | Expected IllegalArgumentException to be thrown, but nothing was thrown | A4
+# A5 a snapshot taken after a failed find() answers instead of throwing
+RegExTest#toMatchResultTest2 | api-gap | Expected IllegalStateException to be thrown, but nothing was thrown | A5
+# A6 Matcher.namedGroups() / MatchResult.namedGroups() (JDK 20)
+JdkMainSuiteTest#namedGroupsTests | api-gap | namedGroups() | A6
+# A7 facade extension flags occupy bits the JDK rejects (by design; recorded)
+RegExTest#invalidFlags | api-gap | Expected IllegalArgumentException to be thrown, but nothing was thrown | A7
+
+# ---- by design: refused loudly, never degraded (a TDFA has no backstack) ----
+RegExTest#backRefTest | by-design | backreferences are not supported | backreference
+RegExTest#caseFoldingTest | by-design | backreferences are not supported | backreference
+RegExTest#ciBackRefTest | by-design | backreferences are not supported | backreference
+RegExTest#iOOBForCIBackrefs | by-design | backreferences are not supported | backreference
+RegExTest#namedGroupCaptureTest | by-design | backreferences are not supported | backreference
+RegExTest#boundsTest | by-design | lookbehind not supported | lookaround
+RegExTest#lookbehindTest | by-design | lookbehind not supported | lookaround
+RegExTest#splitTest | by-design | lookahead not supported | lookaround
+ImmutableMatchResultTest#testGroupsOutsideMatch | by-design | lookbehind not supported | lookaround
+RegExTest#groupCaptureTest | by-design | UnsupportedPatternException was thrown | atomic group, refused shape
+RegExTest#graphemeSanity | by-design | a quantified \X is followed | quantified \X
+
+# ---- the JDK's bug, not ours: the test pins stock behavior ----
+# JDK-8394894 (docs/jdk-grapheme-bugs.md): the test asserts that a code point
+# cut by the region end is consumed. The patched oracle agrees with the engine.
+RegExTest#surrogatePairOverlapRegion | jdk-bug | expected to match pattern ".+" | JDK-8394894

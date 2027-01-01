@@ -14,5 +14,6 @@ include ':core', ':asm', ':re2j',
         ':tests:parity:re2j',
         ':tests:parity:re2j-suite',
         ':tests:parity:rebar',
+        ':tests:parity:jdk-suite',
         ':benchmarks:micro',
         ':testlib:rebar', ':testlib:parity'

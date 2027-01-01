@@ -1,0 +1,321 @@
+# The JDK's own regex tests against the jur facade — the first triage
+
+Status: **wired, 2027-01-01**. OpenJDK's `java.util.regex` test classes,
+compiled against the jur facade (`io.github.jemmix.tdfa.Pattern` /
+`PatternMatcher`) and run by `:tests:parity:jdk-suite`. This is the first
+time the suite has run against the engine; this page is the triage of what
+it found.
+
+> **Read the counts first.** Of 841 test cases, **800 pass and 41 fail**.
+> The 41 fall under **39 ledger entries**: **11 engine bugs** (a wrong
+> answer, or invalid syntax accepted), **16 API gaps**, **11 by-design
+> refusals**, **1 JDK bug** the test pins. Every one is listed below with a
+> reproducer. Separately, a non-fail-fast sweep of the three corpus files
+> counts **266 of its 866 cases divergent** (132 wrong answers, 134
+> rejections) on this lane. Until today none of this was measured.
+
+## What runs
+
+`vendor/archives/openjdk-regex-eb7d9a9b6149e539ca2d954552ce1ea2cb9e6923.tar.gz`
+— `openjdk/jdk` at `eb7d9a9b61`: `test/jdk/java/util/regex` plus the two
+test-lib files the tests import (`jdk.test.lib.RandomFactory`,
+`UCDFiles`) and the four UCD data files they read
+(`GraphemeBreakTest.txt`, `GraphemeBreakProperty.txt`, `CaseFolding.txt`,
+`emoji-data.txt`). `:prepareVendor` copies the sources and applies
+`vendor/patches/openjdk-regex/`:
+
+- `01-facade-types.patch` — the mechanical retarget. `java.util.regex.
+  Pattern` → the facade `Pattern`, `Matcher` → `PatternMatcher`,
+  `PatternSyntaxException` → the core parser's.
+  `java.util.regex.MatchResult` stays: the facade's snapshot implements
+  that very interface.
+- `02-surface-gaps.patch` — the edits the suite does not compile or finish
+  without. Each is tagged `[tdfa]` in the source and is itself a finding
+  (see [the compile-time gaps](#the-compile-time-gaps)): five `null` casts
+  (A9), one generic type (A10), two `usePattern` casts (A11), one dropped
+  Scanner block (D4), two strided code-point sweeps (H1).
+
+The directory is `regex` upstream; the archive used to carry it as
+`Regex/`, a macOS case-fold of the original packaging that would have
+broken `refresh` on a case-sensitive machine. Content is byte-identical.
+
+| Class | Framework | Runs |
+|---|---|---|
+| `RegExTest` | TestNG | yes — 125 methods + the 681-row `grapheme` data provider |
+| `ImmutableMatchResultTest`, `CaseFoldingTest`, `SplitWithDelimitersTest` | JUnit | yes |
+| `NamedGroupsTests` | `@run main` | yes, through `JdkMainSuiteTest` |
+| `POSIX_ASCII`, `POSIX_Unicode` | — | compile only — constant tables nothing in the suite references |
+| `PatternStreamTest` | TestNG | **not run**: needs the `java.util.stream` bootlib test framework (~5 000 lines) on the boot class path |
+| `NegativeArraySize` | TestNG | **not run**: 5 GB heap, asserts an `OutOfMemoryError` from the JDK's compiler |
+| `whitebox/GraphemeTest` | TestNG | **not run**: tests `jdk.internal.util.regex.Grapheme`, the JDK's own class |
+
+Not reachable by any standalone facade: `java.util.Scanner.hasNext(Pattern)`
+and friends bind `java.util.regex.Pattern` by type.
+
+## How it gates
+
+Two kinds of task, one ledger — `tests/parity/jdk-suite/known-gaps.txt`.
+
+- **Gates** (`testTestNg`, `testTestNgOnVm`, `test`, `testOnVm`) run
+  everything except the ledger, on both backends. Any failure is a new
+  finding. **Any skipped test fails the gate too**: a TestNG data provider
+  that throws skips its method without failing it, which is a green run
+  over a test that never executed (the first run here skipped `grapheme`
+  this way, behind an empty UCD directory).
+- **Ledgers** (`knownGapLedgerTestNg`, `knownGapLedger`) run *only* the
+  ledger and fail unless every entry still fails with its recorded
+  signature — *every* failure of a pinned method, so a second
+  data-provider row failing a new way is caught too. A line that now
+  passes, fails for another reason, or ran no test at all breaks the
+  build — a pin can neither go stale nor hide a regression. Verified by
+  breaking it each way: dropping a line turns its gate red; a passing,
+  misspelled or re-signed entry is rejected.
+
+Six of the 39 entries are whole methods that stop at their first assertion
+(`process*TestCases`), so a ledger line can stand for many divergences —
+hence the corpus sweep below.
+
+Reproducibility: `RegExTest` is `@key randomness`. The seed is a task
+input, `20260101` by default (`-PjdkSuite.seed=` replays a run). Five
+seeds (1, −1, 987654321, 20251231, 424242) give the identical 36 failures
+with identical signatures. Each method has a 120 s time-out.
+
+## G — engine bugs
+
+Wrong answers, or invalid syntax accepted. All reproduce on both backends.
+
+### G1 — nested character classes and class-group operands in `&&`
+
+`parseClass` stops at the first `]`; a nested `[...]` is read as the three
+characters `[`, `…`, and the class is closed early. **132 of the corpus's
+866 cases give a wrong answer** — every wrong answer in the corpus.
+
+```
+[a[b]]        on "b"     jdk true   tdfa false
+[^a[bc]]      on "d"     jdk true   tdfa false
+[\w&&[^a]]    on "b"     jdk true   tdfa false
+[あ-い&&ぅ-ぇ]  on "あ"    jdk false  tdfa true     (disjoint operands!)
+```
+
+Silent: nothing is rejected, the answer is just wrong. The re2j lane
+shares the parser and reads these the same way — re2j has no nested
+classes — which is why `JdkRegressionCorpusTest` reports these lines as
+"jur-only syntax, informational" and stays green: it gates the **re2j
+reading**, re2j agreeing with tdfa. On the jur facade that framing does
+not hold; these are 132 divergences from `java.util.regex`.
+
+Ledger: `processTestCases`, `processBMPTestCases`,
+`processSupplementaryTestCases`, `charClassTest`.
+
+### G2 — `find()` after a failed `find()` can succeed again
+
+```
+Pattern.compile("\\$0").matcher("This is 40 $0 message.")
+jdk:  find() true, find() false, find() false
+tdfa: find() true, find() false, find() TRUE
+```
+
+Ledger: `findFromTest` (JDK-4945394).
+
+### G3 — `CANON_EQ` over a class holding composed characters throws
+
+`Pattern.compile("test[abc\u00e5def\u00e0]", CANON_EQ).matcher("test\u00e5").find()`
+→ `IndexOutOfBoundsException: toIndex = 8` (jdk: true). Ledger: `ceTest`.
+
+### G4 — `\X` truncates a ZWJ sequence that carries emoji modifiers
+
+```
+\Input  👨\u200d🏾\u200d👩🏾\u200d👦A      (U+1F468 200D 1F3FE 200D 1F469 1F3FE 200D 1F466 0041)
+\X     jdk: 👨‍🏾‍👩🏾‍👦   tdfa: 👨‍🏾‍
+```
+
+One row of `GraphemeBreakTest.txt` (the family with skin-tone modifiers);
+the other 680 rows agree. Ledger: `grapheme`.
+
+### G5 — octal escape followed by a digit
+
+`\0007` on `"\u0007"`: jdk true, tdfa false. (`\007`, `\07`, `\040` agree.)
+Ledger: `octalTest`.
+
+### G6 — the lenient parser: what the JDK rejects compiles
+
+```
+[˜\H +F&&]   jdk: PatternSyntaxException (Bad intersection)   tdfa: compiles, matches "x"
+.{}  .{x}  .{.}  .{,}  .{-1}   jdk: PatternSyntaxException (Illegal repetition)   tdfa: literal braces
+a{^InGreek}  corpus expects `error`                             tdfa: compiles, no match
+```
+
+Related, same family: `[[:alpha:]]` is read as a POSIX class (matches `b`);
+the JDK has no POSIX bracket expressions and reads the characters. Ledger:
+`badIntersectionSyntax`, `illegalRepetitionRange`.
+
+### G7 — under `(?i)`, an escaped literal does not fold
+
+```
+(?i)\u0041    on "a"    jdk true   tdfa false
+(?i)\x41      on "a"    jdk true   tdfa false
+(?i)A         on "a"    both true
+(?i)[\u0041]  on "a"    both true     (the class path folds)
+```
+
+A `\uXXXX` or `\xHH` escape takes a path that yields a plain literal atom,
+not the folded one a raw character gets. `CaseFoldingTest` writes every
+code point as an escape, so **5 880 of its 5 884 errors are this one gap**
+(3 024 distinct pairs, in its slice form). Checked pair by pair: with the
+raw character in place of the escape, the engine folds all 3 024 correctly
+— `ß`/`ẞ`, `ς`/`σ`, `Ω`/`U+2126`, `İ`/`i` included. The full CaseFolding
+reading of `(?iu)` (JDK-8360459) is therefore **already right** for raw
+literals; an earlier draft of this page called it missing, from a probe
+that had used the escaped spelling.
+
+### G8 — a single-member class misses the titlecase partner under `(?iu)`
+
+```
+(?iu)[ǆ]     on "ǅ" (U+01C5)   jdk true   tdfa false
+(?iu)ǆ       on "ǅ"            both true
+(?iu)[ǆ-ǆ]   on "ǅ"            both true
+```
+
+Same for `[ǈ]` `[ǌ]` `[ǲ]` → U+01C8, U+01CB, U+01F2: the four digraph
+triples whose titlecase member the single-member class does not reach. The
+other 4 errors of `CaseFoldingTest`. Ledger: `CaseFoldingTest` (G7 + G8).
+
+## A — API gaps
+
+The surface the tests bind to is missing or shaped differently.
+
+### A1 — `\p{…}` names
+
+`JdkUnicodeDataProvider.tableFor` resolves general categories, scripts,
+`Any`, `Alpha` and `Join_Control`. Missing:
+
+- the POSIX family — `\p{Lower}`, `Upper`, `ASCII`, `Alnum`, `Alpha`,
+  `Digit`, `Punct`, `Graph`, `Blank`, `Print`, `Cntrl`, `XDigit`, `Space`;
+- the `Is`/`In` prefixes over categories, scripts and binary properties —
+  `\p{IsLu}`, `\p{InGreek}`, `\p{IsAlphabetic}`, `\P{IsControl}`;
+- the block and category aliases `\p{InDeseret}`, `\p{InHIGH_SURROGATES}`,
+  `\p{L1}`, `\p{LC}`;
+- the `javaXxx` classes — `\p{javaLowerCase}` … (JDK 21+).
+
+Each rejects with "unknown character class name". In the corpus sweep this
+is **82 rejections**. Ledger: `caseInsensitivePMatch`, `expoBacktracking`,
+`groupCurlyNotFoundSuppTest`, `javaCharClassTest`,
+`nonBmpClassComplementTest`, `unicodeClassesTest`, `unicodePropertiesTest`.
+
+### A2 — the `(?c)` flag
+
+JDK 26's canonical-classes flag; rejected as "invalid or unsupported Perl
+syntax". Ledger: `embeddedFlags`.
+
+### A3 — `PatternSyntaxException` messages
+
+Ours: `error parsing regexp: Parse error at index 2: unexpected end of
+input (in "\\"): `\``. The JDK's: a description, `near index N`, the
+pattern, a caret line. Tests assert on the text (`"Unescaped trailing
+backslash"`, `"capturing group name does not start with a Latin letter"`)
+and on the caret's tab compensation. Ledger: `errorMessageCaretIndentation`,
+`invalidGroupName`, `unescapedBackslash`.
+
+### A4 — `appendReplacement` with an unknown group name
+
+`m.appendReplacement(sb, "xyz$g")` on `(abc)`: the JDK throws
+`IllegalArgumentException` ("No group with name g") and appends nothing;
+ours appends and throws nothing. Ledger:
+`stringBufferCheckAppendException`, `stringBuilderCheckIllegalArgumentException`.
+
+### A5 — a snapshot taken after a failed `find()`
+
+`matcher.toMatchResult().start()` after `find()` returned false: the JDK
+throws `IllegalStateException`; ours returns −1. Ledger: `toMatchResultTest2`.
+
+### A6 — `namedGroups()` on the matcher and the result
+
+`Matcher.namedGroups()` / `MatchResult.namedGroups()` (JDK 20) do not
+exist; the default on `java.util.regex.MatchResult` throws
+`UnsupportedOperationException`. `Pattern.namedGroups()` does exist.
+Ledger: `JdkMainSuiteTest#namedGroupsTests` — `NamedGroupsTests` is a
+`main` that stops at its first failure, so the tests after it in that
+program have not run yet.
+
+### A7 — flag bits 0x200–0x1000 are accepted
+
+The JDK rejects every unknown flag bit; ours are the facade's extension
+flags (`LONGEST_MATCH`, `FIND_ONLY`, `DISABLE_UNICODE_GROUPS`,
+`MULTI_VALUED_TAGS`). By design — recorded because a drop-in user relying
+on the `IllegalArgumentException` loses that guard. Ledger: `invalidFlags`.
+
+### The compile-time gaps
+
+Found before anything ran: the suite did not compile against the facade.
+
+- **A8 — the exception type.** `PatternSyntaxException` is
+  `io.github.jemmix.tdfa.core.parser.PatternSyntaxException`, not the
+  JDK's: a `catch (java.util.regex.PatternSyntaxException)` around facade
+  code does not catch. Retargeted in `01`.
+- **A9 — overload ambiguity on `null`.** `Pattern.matches(regex, null)`,
+  `matcher(null)`, `reset(null)`, `appendReplacement(sb, null)` are
+  ambiguous between the `CharSequence`/`String` and the `byte[]`/`Function`
+  twins. The JDK's are not. Worked around with casts in `02`.
+- **A10 — `asMatchPredicate()` answers `Predicate<CharSequence>`.** The
+  JDK's is `Predicate<String>`. Widened in `02`.
+- **A11 — `usePattern` takes the core type.** `PatternMatcher.usePattern
+  (TDFAPattern)`: the facade's own `Pattern` is not accepted without a
+  cast. Cast in `02`.
+- **A12 — `\Q…\E` inside a class is rejected.** `[ab\Qdef\E]` → "invalid
+  escape sequence: \Q" (the JDK: the quoted characters). 5 corpus lines.
+
+## D — by design
+
+Refused loudly, never degraded. A TDFA keeps no backstack and cannot
+decide these; the RE2 lineage refuses the same shapes. Listed so the count
+is complete, not as work: backreferences (17 corpus lines, 5 ledger
+entries), lookaround (30 corpus lines, 3 entries + 1 JUnit), an atomic
+group after a variable-length construct (`groupCaptureTest`), a quantified
+`\X` with a tail (`graphemeSanity`) — see
+[the 2026-11-25 triage](fuzz-jur-2026-11-25.md).
+
+## J — the JDK's bug, not ours
+
+`surrogatePairOverlapRegion` asserts that `.+` over `region(0, 1)` of a
+surrogate pair matches the cut high surrogate — the stock behavior recorded
+as [JDK-8394894](jdk-grapheme-bugs.md), which the patched oracle fixes and
+the engine never had. The test will fail on a JDK that fixes the bug.
+
+## H — harness findings
+
+### H1 — compile throughput
+
+Two tests sweep every code point, compiling 2 × 1 114 111 and 4 × 1 114 112
+patterns. Measured: **0.354 ms per compile-and-match against the JDK's
+0.0028 ms — 127×**; the sweeps took over 30 minutes and ~1.9 GB of churned
+classes. `02` strides both by 257 (every 257th code point; ~17 000
+compiles, ~7 s). The cost is the one-minted-class-per-pattern design, not a
+bug — but it is the reason the strides exist, and a user compiling many
+short patterns pays it.
+
+### H2 — the corpus, without fail-fast
+
+`process*TestCases` stop at the first mismatch. A scratch run that collects
+instead: **266 of the corpus's 866 cases diverge** on this lane — 31%.
+
+| | count | cause |
+|---|---|---|
+| wrong answer | 132 | G1 — all of them |
+| rejected | 82 | A1 — `\p{…}` names (`In`/`Is` prefixes, `L1`, `LC`, `ASCII`) |
+| rejected | 17 | backreference |
+| rejected | 16 | lookahead |
+| rejected | 14 | lookbehind |
+| rejected | 5 | A12 — `\Q…\E` inside a class |
+
+## Suggested order
+
+1. **G1** — 132 silent wrong answers from one parser gap; the largest by
+   far, and shared with the re2j lane (fix there and the re2j reading needs
+   its own guard).
+2. **G7** (one atom kind) and **G8** (one class fold) — `(?i)` correctness,
+   5 884 errors between them.
+3. **G2, G3** — state and bounds bugs with one-line reproducers.
+4. **A1** — a table of names onto predicates the provider already has.
+5. **G6, A3, A4, A5** — error-surface parity.
+6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a
+   caller's `catch`.

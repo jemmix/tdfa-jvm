@@ -14,6 +14,15 @@ was verified (every cell was probed on a live JDK 26 before
 implementation — the vendored `Pattern.java`/`Matcher.java` sources
 pinned the mechanics), and the consciously excluded tail.
 
+> **Not the whole accounting, as of 2027-01-01.** This page records what
+> was probed by hand. The OpenJDK's own regex test classes, run against
+> the facade by `:tests:parity:jdk-suite`, found 16 API gaps none of the
+> batteries here reach — `\p{…}` names (the POSIX family, `Is`/`In`
+> prefixes, `javaXxx`), `Matcher.namedGroups()`, the exception *type* a
+> caller catches, `usePattern`'s parameter type, `appendReplacement` with
+> an unknown group name — beside 11 engine bugs. The list with
+> reproducers: [jdk-suite-triage.md](jdk-suite-triage.md).
+
 ## The matcher family (methods/signatures)
 
 On the shared machinery matcher (`core.engine.Matcher`, both facades'
