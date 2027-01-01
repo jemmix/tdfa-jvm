@@ -410,10 +410,27 @@ public final class Parser {
             if (ce.negated) {
                 return e;
             }
+            if (!ce.isUnion()) {
+                // An intersection: a member pulled out of it would widen the
+                // class. The nested operands normalize on their own below.
+                return e;
+            }
             List<Ast> alts = null;
             List<Ast.ClassExpr.Item> kept = null;
             for (int idx = 0; idx < ce.items.size(); idx++) {
                 Ast.ClassExpr.Item item = ce.items.get(idx);
+                if (item instanceof Ast.ClassExpr.Nested) {
+                    // Normalize inside a nested operand in place.
+                    Ast.ClassExpr.Nested n = (Ast.ClassExpr.Nested) item;
+                    Ast inner = rewriteCanonEq(n.expr);
+                    if (inner != n.expr) {
+                        if (kept == null) {
+                            kept = new ArrayList<>(ce.items);
+                        }
+                        kept.set(idx, new Ast.ClassExpr.Nested((Ast.ClassExpr) inner));
+                    }
+                    continue;
+                }
                 if (!(item instanceof Ast.ClassExpr.Member)) {
                     continue;
                 }
@@ -441,7 +458,7 @@ public final class Parser {
                 if (x != null) {
                     if (alts == null) {
                         alts = new ArrayList<>(2);
-                        kept = new ArrayList<>(ce.items);
+                        kept = kept == null ? new ArrayList<>(ce.items) : kept;
                     }
                     alts.add(x);
                     kept.subList(idx, j).clear();
@@ -449,7 +466,7 @@ public final class Parser {
                 }
             }
             if (alts == null) {
-                return e;
+                return kept == null ? e : new Ast.ClassExpr(kept, false, ce.ci, ce.uni);
             }
             if (!kept.isEmpty()) {
                 alts.add(new Ast.ClassExpr(kept, false, ce.ci, ce.uni));
@@ -1150,7 +1167,7 @@ public final class Parser {
      *  SHORTHAND_FOLD-gated class fold). The scan-fact flips (the caret,
      *  written ranges, members, shorthand twins) stay here — they are
      *  source-shape facts, read where the source is. */
-    private Ast parseClass() {
+    private Ast.ClassExpr parseClass() {
         skipComments();
         boolean negated = false;
         if (peek() == '^') {
@@ -1161,6 +1178,10 @@ public final class Parser {
             hasSupplementaryStarts = true;
         }
         List<Ast.ClassExpr.Item> items = new ArrayList<>();
+        // The && operands after the first, each the union read between two
+        // `&&` (or before the first / after the last — java lets them be
+        // empty). Null until the class has one.
+        List<List<Ast.ClassExpr.Item>> intersect = null;
         // POSIX/RE2: a `]` as the FIRST char in the class (after an optional `^`)
         // is a literal class member, not the terminator. So `[]]` matches a single `]`,
         // `[]a]` matches `]` or `a`, etc.
@@ -1169,14 +1190,33 @@ public final class Parser {
             memberFlip(']');
             pos++;
         }
+        // The JDK class grammar nests: a `[` inside a class opens a class
+        // (never a literal — `\[` spells the character), and `&&`
+        // intersects what precedes it with what follows. POSIX bracket
+        // expressions `[:name:]` belong to the other alphabets only.
+        boolean jdkGrammar = options.escapes() == EscapeAlphabet.JDK;
         while (true) {
             skipComments();
             if (pos >= src.length() || peek() == ']') {
                 break;
             }
             // Check for POSIX class [:name:] — a grammar table, materialized.
-            if (peek() == '[' && peekAhead() == ':') {
+            if (!jdkGrammar && peek() == '[' && peekAhead() == ':') {
                 items.add(new Ast.ClassExpr.Table(parsePosixClass(), false));
+                continue;
+            }
+            if (jdkGrammar && peek() == '[') {
+                pos++; // consume the inner '['
+                items.add(new Ast.ClassExpr.Nested(parseClass()));
+                continue;
+            }
+            if (jdkGrammar && peek() == '&' && peekAhead() == '&') {
+                pos += 2;
+                if (intersect == null) {
+                    intersect = new ArrayList<>(2);
+                }
+                intersect.add(items);
+                items = new ArrayList<>();
                 continue;
             }
             // Check for shorthand escapes (\s \S \d \D \w \W) and the JDK
@@ -1251,7 +1291,12 @@ public final class Parser {
             items.add(new Ast.ClassExpr.Member(lo, hi, dashed));
         }
         expect(']');
-        return new Ast.ClassExpr(items, negated, caseInsensitive, unicodeCase || unicodeShorthand);
+        if (intersect != null && items.isEmpty() && intersect.stream().allMatch(List::isEmpty)) {
+            // `[&&]`: nothing on either side (java's "Bad class syntax").
+            throw fail(this, "bad class syntax: '&&' with no class content");
+        }
+        return new Ast.ClassExpr(items, negated, caseInsensitive, unicodeCase || unicodeShorthand,
+            intersect == null ? null : intersect.subList(0, intersect.size()));
     }
 
     /** The JDK escape alphabet's in-class tables ({@code \v/\V} the

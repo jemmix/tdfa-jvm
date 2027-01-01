@@ -286,8 +286,12 @@ final class ForkCompositionGuard {
             return new long[]{c, c};
         }
         if (e instanceof Ast.ClassExpr && !((Ast.ClassExpr) e).negated) {
+            Ast.ClassExpr ce = (Ast.ClassExpr) e;
+            if (!ce.isUnion()) {
+                return null; // an intersection is no list of positive ranges
+            }
             List<Long> out = new ArrayList<>();
-            for (Ast.ClassExpr.Item item : ((Ast.ClassExpr) e).items) {
+            for (Ast.ClassExpr.Item item : ce.items) {
                 if (item instanceof Ast.ClassExpr.Member) {
                     Ast.ClassExpr.Member m = (Ast.ClassExpr.Member) item;
                     out.add((long) m.lo);
@@ -298,7 +302,7 @@ final class ForkCompositionGuard {
                         out.add((long) r);
                     }
                 } else {
-                    return null;
+                    return null; // a shorthand twin, a nested class, …
                 }
             }
             long[] arr = new long[out.size()];

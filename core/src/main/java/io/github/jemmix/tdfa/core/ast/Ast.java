@@ -225,12 +225,27 @@ public abstract class Ast {
         /** The full-universe selection captured at the closing bracket (the
          *  class fold's universe). */
         public final boolean uni;
+        /** The {@code &&} operands after the first, each a union of items in
+         *  source order — null when the class has no {@code &&}. The class
+         *  is the INTERSECTION of its {@link #items} union with every one
+         *  of them, before the caret. */
+        public final List<List<Item>> intersect;
 
         public ClassExpr(List<Item> items, boolean negated, boolean ci, boolean uni) {
+            this(items, negated, ci, uni, null);
+        }
+
+        public ClassExpr(List<Item> items, boolean negated, boolean ci, boolean uni, List<List<Item>> intersect) {
             this.items = items;
             this.negated = negated;
             this.ci = ci;
             this.uni = uni;
+            this.intersect = intersect;
+        }
+
+        /** Whether the class is a plain union: no {@code &&} operand. */
+        public boolean isUnion() {
+            return intersect == null;
         }
 
         @Override
@@ -277,6 +292,18 @@ public abstract class Ast {
             public Table(int[] ranges, boolean shorthand) {
                 this.ranges = ranges;
                 this.shorthand = shorthand;
+            }
+        }
+
+        /** A nested class operand ({@code [a[b-c]]}, {@code [\w&&[^a]]}):
+         *  the inner class whole, its own caret and scoped state inside. It
+         *  joins the enclosing union — or, behind an {@code &&}, the
+         *  intersection. */
+        public static final class Nested extends Item {
+            public final ClassExpr expr;
+
+            public Nested(ClassExpr expr) {
+                this.expr = expr;
             }
         }
 
