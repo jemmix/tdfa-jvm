@@ -1,0 +1,1309 @@
+diff -ruN a/CaseFoldingTest.java b/CaseFoldingTest.java
+--- CaseFoldingTest.java	2027-01-01 13:20:15
++++ CaseFoldingTest.java	2027-01-01 13:20:22
+@@ -32,7 +32,7 @@
+ import java.nio.file.Files;
+ import java.util.ArrayList;
+ import java.util.Set;
+-import java.util.regex.Pattern;
++import io.github.jemmix.tdfa.Pattern;
+ import java.util.stream.Collectors;
+ 
+ import org.junit.jupiter.api.Test;
+diff -ruN a/ImmutableMatchResultTest.java b/ImmutableMatchResultTest.java
+--- ImmutableMatchResultTest.java	2027-01-01 13:20:15
++++ ImmutableMatchResultTest.java	2027-01-01 13:20:27
+@@ -32,8 +32,8 @@
+ import java.util.List;
+ import java.util.Random;
+ import java.util.regex.MatchResult;
+-import java.util.regex.Matcher;
+-import java.util.regex.Pattern;
++import io.github.jemmix.tdfa.core.compile.PatternMatcher;
++import io.github.jemmix.tdfa.Pattern;
+ 
+ import static org.junit.jupiter.api.Assertions.assertEquals;
+ import static org.junit.jupiter.api.Assertions.assertTrue;
+@@ -76,7 +76,7 @@
+     }
+ 
+     private static void test(CharSequence cs) {
+-        Matcher m = Pattern.compile("(" + group1 + ")-*(" + group2 + ")").matcher(cs);
++        PatternMatcher m = Pattern.compile("(" + group1 + ")-*(" + group2 + ")").matcher(cs);
+         assertTrue(m.find());
+ 
+         assertEquals(prefixLen, m.start());
+@@ -113,7 +113,7 @@
+     }
+ 
+     private static void testResultsStream(CharSequence cs) {
+-        Matcher m = Pattern.compile(groupResults).matcher(cs);
++        PatternMatcher m = Pattern.compile(groupResults).matcher(cs);
+         List<MatchResult> results = m.results().toList();
+         assertEquals(2, results.size());
+ 
+@@ -196,7 +196,7 @@
+     @MethodSource
+     void testGroupsOutsideMatch(String pattern, String text) {
+         char[] data = text.toCharArray();
+-        Matcher m = Pattern.compile(pattern)
++        PatternMatcher m = Pattern.compile(pattern)
+                 .matcher(CharBuffer.wrap(data));
+ 
+         assertEquals(2, m.groupCount());
+diff -ruN a/NamedGroupsTests.java b/NamedGroupsTests.java
+--- NamedGroupsTests.java	2027-01-01 13:20:15
++++ NamedGroupsTests.java	2027-01-01 13:20:22
+@@ -29,8 +29,8 @@
+ 
+ import java.util.Map;
+ import java.util.regex.MatchResult;
+-import java.util.regex.Matcher;
+-import java.util.regex.Pattern;
++import io.github.jemmix.tdfa.core.compile.PatternMatcher;
++import io.github.jemmix.tdfa.Pattern;
+ 
+ public class NamedGroupsTests {
+ 
+@@ -115,7 +115,7 @@
+     }
+ 
+     private static void testMatchResultStartEndGroupBeforeMatchOp() {
+-        Matcher m = Pattern.compile("(?<some>.+?)(?<rest>.*)").matcher("abc");
++        PatternMatcher m = Pattern.compile("(?<some>.+?)(?<rest>.*)").matcher("abc");
+         try {
+             m.start("anyName");
+         } catch (IllegalStateException e) {  // swallowing intended
+@@ -231,7 +231,7 @@
+     }
+ 
+     private static void testMatchResultHasMatchNoMatch() {
+-        Matcher m = Pattern.compile(".+").matcher("");
++        PatternMatcher m = Pattern.compile(".+").matcher("");
+         m.find();
+         if (m.toMatchResult().hasMatch()) {
+             throw new RuntimeException();
+@@ -239,7 +239,7 @@
+     }
+ 
+     private static void testMatchResultHasMatchWithMatch() {
+-        Matcher m = Pattern.compile(".+").matcher("abc");
++        PatternMatcher m = Pattern.compile(".+").matcher("abc");
+         m.find();
+         if (!m.toMatchResult().hasMatch()) {
+             throw new RuntimeException();
+@@ -252,7 +252,7 @@
+     }
+ 
+     private static void testMatcherHasMatchNoMatch() {
+-        Matcher m = Pattern.compile(".+").matcher("");
++        PatternMatcher m = Pattern.compile(".+").matcher("");
+         m.find();
+         if (m.hasMatch()) {
+             throw new RuntimeException();
+@@ -260,7 +260,7 @@
+     }
+ 
+     private static void testMatcherHasMatchWithMatch() {
+-        Matcher m = Pattern.compile(".+").matcher("abc");
++        PatternMatcher m = Pattern.compile(".+").matcher("abc");
+         m.find();
+         if (!m.hasMatch()) {
+             throw new RuntimeException();
+@@ -350,7 +350,7 @@
+ 
+     private static void testMatchAfterUsePattern() {
+         Pattern p1 = Pattern.compile("(?<a>...)(?<b>...)");
+-        Matcher m = p1.matcher("foobar");
++        PatternMatcher m = p1.matcher("foobar");
+         if (!m.matches()) {
+             throw new RuntimeException("matches() expected");
+         }
+diff -ruN a/RegExTest.java b/RegExTest.java
+--- RegExTest.java	2027-01-01 13:20:15
++++ RegExTest.java	2027-01-01 13:20:22
+@@ -54,10 +54,10 @@
+ import java.util.function.Function;
+ import java.util.function.IntFunction;
+ import java.util.function.Predicate;
+-import java.util.regex.Matcher;
++import io.github.jemmix.tdfa.core.compile.PatternMatcher;
+ import java.util.regex.MatchResult;
+-import java.util.regex.Pattern;
+-import java.util.regex.PatternSyntaxException;
++import io.github.jemmix.tdfa.Pattern;
++import io.github.jemmix.tdfa.core.parser.PatternSyntaxException;
+ import java.util.stream.IntStream;
+ import java.util.stream.Stream;
+ 
+@@ -96,12 +96,12 @@
+         return buf.toString();
+     }
+ 
+-    private static void check(Matcher m, String expected) {
++    private static void check(PatternMatcher m, String expected) {
+         m.find();
+         assertEquals(m.group(), expected);
+     }
+ 
+-    private static void check(Matcher m, String result, boolean expected) {
++    private static void check(PatternMatcher m, String result, boolean expected) {
+         m.find();
+         assertEquals(m.group().equals(result), expected);
+     }
+@@ -111,7 +111,7 @@
+     }
+ 
+     private static void check(String p, String s, boolean expected) {
+-        Matcher matcher = Pattern.compile(p).matcher(s);
++        PatternMatcher matcher = Pattern.compile(p).matcher(s);
+         assertEquals(matcher.find(), expected);
+     }
+ 
+@@ -119,7 +119,7 @@
+         String propertyPattern = expected ? "\\p" + p : "\\P" + p;
+         Pattern pattern = Pattern.compile(propertyPattern);
+         char[] ca = new char[1]; ca[0] = c;
+-        Matcher matcher = pattern.matcher(new String(ca));
++        PatternMatcher matcher = pattern.matcher(new String(ca));
+         assertTrue(matcher.find());
+     }
+ 
+@@ -127,7 +127,7 @@
+         String propertyPattern = expected ? "\\p" + p : "\\P" + p;
+         Pattern pattern = Pattern.compile(propertyPattern);
+         char[] ca = Character.toChars(codePoint);
+-        Matcher matcher = pattern.matcher(new String(ca));
++        PatternMatcher matcher = pattern.matcher(new String(ca));
+         assertTrue(matcher.find());
+     }
+ 
+@@ -135,7 +135,7 @@
+                               boolean expected)
+     {
+         Pattern pattern = Pattern.compile(p, flag);
+-        Matcher matcher = pattern.matcher(input);
++        PatternMatcher matcher = pattern.matcher(input);
+         if (expected)
+             check(matcher, s, expected);
+         else
+@@ -143,7 +143,7 @@
+     }
+ 
+     private static void check(Pattern p, String s, String g, String expected) {
+-        Matcher m = p.matcher(s);
++        PatternMatcher m = p.matcher(s);
+         m.find();
+         assertFalse(!m.group(g).equals(expected) ||
+                 s.charAt(m.start(g)) != expected.charAt(0) ||
+@@ -225,7 +225,7 @@
+         assertThrows(NullPointerException.class, () -> Pattern.compile("xyz").split(null));
+         assertThrows(NullPointerException.class, () -> Pattern.compile("xyz").matcher(null));
+ 
+-        final Matcher m = Pattern.compile("xyz").matcher("xyz");
++        final PatternMatcher m = Pattern.compile("xyz").matcher("xyz");
+         m.matches();
+         assertThrows(NullPointerException.class, () -> m.appendTail((StringBuffer) null));
+         assertThrows(NullPointerException.class, () -> m.appendTail((StringBuilder)null));
+@@ -236,7 +236,7 @@
+         assertThrows(NullPointerException.class, () -> m.appendReplacement((StringBuffer)null, null));
+         assertThrows(NullPointerException.class, () -> m.appendReplacement((StringBuilder)null, null));
+         assertThrows(NullPointerException.class, () -> m.reset(null));
+-        assertThrows(NullPointerException.class, () -> Matcher.quoteReplacement(null));
++        assertThrows(NullPointerException.class, () -> PatternMatcher.quoteReplacement(null));
+         //check(() -> m.usePattern(null));
+ 
+     }
+@@ -246,7 +246,7 @@
+     @Test
+     public static void surrogatesInClassTest() {
+         Pattern pattern = Pattern.compile("[\\ud834\\udd21-\\ud834\\udd24]");
+-        Matcher matcher = pattern.matcher("\ud834\udd22");
++        PatternMatcher matcher = pattern.matcher("\ud834\udd22");
+ 
+         assertTrue(matcher.find(), "Surrogate pair in Unicode escape");
+     }
+@@ -259,7 +259,7 @@
+     public static void removeQEQuotingTest() {
+         Pattern pattern =
+             Pattern.compile("\\011\\Q1sometext\\E\\011\\Q2sometext\\E");
+-        Matcher matcher = pattern.matcher("\t1sometext\t2sometext");
++        PatternMatcher matcher = pattern.matcher("\t1sometext\t2sometext");
+ 
+         assertTrue(matcher.find(), "Remove Q/E Quoting");
+     }
+@@ -270,13 +270,13 @@
+     @Test
+     public static void toMatchResultTest() {
+         Pattern pattern = Pattern.compile("squid");
+-        Matcher matcher = pattern.matcher(
++        PatternMatcher matcher = pattern.matcher(
+             "agiantsquidofdestinyasmallsquidoffate");
+         matcher.find();
+ 
+         int matcherStart1 = matcher.start();
+         MatchResult mr = matcher.toMatchResult();
+-        assertNotSame(mr, matcher, "Matcher toMatchResult is identical object");
++        assertNotSame(mr, matcher, "PatternMatcher toMatchResult is identical object");
+ 
+         int resultStart1 = mr.start();
+         assertEquals(matcherStart1, resultStart1, "equal matchers don't have equal start indices");
+@@ -287,7 +287,7 @@
+         assertNotEquals(matcherStart2, resultStart2, "Matcher2 and Result2 should not be equal");
+         assertEquals(resultStart1, resultStart2, "Second match result should have the same state");
+         MatchResult mr2 = matcher.toMatchResult();
+-        assertNotSame(mr, mr2, "Second Matcher copy should not be identical to the first.");
++        assertNotSame(mr, mr2, "Second PatternMatcher copy should not be identical to the first.");
+         assertEquals(mr2.start(), matcherStart2, "mr2 index should equal matcher index");
+     }
+ 
+@@ -295,7 +295,7 @@
+     // Test the result of toMatchResult throws ISE if no match is availble
+     @Test
+     public static void toMatchResultTest2() {
+-        Matcher matcher = Pattern.compile("nomatch").matcher("hello world");
++        PatternMatcher matcher = Pattern.compile("nomatch").matcher("hello world");
+         matcher.find();
+         MatchResult mr = matcher.toMatchResult();
+ 
+@@ -320,12 +320,12 @@
+     public static void hitEndTest() {
+         // Basic test of Slice node
+         Pattern p = Pattern.compile("^squidattack");
+-        Matcher m = p.matcher("squack");
++        PatternMatcher m = p.matcher("squack");
+         m.find();
+-        assertFalse(m.hitEnd(), "Matcher should not be at end of sequence");
++        assertFalse(m.hitEnd(), "PatternMatcher should not be at end of sequence");
+         m.reset("squid");
+         m.find();
+-        assertTrue(m.hitEnd(), "Matcher should be at the end of sequence");
++        assertTrue(m.hitEnd(), "PatternMatcher should be at the end of sequence");
+ 
+         // Test Slice, SliceA and SliceU nodes
+         for (int i=0; i<3; i++) {
+@@ -373,7 +373,7 @@
+     public static void wordSearchTest() {
+         String testString = "word1 word2 word3";
+         Pattern p = Pattern.compile("\\b");
+-        Matcher m = p.matcher(testString);
++        PatternMatcher m = p.matcher(testString);
+         int position = 0;
+         int start;
+         while (m.find(position)) {
+@@ -398,7 +398,7 @@
+         // containing a beginning-of-line caret "^" followed
+         // by an expression that also matches the empty string.
+         Pattern pattern = Pattern.compile("^x?", Pattern.MULTILINE);
+-        Matcher matcher = pattern.matcher("\r");
++        PatternMatcher matcher = pattern.matcher("\r");
+         matcher.find();
+         matcher.find();
+     }
+@@ -415,7 +415,7 @@
+         assert (Character.getType('\u030a') == Character.NON_SPACING_MARK);
+ 
+         Pattern pattern = Pattern.compile("\\b");
+-        Matcher matcher = pattern.matcher("");
++        PatternMatcher matcher = pattern.matcher("");
+         // S=other B=word character N=non spacing mark .=word boundary
+         // SS.BB.SS
+         String input = spaces + wordChar + wordChar + spaces;
+@@ -444,7 +444,7 @@
+         twoFindIndexes(input, matcher, 3, 6);
+     }
+ 
+-    private static void twoFindIndexes(String input, Matcher matcher, int a,
++    private static void twoFindIndexes(String input, PatternMatcher matcher, int a,
+                                        int b)
+     {
+         matcher.reset(input);
+@@ -458,7 +458,7 @@
+     private static void check(String regex, String input, String[] expected) {
+         List<String> result = new ArrayList<>();
+         Pattern p = Pattern.compile(regex);
+-        Matcher m = p.matcher(input);
++        PatternMatcher m = p.matcher(input);
+         while (m.find()) {
+             result.add(m.group());
+         }
+@@ -508,7 +508,7 @@
+     public static void boundsTest() {
+         String fullMessage = "catdogcat";
+         Pattern pattern = Pattern.compile("(?<=cat)dog(?=cat)");
+-        Matcher matcher = pattern.matcher("catdogca");
++        PatternMatcher matcher = pattern.matcher("catdogca");
+         matcher.useTransparentBounds(true);
+ 
+         assertFalse(matcher.find());
+@@ -560,7 +560,7 @@
+     public static void findFromTest() {
+         String message = "This is 40 $0 message.";
+         Pattern pat = Pattern.compile("\\$0");
+-        Matcher match = pat.matcher(message);
++        PatternMatcher match = pat.matcher(message);
+         assertTrue(match.find());
+         assertFalse(match.find());
+         assertFalse(match.find());
+@@ -570,7 +570,7 @@
+     @Test
+     public static void negatedCharClassTest() {
+         Pattern pattern = Pattern.compile("[^>]");
+-        Matcher matcher = pattern.matcher("\u203A");
++        PatternMatcher matcher = pattern.matcher("\u203A");
+         assertTrue(matcher.matches());
+ 
+         pattern = Pattern.compile("[^fr]");
+@@ -620,7 +620,7 @@
+     public static void toStringTest() {
+         Pattern pattern = Pattern.compile("b+");
+         assertEquals(pattern.toString(), "b+");
+-        Matcher matcher = pattern.matcher("aaabbbccc");
++        PatternMatcher matcher = pattern.matcher("aaabbbccc");
+         String matcherString = matcher.toString(); // unspecified
+         matcher.find();
+         matcher.toString(); // unspecified
+@@ -754,19 +754,19 @@
+         int flags = Pattern.LITERAL;
+ 
+         Pattern pattern = Pattern.compile("abc", flags);
+-        Matcher matcher = pattern.matcher("zzzabczzz");
++        PatternMatcher matcher = pattern.matcher("zzzabczzz");
+         String replaceTest = "$0";
+         String result = matcher.replaceAll(replaceTest);
+         assertEquals(result, "zzzabczzz");
+ 
+         matcher.reset();
+-        String literalReplacement = Matcher.quoteReplacement(replaceTest);
++        String literalReplacement = PatternMatcher.quoteReplacement(replaceTest);
+         result = matcher.replaceAll(literalReplacement);
+         assertEquals(result, "zzz$0zzz");
+ 
+         matcher.reset();
+         replaceTest = "\\t$\\$";
+-        literalReplacement = Matcher.quoteReplacement(replaceTest);
++        literalReplacement = PatternMatcher.quoteReplacement(replaceTest);
+         result = matcher.replaceAll(literalReplacement);
+         assertEquals(result, "zzz\\t$\\$zzz");
+ 
+@@ -778,13 +778,13 @@
+         assertEquals(result, toSupplementaries("zzzabczzz"));
+ 
+         matcher.reset();
+-        literalReplacement = Matcher.quoteReplacement(replaceTest);
++        literalReplacement = PatternMatcher.quoteReplacement(replaceTest);
+         result = matcher.replaceAll(literalReplacement);
+         assertEquals(result, toSupplementaries("zzz$0zzz"));
+ 
+         matcher.reset();
+         replaceTest = "\\t$\\$";
+-        literalReplacement = Matcher.quoteReplacement(replaceTest);
++        literalReplacement = PatternMatcher.quoteReplacement(replaceTest);
+         result = matcher.replaceAll(literalReplacement);
+         assertEquals(result, toSupplementaries("zzz\\t$\\$zzz"));
+ 
+@@ -798,7 +798,7 @@
+     @Test
+     public static void regionTest() {
+         Pattern pattern = Pattern.compile("abc");
+-        Matcher matcher = pattern.matcher("abcdefabc");
++        PatternMatcher matcher = pattern.matcher("abcdefabc");
+ 
+         matcher.region(0,9);
+         assertTrue(matcher.find());
+@@ -876,7 +876,7 @@
+                 " matching a surrogate pair crossing region");
+     }
+ 
+-    private static void expectRegionFail(Matcher matcher, int index1,
++    private static void expectRegionFail(PatternMatcher matcher, int index1,
+                                          int index2)
+     {
+ 
+@@ -937,7 +937,7 @@
+             check(pattern, 0, input, input, true);
+             // Check matches()
+             Pattern p = Pattern.compile(pattern);
+-            Matcher m = p.matcher(input);
++            PatternMatcher m = p.matcher(input);
+ 
+             assertTrue(m.matches());
+             assertEquals(m.group(0), input);
+@@ -948,7 +948,7 @@
+     @Test
+     public static void notCapturedGroupCurlyMatchTest() {
+         Pattern pattern = Pattern.compile("(abc)+|(abcd)+");
+-        Matcher matcher = pattern.matcher("abcd");
++        PatternMatcher matcher = pattern.matcher("abcd");
+ 
+         boolean condition = !matcher.matches() ||
+              matcher.group(1) != null ||
+@@ -1141,7 +1141,7 @@
+     @Test
+     public static void multilineDollarTest() {
+         Pattern findCR = Pattern.compile("$", Pattern.MULTILINE);
+-        Matcher matcher = findCR.matcher("first bit\nsecond bit");
++        PatternMatcher matcher = findCR.matcher("first bit\nsecond bit");
+         matcher.find();
+         assertEquals(matcher.start(), 9);
+         matcher.find();
+@@ -1167,7 +1167,7 @@
+         check(p, "1 wor w 2", true);
+ 
+         p = Pattern.compile("([a-z])+?c");
+-        Matcher m = p.matcher("ababcdefdec");
++        PatternMatcher m = p.matcher("ababcdefdec");
+         check(m, "ababc");
+ 
+         // Supplementary character test
+@@ -1193,7 +1193,7 @@
+         String matchStr = "b";
+         Pattern pattern = Pattern.compile(patternStr);
+         Pattern serializedPattern = serializedPattern(pattern);
+-        Matcher matcher = serializedPattern.matcher(matchStr);
++        PatternMatcher matcher = serializedPattern.matcher(matchStr);
+         assertTrue(matcher.matches());
+         assertEquals(matcher.groupCount(), 1);
+ 
+@@ -1206,7 +1206,7 @@
+     @Test
+     public static void gTest() {
+         Pattern pattern = Pattern.compile("\\G\\w");
+-        Matcher matcher = pattern.matcher("abc#x#x");
++        PatternMatcher matcher = pattern.matcher("abc#x#x");
+         matcher.find();
+         matcher.find();
+         matcher.find();
+@@ -1252,7 +1252,7 @@
+     @Test
+     public static void replaceFirstTest() {
+         Pattern pattern = Pattern.compile("(ab)(c*)");
+-        Matcher matcher = pattern.matcher("abccczzzabcczzzabccc");
++        PatternMatcher matcher = pattern.matcher("abccczzzabcczzzabccc");
+         assertEquals(matcher.replaceFirst("test"), "testzzzabcczzzabccc");
+ 
+         matcher.reset("zzzabccczzzabcczzzabccczzz");
+@@ -1307,7 +1307,7 @@
+     @Test
+     public static void unixLinesTest() {
+         Pattern pattern = Pattern.compile(".*");
+-        Matcher matcher = pattern.matcher("aa\u2028blah");
++        PatternMatcher matcher = pattern.matcher("aa\u2028blah");
+         matcher.find();
+         assertEquals(matcher.group(0), "aa");
+ 
+@@ -1343,7 +1343,7 @@
+         int flags = Pattern.COMMENTS;
+ 
+         Pattern pattern = Pattern.compile("aa \\# aa", flags);
+-        Matcher matcher = pattern.matcher("aa#aa");
++        PatternMatcher matcher = pattern.matcher("aa#aa");
+         assertTrue(matcher.matches());
+ 
+         pattern = Pattern.compile("aa  # blah", flags);
+@@ -1412,7 +1412,7 @@
+     public static void caseFoldingTest() { // bug 4504687
+         int flags = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+         Pattern pattern = Pattern.compile("aa", flags);
+-        Matcher matcher = pattern.matcher("ab");
++        PatternMatcher matcher = pattern.matcher("ab");
+         assertFalse(matcher.matches());
+ 
+         pattern = Pattern.compile("aA", flags);
+@@ -1488,7 +1488,7 @@
+     @Test
+     public static void appendTest() {
+         Pattern pattern = Pattern.compile("(ab)(cd)");
+-        Matcher matcher = pattern.matcher("abcd");
++        PatternMatcher matcher = pattern.matcher("abcd");
+         String result = matcher.replaceAll("$2$1");
+         assertEquals(result, "cdab");
+ 
+@@ -1664,7 +1664,7 @@
+     @Test
+     public static void negationTest() {
+         Pattern pattern = Pattern.compile("[\\[@^]+");
+-        Matcher matcher = pattern.matcher("@@@@[[[[^^^^");
++        PatternMatcher matcher = pattern.matcher("@@@@[[[[^^^^");
+         assertTrue(matcher.find());
+         assertEquals(matcher.group(0), "@@@@[[[[^^^^");
+ 
+@@ -1698,7 +1698,7 @@
+     @Test
+     public static void octalTest() {
+         Pattern pattern = Pattern.compile("\\u0007");
+-        Matcher matcher = pattern.matcher("\u0007");
++        PatternMatcher matcher = pattern.matcher("\u0007");
+         assertTrue(matcher.matches());
+         pattern = Pattern.compile("\\07");
+         matcher = pattern.matcher("\u0007");
+@@ -1754,7 +1754,7 @@
+     @Test
+     public static void group0Test() {
+         Pattern pattern = Pattern.compile("(tes)ting");
+-        Matcher matcher = pattern.matcher("testing");
++        PatternMatcher matcher = pattern.matcher("testing");
+         check(matcher, "testing");
+ 
+         matcher.reset("testing");
+@@ -1803,13 +1803,13 @@
+     @Test
+     public static void findIntTest() {
+         Pattern p = Pattern.compile("blah");
+-        Matcher m = p.matcher("zzzzblahzzzzzblah");
++        PatternMatcher m = p.matcher("zzzzblahzzzzzblah");
+         boolean result = m.find(2);
+ 
+         assertTrue(result);
+ 
+         final Pattern p2 = Pattern.compile("$");
+-        final Matcher m2 = p2.matcher("1234567890");
++        final PatternMatcher m2 = p2.matcher("1234567890");
+         result = m2.find(10);
+         assertTrue(result);
+         assertThrows(IndexOutOfBoundsException.class, () -> m2.find(11));
+@@ -1824,7 +1824,7 @@
+     @Test
+     public static void emptyPatternTest() {
+         Pattern p = Pattern.compile("");
+-        final Matcher m = p.matcher("foo");
++        final PatternMatcher m = p.matcher("foo");
+ 
+         // Should find empty pattern at beginning of input
+         boolean result = m.find();
+@@ -1895,7 +1895,7 @@
+     @Test
+     public static void caretTest() {
+         Pattern pattern = Pattern.compile("\\w*");
+-        Matcher matcher = pattern.matcher("a#bc#def##g");
++        PatternMatcher matcher = pattern.matcher("a#bc#def##g");
+         check(matcher, "a");
+         check(matcher, "");
+         check(matcher, "bc");
+@@ -1957,7 +1957,7 @@
+         // Independent group
+         assertThrows(IndexOutOfBoundsException.class, () -> {
+                     Pattern pattern = Pattern.compile("x+(?>y+)z+");
+-                    Matcher matcher = pattern.matcher("xxxyyyzzz");
++                    PatternMatcher matcher = pattern.matcher("xxxyyyzzz");
+                     matcher.find();
+                     matcher.group(1);
+        });
+@@ -1965,7 +1965,7 @@
+         // Pure group
+         assertThrows(IndexOutOfBoundsException.class, () -> {
+             Pattern pattern = Pattern.compile("x+(?:y+)z+");
+-            Matcher matcher = pattern.matcher("xxxyyyzzz");
++            PatternMatcher matcher = pattern.matcher("xxxyyyzzz");
+             matcher.find();
+             String blah = matcher.group(1);
+         });
+@@ -1974,7 +1974,7 @@
+         // Independent group
+         assertThrows(IndexOutOfBoundsException.class, () -> {
+             Pattern pattern = Pattern.compile(toSupplementaries("x+(?>y+)z+"));
+-            Matcher matcher = pattern.matcher(toSupplementaries("xxxyyyzzz"));
++            PatternMatcher matcher = pattern.matcher(toSupplementaries("xxxyyyzzz"));
+             matcher.find();
+             String blah = matcher.group(1);
+         });
+@@ -1982,7 +1982,7 @@
+         // Pure group
+         assertThrows(IndexOutOfBoundsException.class, () -> {
+             Pattern pattern = Pattern.compile(toSupplementaries("x+(?:y+)z+"));
+-            Matcher matcher = pattern.matcher(toSupplementaries("xxxyyyzzz"));
++            PatternMatcher matcher = pattern.matcher(toSupplementaries("xxxyyyzzz"));
+             matcher.find();
+             String blah = matcher.group(1);
+         });
+@@ -2100,7 +2100,7 @@
+     @Test
+     public static void anchorTest() {
+         Pattern p = Pattern.compile("^.*$", Pattern.MULTILINE);
+-        Matcher m = p.matcher("blah1\r\nblah2");
++        PatternMatcher m = p.matcher("blah1\r\nblah2");
+         m.find();
+         m.find();
+         assertEquals(m.group(), "blah2");
+@@ -2168,7 +2168,7 @@
+     @Test
+     public static void lookingAtTest() {
+         Pattern p = Pattern.compile("(ab)(c*)");
+-        Matcher m = p.matcher("abccczzzabcczzzabccc");
++        PatternMatcher m = p.matcher("abccczzzabcczzzabccc");
+ 
+         assertTrue(m.lookingAt());
+ 
+@@ -2196,7 +2196,7 @@
+     public static void matchesTest() {
+         // matches()
+         Pattern p = Pattern.compile("ulb(c*)");
+-        Matcher m = p.matcher("ulbcccccc");
++        PatternMatcher m = p.matcher("ulbcccccc");
+         assertTrue(m.matches());
+ 
+         // find() but not matches()
+@@ -2272,7 +2272,7 @@
+     public static void ceTest() {
+         // Decomposed char outside char classes
+         Pattern p = Pattern.compile("testa\u030a", Pattern.CANON_EQ);
+-        Matcher m = p.matcher("test\u00e5");
++        PatternMatcher m = p.matcher("test\u00e5");
+         assertTrue(m.matches());
+ 
+         m.reset("testa\u030a");
+@@ -2440,7 +2440,7 @@
+     public static void globalSubstitute() {
+         // Global substitution with a literal
+         Pattern p = Pattern.compile("(ab)(c*)");
+-        Matcher m = p.matcher("abccczzzabcczzzabccc");
++        PatternMatcher m = p.matcher("abccczzzabcczzzabccc");
+         assertEquals(m.replaceAll("test"), "testzzztestzzztest");
+ 
+         m.reset("zzzabccczzzabcczzzabccczzz");
+@@ -2477,7 +2477,7 @@
+         // SB substitution with literal
+         final String blah = "zzzblahzzz";
+         final Pattern p = Pattern.compile("blah");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+ 
+         assertThrows(IllegalStateException.class, () -> m.appendReplacement(result, "blech"));
+@@ -2496,7 +2496,7 @@
+         // SB substitution with groups
+         final String blah = "zzzabcdzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class, () -> m.appendReplacement(result, "$1"));
+         m.find();
+@@ -2512,7 +2512,7 @@
+         // SB substitution with 3 groups
+         final String blah = "zzzabcdcdefzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class, () -> m.appendReplacement(result, "$1w$2w$3"));
+         m.find();
+@@ -2530,7 +2530,7 @@
+         // skipping middle match
+         final String blah = "zzzabcdzzzabcddzzzabcdzzz";
+         final Pattern p = Pattern.compile("(ab)(cd*)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class, () -> m.appendReplacement(result, "$1"));
+ 
+@@ -2554,7 +2554,7 @@
+         // Check to make sure escaped $ is ignored
+         String blah = "zzzabcdcdefzzz";
+         Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        Matcher m = p.matcher(blah);
++        PatternMatcher m = p.matcher(blah);
+         StringBuffer result = new StringBuffer();
+         m.find();
+         m.appendReplacement(result, "$1w\\$2w$3");
+@@ -2569,7 +2569,7 @@
+         // Check to make sure a reference to nonexistent group causes error
+         final String blah = "zzzabcdcdefzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         m.find();
+         assertThrows(IndexOutOfBoundsException.class,
+@@ -2582,7 +2582,7 @@
+         // Check double digit group references
+         String blah = "zzz123456789101112zzz";
+         Pattern p = Pattern.compile("(1)(2)(3)(4)(5)(6)(7)(8)(9)(10)(11)");
+-        Matcher m = p.matcher(blah);
++        PatternMatcher m = p.matcher(blah);
+         StringBuffer result = new StringBuffer();
+         m.find();
+         m.appendReplacement(result, "$1w$11w$3");
+@@ -2595,7 +2595,7 @@
+         // Check to make sure it backs off $15 to $1 if only three groups
+         String blah = "zzzabcdcdefzzz";
+         Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        Matcher m = p.matcher(blah);
++        PatternMatcher m = p.matcher(blah);
+         StringBuffer result = new StringBuffer();
+         m.find();
+         m.appendReplacement(result, "$1w$15w$3");
+@@ -2608,7 +2608,7 @@
+         // SB substitution with literal
+         final String blah = toSupplementaries("zzzblahzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("blah"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class,
+                 () -> m.appendReplacement(result, toSupplementaries("blech")));
+@@ -2625,7 +2625,7 @@
+         // SB substitution with groups
+         final String blah = toSupplementaries("zzzabcdzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class,
+                 () -> m.appendReplacement(result, "$1"));
+@@ -2642,7 +2642,7 @@
+         // SB substitution with 3 groups
+         final String blah = toSupplementaries("zzzabcdcdefzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class,
+                 () -> m.appendReplacement(result, toSupplementaries("$1w$2w$3")));
+@@ -2661,7 +2661,7 @@
+         // skipping middle match
+         final String blah = toSupplementaries("zzzabcdzzzabcddzzzabcdzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd*)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         assertThrows(IllegalStateException.class, () ->
+             m.appendReplacement(result, "$1"));
+@@ -2684,7 +2684,7 @@
+         // Check to make sure escaped $ is ignored
+         String blah = toSupplementaries("zzzabcdcdefzzz");
+         Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        Matcher m = p.matcher(blah);
++        PatternMatcher m = p.matcher(blah);
+         StringBuffer result = new StringBuffer();
+         m.find();
+         m.appendReplacement(result, toSupplementaries("$1w\\$2w$3"));
+@@ -2699,7 +2699,7 @@
+         // Check to make sure a reference to nonexistent group causes error
+         final String blah = toSupplementaries("zzzabcdcdefzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuffer result = new StringBuffer();
+         m.find();
+         assertThrows(IndexOutOfBoundsException.class, () ->
+@@ -2711,7 +2711,7 @@
+         // Check double digit group references
+         String blah = toSupplementaries("zzz123456789101112zzz");
+         Pattern p = Pattern.compile("(1)(2)(3)(4)(5)(6)(7)(8)(9)(10)(11)");
+-        Matcher m = p.matcher(blah);
++        PatternMatcher m = p.matcher(blah);
+         StringBuffer result = new StringBuffer();
+         m.find();
+         m.appendReplacement(result, toSupplementaries("$1w$11w$3"));
+@@ -2723,7 +2723,7 @@
+         // Check to make sure it backs off $15 to $1 if only three groups
+         String blah = toSupplementaries("zzzabcdcdefzzz");
+         Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        Matcher m = p.matcher(blah);
++        PatternMatcher m = p.matcher(blah);
+         StringBuffer result = new StringBuffer();
+         m.find();
+         m.appendReplacement(result, toSupplementaries("$1w$15w$3"));
+@@ -2735,7 +2735,7 @@
+         // Check nothing has been appended into the output buffer if
+         // the replacement string triggers IllegalArgumentException.
+         Pattern p = Pattern.compile("(abc)");
+-        Matcher m = p.matcher("abcd");
++        PatternMatcher m = p.matcher("abcd");
+         StringBuffer result = new StringBuffer();
+         m.find();
+         expectThrows(IllegalArgumentException.class,
+@@ -2752,7 +2752,7 @@
+         // SB substitution with literal
+         final String blah = "zzzblahzzz";
+         final Pattern p = Pattern.compile("blah");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class, () ->
+             m.appendReplacement(result, "blech"));
+@@ -2770,7 +2770,7 @@
+         // SB substitution with groups
+         final String blah = "zzzabcdzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class, () ->
+             m.appendReplacement(result, "$1"));
+@@ -2787,7 +2787,7 @@
+         // SB substitution with 3 groups
+         final String blah = "zzzabcdcdefzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class, () ->
+             m.appendReplacement(result, "$1w$2w$3"));
+@@ -2806,7 +2806,7 @@
+         // skipping middle match
+         final String blah = "zzzabcdzzzabcddzzzabcdzzz";
+         final Pattern p = Pattern.compile("(ab)(cd*)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class, () ->
+             m.appendReplacement(result, "$1"));
+@@ -2828,7 +2828,7 @@
+         // Check to make sure escaped $ is ignored
+         final String blah = "zzzabcdcdefzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         m.appendReplacement(result, "$1w\\$2w$3");
+@@ -2843,7 +2843,7 @@
+         // Check to make sure a reference to nonexistent group causes error
+         final String blah = "zzzabcdcdefzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         assertThrows(IndexOutOfBoundsException.class, () ->
+@@ -2855,7 +2855,7 @@
+         // Check double digit group references
+         final String blah = "zzz123456789101112zzz";
+         final Pattern p = Pattern.compile("(1)(2)(3)(4)(5)(6)(7)(8)(9)(10)(11)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         m.appendReplacement(result, "$1w$11w$3");
+@@ -2867,7 +2867,7 @@
+         // Check to make sure it backs off $15 to $1 if only three groups
+         final String blah = "zzzabcdcdefzzz";
+         final Pattern p = Pattern.compile("(ab)(cd)*(ef)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         m.appendReplacement(result, "$1w$15w$3");
+@@ -2880,7 +2880,7 @@
+         // SB substitution with literal
+         final String blah = toSupplementaries("zzzblahzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("blah"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class,
+                 () -> m.appendReplacement(result, toSupplementaries("blech")));
+@@ -2896,7 +2896,7 @@
+         // SB substitution with groups
+         final String blah = toSupplementaries("zzzabcdzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class,
+                 () -> m.appendReplacement(result, "$1"));
+@@ -2913,7 +2913,7 @@
+         // SB substitution with 3 groups
+         final String blah = toSupplementaries("zzzabcdcdefzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class, () ->
+             m.appendReplacement(result, toSupplementaries("$1w$2w$3")));
+@@ -2931,7 +2931,7 @@
+         // skipping middle match
+         final String blah = toSupplementaries("zzzabcdzzzabcddzzzabcdzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd*)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         assertThrows(IllegalStateException.class, () ->
+                 m.appendReplacement(result, "$1"));
+@@ -2953,7 +2953,7 @@
+         // Check to make sure escaped $ is ignored
+         final String blah = toSupplementaries("zzzabcdcdefzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         m.appendReplacement(result, toSupplementaries("$1w\\$2w$3"));
+@@ -2968,7 +2968,7 @@
+         // Check to make sure a reference to nonexistent group causes error
+         final String blah = toSupplementaries("zzzabcdcdefzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         assertThrows(IndexOutOfBoundsException.class, () ->
+@@ -2980,7 +2980,7 @@
+         // Check double digit group references
+         final String blah = toSupplementaries("zzz123456789101112zzz");
+         final Pattern p = Pattern.compile("(1)(2)(3)(4)(5)(6)(7)(8)(9)(10)(11)");
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         m.appendReplacement(result, toSupplementaries("$1w$11w$3"));
+@@ -2992,7 +2992,7 @@
+         // Check to make sure it backs off $15 to $1 if only three groups
+         final String blah = toSupplementaries("zzzabcdcdefzzz");
+         final Pattern p = Pattern.compile(toSupplementaries("(ab)(cd)*(ef)"));
+-        final Matcher m = p.matcher(blah);
++        final PatternMatcher m = p.matcher(blah);
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         m.appendReplacement(result, toSupplementaries("$1w$15w$3"));
+@@ -3004,7 +3004,7 @@
+         // Check nothing has been appended into the output buffer if
+         // the replacement string triggers IllegalArgumentException.
+         final Pattern p = Pattern.compile("(abc)");
+-        final Matcher m = p.matcher("abcd");
++        final PatternMatcher m = p.matcher("abcd");
+         final StringBuilder result = new StringBuilder();
+         m.find();
+         assertThrows(IllegalArgumentException.class, () ->
+@@ -3057,7 +3057,7 @@
+ 
+             // Create test pattern and matcher
+             Pattern p = Pattern.compile(pattern);
+-            Matcher m = p.matcher(baseString);
++            PatternMatcher m = p.matcher(baseString);
+ 
+             // Reject candidate if pattern happens to start early
+             m.find();
+@@ -3139,7 +3139,7 @@
+ 
+             // Create test pattern and matcher
+             Pattern p = Pattern.compile(pattern);
+-            Matcher m = p.matcher(baseString);
++            PatternMatcher m = p.matcher(baseString);
+ 
+             // Reject candidate if pattern happens to start early
+             m.find();
+@@ -3185,7 +3185,7 @@
+     @Test
+     public static void escapes() {
+         Pattern p = Pattern.compile("\\043");
+-        Matcher m = p.matcher("#");
++        PatternMatcher m = p.matcher("#");
+         assertTrue(m.find());
+ 
+         p = Pattern.compile("\\x23");
+@@ -3204,7 +3204,7 @@
+     @Test
+     public static void blankInput() {
+         Pattern p = Pattern.compile("abc", Pattern.CASE_INSENSITIVE);
+-        Matcher m = p.matcher("");
++        PatternMatcher m = p.matcher("");
+         assertFalse(m.find());
+ 
+         p = Pattern.compile("a*", Pattern.CASE_INSENSITIVE);
+@@ -3262,7 +3262,7 @@
+             // not match the sample
+             String toSearch;
+             StringBuffer s;
+-            Matcher m = p.matcher("");
++            PatternMatcher m = p.matcher("");
+             do {
+                 s = new StringBuffer(100);
+                 for (int x=0; x<100; x++) {
+@@ -3329,7 +3329,7 @@
+             // Create a buffer with random chars that does not match the sample
+             String toSearch = null;
+             StringBuffer s = null;
+-            Matcher m = p.matcher("");
++            PatternMatcher m = p.matcher("");
+             do {
+                 s = new StringBuffer(100);
+                 for (int x=0; x<100; x++) {
+@@ -3402,7 +3402,7 @@
+ 
+             // Read a line for input string
+             String dataString = grabLine(r);
+-            Matcher m = p.matcher(dataString);
++            PatternMatcher m = p.matcher(dataString);
+             StringBuilder result = new StringBuilder();
+ 
+             // Check for IllegalStateExceptions before a match
+@@ -3444,19 +3444,19 @@
+         }
+     }
+ 
+-    private static void preMatchInvariants(Matcher m) {
++    private static void preMatchInvariants(PatternMatcher m) {
+         assertThrows(IllegalStateException.class, m::start);
+         assertThrows(IllegalStateException.class, m::end);
+         assertThrows(IllegalStateException.class, m::group);
+     }
+ 
+-    private static void postFalseMatchInvariants(Matcher m) {
++    private static void postFalseMatchInvariants(PatternMatcher m) {
+         assertThrows(IllegalStateException.class, m::group);
+         assertThrows(IllegalStateException.class, m::start);
+         assertThrows(IllegalStateException.class, m::end);
+     }
+ 
+-    private static void postTrueMatchInvariants(Matcher m) {
++    private static void postTrueMatchInvariants(PatternMatcher m) {
+         assertEquals(m.start(), m.start(0));
+         assertEquals(m.start(), m.start(0));
+         assertEquals(m.group(), m.group(0));
+@@ -3636,13 +3636,13 @@
+         checkExpectedFail("(?<gname>abc)(def)\\k<gnameX>");
+         checkExpectedFail("(?<gname>abc)(?<gname>def)\\k<gnameX>");
+ 
+-        Matcher iaeMatcher = Pattern.compile("(?<gname>abc)(def)").matcher("abcdef");
++        PatternMatcher iaeMatcher = Pattern.compile("(?<gname>abc)(def)").matcher("abcdef");
+         iaeMatcher.find();
+         assertThrows(IllegalArgumentException.class, () -> iaeMatcher.group("gnameX"));
+         assertThrows(IllegalArgumentException.class, () -> iaeMatcher.start("gnameX"));
+         assertThrows(IllegalArgumentException.class, () -> iaeMatcher.start("gnameX"));
+ 
+-        Matcher npeMatcher = Pattern.compile("(?<gname>abc)(def)").matcher("abcdef");
++        PatternMatcher npeMatcher = Pattern.compile("(?<gname>abc)(def)").matcher("abcdef");
+         npeMatcher.find();
+         assertThrows(NullPointerException.class, () -> npeMatcher.group(null));
+         assertThrows(NullPointerException.class, () -> npeMatcher.start(null));
+@@ -3653,7 +3653,7 @@
+     @Test
+     public static void nonBmpClassComplementTest() {
+         Pattern p = Pattern.compile("\\P{Lu}");
+-        Matcher m = p.matcher(new String(new int[] {0x1d400}, 0, 1));
++        PatternMatcher m = p.matcher(new String(new int[] {0x1d400}, 0, 1));
+ 
+         assertFalse(m.find() && m.start() == 1);
+ 
+@@ -3687,14 +3687,14 @@
+                     !Pattern.compile("\\p{blk=BasicLatin}").matcher("c").matches() ||
+                     !Pattern.compile("\\p{block=BasicLatin}").matcher("c").matches());
+ 
+-        Matcher common  = Pattern.compile("\\p{script=Common}").matcher("");
+-        Matcher unknown = Pattern.compile("\\p{IsUnknown}").matcher("");
+-        Matcher lastSM  = common;
++        PatternMatcher common  = Pattern.compile("\\p{script=Common}").matcher("");
++        PatternMatcher unknown = Pattern.compile("\\p{IsUnknown}").matcher("");
++        PatternMatcher lastSM  = common;
+         Character.UnicodeScript lastScript = Character.UnicodeScript.of(0);
+ 
+-        Matcher latin  = Pattern.compile("\\p{block=basic_latin}").matcher("");
+-        Matcher greek  = Pattern.compile("\\p{InGreek}").matcher("");
+-        Matcher lastBM = latin;
++        PatternMatcher latin  = Pattern.compile("\\p{block=basic_latin}").matcher("");
++        PatternMatcher greek  = Pattern.compile("\\p{InGreek}").matcher("");
++        PatternMatcher lastBM = latin;
+         Character.UnicodeBlock lastBlock = Character.UnicodeBlock.of(0);
+ 
+         for (int cp = 1; cp < Character.MAX_CODE_POINT; cp++) {
+@@ -3704,7 +3704,7 @@
+ 
+             // Unicode Script
+             Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+-            Matcher m;
++            PatternMatcher m;
+             String str = new String(Character.toChars(cp));
+             if (script == lastScript) {
+                  m = lastSM;
+@@ -3714,7 +3714,7 @@
+             }
+             assertTrue(m.matches());
+ 
+-            Matcher other = (script == Character.UnicodeScript.COMMON)? unknown : common;
++            PatternMatcher other = (script == Character.UnicodeScript.COMMON)? unknown : common;
+             other.reset(str);
+             assertFalse(other.matches());
+             lastSM = m;
+@@ -3781,68 +3781,68 @@
+     @Test
+     public static void unicodeClassesTest() {
+ 
+-        Matcher lower  = Pattern.compile("\\p{Lower}").matcher("");
+-        Matcher upper  = Pattern.compile("\\p{Upper}").matcher("");
+-        Matcher alpha  = Pattern.compile("\\p{Alpha}").matcher("");
+-        Matcher digit  = Pattern.compile("\\p{Digit}").matcher("");
+-        Matcher alnum  = Pattern.compile("\\p{Alnum}").matcher("");
+-        Matcher punct  = Pattern.compile("\\p{Punct}").matcher("");
+-        Matcher graph  = Pattern.compile("\\p{Graph}").matcher("");
+-        Matcher print  = Pattern.compile("\\p{Print}").matcher("");
+-        Matcher blank  = Pattern.compile("\\p{Blank}").matcher("");
+-        Matcher cntrl  = Pattern.compile("\\p{Cntrl}").matcher("");
+-        Matcher xdigit = Pattern.compile("\\p{XDigit}").matcher("");
+-        Matcher space  = Pattern.compile("\\p{Space}").matcher("");
+-        Matcher word   = Pattern.compile("\\w++").matcher("");
++        PatternMatcher lower  = Pattern.compile("\\p{Lower}").matcher("");
++        PatternMatcher upper  = Pattern.compile("\\p{Upper}").matcher("");
++        PatternMatcher alpha  = Pattern.compile("\\p{Alpha}").matcher("");
++        PatternMatcher digit  = Pattern.compile("\\p{Digit}").matcher("");
++        PatternMatcher alnum  = Pattern.compile("\\p{Alnum}").matcher("");
++        PatternMatcher punct  = Pattern.compile("\\p{Punct}").matcher("");
++        PatternMatcher graph  = Pattern.compile("\\p{Graph}").matcher("");
++        PatternMatcher print  = Pattern.compile("\\p{Print}").matcher("");
++        PatternMatcher blank  = Pattern.compile("\\p{Blank}").matcher("");
++        PatternMatcher cntrl  = Pattern.compile("\\p{Cntrl}").matcher("");
++        PatternMatcher xdigit = Pattern.compile("\\p{XDigit}").matcher("");
++        PatternMatcher space  = Pattern.compile("\\p{Space}").matcher("");
++        PatternMatcher word   = Pattern.compile("\\w++").matcher("");
+         // UNICODE_CHARACTER_CLASS
+-        Matcher lowerU  = Pattern.compile("\\p{Lower}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher upperU  = Pattern.compile("\\p{Upper}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher alphaU  = Pattern.compile("\\p{Alpha}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher digitU  = Pattern.compile("\\p{Digit}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher alnumU  = Pattern.compile("\\p{Alnum}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher punctU  = Pattern.compile("\\p{Punct}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher graphU  = Pattern.compile("\\p{Graph}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher printU  = Pattern.compile("\\p{Print}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher blankU  = Pattern.compile("\\p{Blank}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher cntrlU  = Pattern.compile("\\p{Cntrl}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher xdigitU = Pattern.compile("\\p{XDigit}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher spaceU  = Pattern.compile("\\p{Space}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher boundU  = Pattern.compile("\\b", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher wordU   = Pattern.compile("\\w", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher lowerU  = Pattern.compile("\\p{Lower}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher upperU  = Pattern.compile("\\p{Upper}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher alphaU  = Pattern.compile("\\p{Alpha}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher digitU  = Pattern.compile("\\p{Digit}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher alnumU  = Pattern.compile("\\p{Alnum}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher punctU  = Pattern.compile("\\p{Punct}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher graphU  = Pattern.compile("\\p{Graph}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher printU  = Pattern.compile("\\p{Print}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher blankU  = Pattern.compile("\\p{Blank}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher cntrlU  = Pattern.compile("\\p{Cntrl}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher xdigitU = Pattern.compile("\\p{XDigit}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher spaceU  = Pattern.compile("\\p{Space}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher boundU  = Pattern.compile("\\b", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher wordU   = Pattern.compile("\\w", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+         // embedded flag (?U)
+-        Matcher lowerEU  = Pattern.compile("(?U)\\p{Lower}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher graphEU  = Pattern.compile("(?U)\\p{Graph}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher wordEU   = Pattern.compile("(?U)\\w", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher lowerEU  = Pattern.compile("(?U)\\p{Lower}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher graphEU  = Pattern.compile("(?U)\\p{Graph}", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher wordEU   = Pattern.compile("(?U)\\w", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+ 
+-        Matcher bwb    = Pattern.compile("\\b\\w\\b").matcher("");
+-        Matcher bwbU   = Pattern.compile("\\b\\w++\\b", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+-        Matcher bwbEU  = Pattern.compile("(?U)\\b\\w++\\b", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher bwb    = Pattern.compile("\\b\\w\\b").matcher("");
++        PatternMatcher bwbU   = Pattern.compile("\\b\\w++\\b", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
++        PatternMatcher bwbEU  = Pattern.compile("(?U)\\b\\w++\\b", Pattern.UNICODE_CHARACTER_CLASS).matcher("");
+         // properties
+-        Matcher lowerP  = Pattern.compile("\\p{IsLowerCase}").matcher("");
+-        Matcher upperP  = Pattern.compile("\\p{IsUpperCase}").matcher("");
+-        Matcher titleP  = Pattern.compile("\\p{IsTitleCase}").matcher("");
+-        Matcher letterP = Pattern.compile("\\p{IsLetter}").matcher("");
+-        Matcher alphaP  = Pattern.compile("\\p{IsAlphabetic}").matcher("");
+-        Matcher ideogP  = Pattern.compile("\\p{IsIdeographic}").matcher("");
+-        Matcher cntrlP  = Pattern.compile("\\p{IsControl}").matcher("");
+-        Matcher spaceP  = Pattern.compile("\\p{IsWhiteSpace}").matcher("");
+-        Matcher definedP = Pattern.compile("\\p{IsAssigned}").matcher("");
+-        Matcher nonCCPP = Pattern.compile("\\p{IsNoncharacterCodePoint}").matcher("");
+-        Matcher joinCrtl = Pattern.compile("\\p{IsJoinControl}").matcher("");
++        PatternMatcher lowerP  = Pattern.compile("\\p{IsLowerCase}").matcher("");
++        PatternMatcher upperP  = Pattern.compile("\\p{IsUpperCase}").matcher("");
++        PatternMatcher titleP  = Pattern.compile("\\p{IsTitleCase}").matcher("");
++        PatternMatcher letterP = Pattern.compile("\\p{IsLetter}").matcher("");
++        PatternMatcher alphaP  = Pattern.compile("\\p{IsAlphabetic}").matcher("");
++        PatternMatcher ideogP  = Pattern.compile("\\p{IsIdeographic}").matcher("");
++        PatternMatcher cntrlP  = Pattern.compile("\\p{IsControl}").matcher("");
++        PatternMatcher spaceP  = Pattern.compile("\\p{IsWhiteSpace}").matcher("");
++        PatternMatcher definedP = Pattern.compile("\\p{IsAssigned}").matcher("");
++        PatternMatcher nonCCPP = Pattern.compile("\\p{IsNoncharacterCodePoint}").matcher("");
++        PatternMatcher joinCrtl = Pattern.compile("\\p{IsJoinControl}").matcher("");
+         // Emoji properties
+-        Matcher emojiP   = Pattern.compile("\\p{IsEmoji}").matcher("");
+-        Matcher emojiPP  = Pattern.compile("\\p{IsEmoji_Presentation}").matcher("");
+-        Matcher emojiMP  = Pattern.compile("\\p{IsEmoji_Modifier}").matcher("");
+-        Matcher emojiMBP = Pattern.compile("\\p{IsEmoji_Modifier_Base}").matcher("");
+-        Matcher emojiCP  = Pattern.compile("\\p{IsEmoji_Component}").matcher("");
+-        Matcher extPP    = Pattern.compile("\\p{IsExtended_Pictographic}").matcher("");
++        PatternMatcher emojiP   = Pattern.compile("\\p{IsEmoji}").matcher("");
++        PatternMatcher emojiPP  = Pattern.compile("\\p{IsEmoji_Presentation}").matcher("");
++        PatternMatcher emojiMP  = Pattern.compile("\\p{IsEmoji_Modifier}").matcher("");
++        PatternMatcher emojiMBP = Pattern.compile("\\p{IsEmoji_Modifier_Base}").matcher("");
++        PatternMatcher emojiCP  = Pattern.compile("\\p{IsEmoji_Component}").matcher("");
++        PatternMatcher extPP    = Pattern.compile("\\p{IsExtended_Pictographic}").matcher("");
+         // javaMethod
+-        Matcher lowerJ  = Pattern.compile("\\p{javaLowerCase}").matcher("");
+-        Matcher upperJ  = Pattern.compile("\\p{javaUpperCase}").matcher("");
+-        Matcher alphaJ  = Pattern.compile("\\p{javaAlphabetic}").matcher("");
+-        Matcher ideogJ  = Pattern.compile("\\p{javaIdeographic}").matcher("");
++        PatternMatcher lowerJ  = Pattern.compile("\\p{javaLowerCase}").matcher("");
++        PatternMatcher upperJ  = Pattern.compile("\\p{javaUpperCase}").matcher("");
++        PatternMatcher alphaJ  = Pattern.compile("\\p{javaAlphabetic}").matcher("");
++        PatternMatcher ideogJ  = Pattern.compile("\\p{javaIdeographic}").matcher("");
+         // GC/C
+-        Matcher gcC  = Pattern.compile("\\p{C}").matcher("");
++        PatternMatcher gcC  = Pattern.compile("\\p{C}").matcher("");
+ 
+         for (int cp = 1; cp < 0x30000; cp++) {
+             String str = new String(Character.toChars(cp));
+@@ -4006,7 +4006,7 @@
+         String ng = "A";
+         for (int i = 0; i < hws.length(); i++) {
+             String c = String.valueOf(hws.charAt(i));
+-            Matcher m = Pattern.compile("\\h").matcher(prefix + c + suffix);
++            PatternMatcher m = Pattern.compile("\\h").matcher(prefix + c + suffix);
+             assertTrue(m.find() && c.equals(m.group()));
+             m = Pattern.compile("[\\h]").matcher(prefix + c + suffix);
+             assertTrue(m.find() && c.equals(m.group()));
+@@ -4020,7 +4020,7 @@
+         }
+         for (int i = 0; i < vws.length(); i++) {
+             String c = String.valueOf(vws.charAt(i));
+-            Matcher m = Pattern.compile("\\v").matcher(prefix + c + suffix);
++            PatternMatcher m = Pattern.compile("\\v").matcher(prefix + c + suffix);
+             assertTrue(m.find() && c.equals(m.group()));
+             m = Pattern.compile("[\\v]").matcher(prefix + c + suffix);
+             assertTrue(m.find() && c.equals(m.group()));
+@@ -4087,7 +4087,7 @@
+                                           "test(\\P{IsControl})+(@[a-zA-Z.]+)",
+                                           "test(\\P{IsControl})*(@[a-zA-Z.]+)",
+                                         }) {
+-            Matcher m = Pattern.compile(pStr, Pattern.CASE_INSENSITIVE)
++            PatternMatcher m = Pattern.compile(pStr, Pattern.CASE_INSENSITIVE)
+                                .matcher(input);
+             assertFalse(m.find());
+         }
+@@ -4192,7 +4192,7 @@
+         }
+         Pattern p = Pattern.compile("\\X");
+         // (1) test \X directly
+-        Matcher m = p.matcher(src.toString());
++        PatternMatcher m = p.matcher(src.toString());
+         for (String g : graphemes) {
+             // System.out.printf("     grapheme:=[%s]%n", g);
+             String group = null;
+@@ -4454,7 +4454,7 @@
+                 ? new Pattern[] { Pattern.compile(patStr) }  // no quantifiers
+                 : new Pattern[] { Pattern.compile(patStr),          // greedy
+                                   Pattern.compile(patStr + "?") };  // reluctant
+-            Matcher m = pats[0].matcher("");
++            PatternMatcher m = pats[0].matcher("");
+             for (Pattern p : pats) {
+                 m.usePattern(p);
+                 for (int len : cases.get(patStr)) {
+@@ -4533,7 +4533,7 @@
+         String input = "\ud801\udc37";
+ 
+         Pattern p = Pattern.compile(".+");
+-        Matcher m = p.matcher(input);
++        PatternMatcher m = p.matcher(input);
+         m.region(0, 1);
+ 
+         boolean ok = m.find();
+diff -ruN a/SplitWithDelimitersTest.java b/SplitWithDelimitersTest.java
+--- SplitWithDelimitersTest.java	2027-01-01 13:20:15
++++ SplitWithDelimitersTest.java	2027-01-01 13:20:22
+@@ -33,7 +33,7 @@
+ import org.junit.jupiter.params.provider.MethodSource;
+ 
+ import java.util.Arrays;
+-import java.util.regex.Pattern;
++import io.github.jemmix.tdfa.Pattern;
+ 
+ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+ import static org.junit.jupiter.params.provider.Arguments.arguments;

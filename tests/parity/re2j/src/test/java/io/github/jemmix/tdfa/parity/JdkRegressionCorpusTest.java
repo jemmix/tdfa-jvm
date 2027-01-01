@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * OpenJDK {@code java.util.regex} regression corpus (vendored from
- * {@code test/jdk/java/util/Regex}, GPLv2+CE — test-only use).
+ * {@code test/jdk/java/util/regex}, GPLv2+CE — test-only use).
  *
  * <p>Each case is a 3-line triplet (pattern / input / expected) in the format
  * consumed by RegExTest.processFile.

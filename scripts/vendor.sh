@@ -149,15 +149,40 @@ testregex/LICENSE resources testregex/LICENSE
 MAP
             ;;
         openjdk-regex)
-            # OpenJDK java.util.regex regression corpus (GPLv2+CE, test-only).
-            # The 3-line pattern/input/expected files consumed by
-            # JdkRegressionCorpusTest. NOTE: `refresh` clones the full jdk repo
-            # (heavy); prefer a sparse/blobless clone of test/jdk/java/util/Regex
-            # and rebuild the tarball manually at the same layout.
+            # OpenJDK java.util.regex tests (GPLv2+CE, test-only): the
+            # 3-line pattern/input/expected corpora consumed by
+            # JdkRegressionCorpusTest, and the test classes :tests:parity:
+            # jdk-suite compiles against the jur facade (the facade-type
+            # rewrite rides patches/openjdk-regex/, applied to the copied
+            # sources). Out of the copy map on purpose: PatternStreamTest
+            # (needs the java.util.stream bootlib test framework on the boot
+            # class path), NegativeArraySize (5 GB heap, asserts an OOM),
+            # whitebox/GraphemeTest (tests jdk.internal.util.regex.Grapheme,
+            # the JDK's own class, not the Pattern surface). The UCD data
+            # files are the suite's own inputs at the vendored SHA (the
+            # unicodedata dir the tests' UCDFiles points at). The directory
+            # is `regex` upstream — a case-sensitive FS must see that
+            # spelling. NOTE: `refresh` clones the full jdk repo (heavy);
+            # prefer a sparse/blobless clone and rebuild the tarball
+            # manually at the same layout.
             cat <<'MAP'
-openjdk-regex/test/jdk/java/util/Regex/TestCases.txt resources openjdk-regex/TestCases.txt
-openjdk-regex/test/jdk/java/util/Regex/BMPTestCases.txt resources openjdk-regex/BMPTestCases.txt
-openjdk-regex/test/jdk/java/util/Regex/SupplementaryTestCases.txt resources openjdk-regex/SupplementaryTestCases.txt
+openjdk-regex/test/jdk/java/util/regex/TestCases.txt resources openjdk-regex/TestCases.txt
+openjdk-regex/test/jdk/java/util/regex/BMPTestCases.txt resources openjdk-regex/BMPTestCases.txt
+openjdk-regex/test/jdk/java/util/regex/SupplementaryTestCases.txt resources openjdk-regex/SupplementaryTestCases.txt
+openjdk-regex/test/jdk/java/util/regex/GraphemeTestCases.txt resources openjdk-regex/GraphemeTestCases.txt
+openjdk-regex/test/jdk/java/util/regex/RegExTest.java java RegExTest.java
+openjdk-regex/test/jdk/java/util/regex/NamedGroupsTests.java java NamedGroupsTests.java
+openjdk-regex/test/jdk/java/util/regex/CaseFoldingTest.java java CaseFoldingTest.java
+openjdk-regex/test/jdk/java/util/regex/ImmutableMatchResultTest.java java ImmutableMatchResultTest.java
+openjdk-regex/test/jdk/java/util/regex/SplitWithDelimitersTest.java java SplitWithDelimitersTest.java
+openjdk-regex/test/jdk/java/util/regex/POSIX_ASCII.java java POSIX_ASCII.java
+openjdk-regex/test/jdk/java/util/regex/POSIX_Unicode.java java POSIX_Unicode.java
+openjdk-regex/test/lib/jdk/test/lib/RandomFactory.java java jdk/test/lib/RandomFactory.java
+openjdk-regex/test/jdk/lib/testlibrary/java/lang/UCDFiles.java java UCDFiles.java
+openjdk-regex/src/java.base/share/data/unicodedata/CaseFolding.txt resources openjdk-regex/unicodedata/CaseFolding.txt
+openjdk-regex/src/java.base/share/data/unicodedata/emoji/emoji-data.txt resources openjdk-regex/unicodedata/emoji/emoji-data.txt
+openjdk-regex/src/java.base/share/data/unicodedata/auxiliary/GraphemeBreakProperty.txt resources openjdk-regex/unicodedata/auxiliary/GraphemeBreakProperty.txt
+openjdk-regex/src/java.base/share/data/unicodedata/auxiliary/GraphemeBreakTest.txt resources openjdk-regex/unicodedata/auxiliary/GraphemeBreakTest.txt
 MAP
             ;;
         *)
