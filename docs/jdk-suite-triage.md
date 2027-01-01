@@ -20,6 +20,9 @@ it found.
 > - **G1 fixed** — nested classes and `&&`. Corpus: 132 wrong answers →
 >   3 (the remaining three are G6's lenient `{…}`). Pinned by
 >   `NestedClassTest`, 127 cells on both tiers against the live JDK.
+> - **G7 fixed** — escaped literals fold under `(?i)`. `CaseFoldingTest`:
+>   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
+>   on both tiers against the live JDK.
 
 ## What runs
 
@@ -167,7 +170,14 @@ Related, same family: `[[:alpha:]]` is read as a POSIX class (matches `b`);
 the JDK has no POSIX bracket expressions and reads the characters. Ledger:
 `badIntersectionSyntax`, `illegalRepetitionRange`.
 
-### G7 — under `(?i)`, an escaped literal does not fold
+### G7 — under `(?i)`, an escaped literal does not fold — FIXED
+
+> Fixed 2027-01-01: every escape path funnels through `literalAtom`, which
+> now yields the folded atom under `(?i)`. With it, an identity escape of
+> a supplementary character (`\𐐀`) is read as one code point — it used
+> to lose the low surrogate. The re2j lane follows (its oracle folds
+> escapes too; `MeaningResolutionTest` had pinned the old reading as
+> "pre-existing").
 
 ```
 (?i)\u0041    on "a"    jdk true   tdfa false
