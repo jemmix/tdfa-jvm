@@ -831,11 +831,18 @@ public final class Parser {
         return CaseFoldTable.universeFold(cp, unicodeCase || unicodeShorthand, provider);
     }
 
-    /** Atom for one literal codepoint. BMP stays {@link Ast.Symbol}; a
-     *  supplementary codepoint becomes a single-codepoint {@link CharClass},
-     *  the same shape {@code \x{...}} produces, because the engine's alphabet
-     *  is codepoints — one transition consumes exactly one. */
-    private static Ast literalAtom(int cp) {
+    /** Atom for one literal codepoint read through an escape: a hex escape,
+     *  a named character, a control escape, an octal or an identity escape.
+     *  Under {@code (?i)} it is the folded atom, as a raw literal is: java's
+     *  escapes go through {@code newSingle}, which the flag wraps case
+     *  insensitively like any single character. BMP stays {@link Ast.Symbol};
+     *  a supplementary codepoint becomes a single-codepoint {@link CharClass},
+     *  the same shape a braced hex escape produces, because the engine's
+     *  alphabet is codepoints — one transition consumes exactly one. */
+    private Ast literalAtom(int cp) {
+        if (caseInsensitive) {
+            return new Ast.FoldLiteral(cp, unicodeCase || unicodeShorthand);
+        }
         return cp <= 0xFFFF ? new Ast.Symbol((char) cp) : new CharClass(new int[]{cp, cp}, false);
     }
 
@@ -1683,8 +1690,8 @@ public final class Parser {
                 // above); re2j keeps the bare-NUL reading.
                 throw fail(this, "invalid escape sequence: \\0");
             }
-            literalKind = 1; // <= 0xFF: never supplementary, never folds
-            return new Ast.Symbol((char) octalValue(c));
+            literalKind = 1; // <= 0xFF: never supplementary
+            return literalAtom(octalValue(c));
         }
         // The java.util.regex-only escapes (ESCAPES_RE2 unset); under the
         // axis the letters reject here — re2j's alphabet ("invalid escape
@@ -1799,8 +1806,14 @@ public final class Parser {
                 if (c < 128 && Character.isLetterOrDigit(c)) {
                     throw fail(this, "invalid escape sequence: \\" + c);
                 }
-                literalKind = literalKindOf(c); // java folds identity escapes via single()
-                return new Ast.Symbol(c);
+                // A supplementary character is one unit here, as everywhere
+                // else the pattern is read.
+                int cp = c;
+                if (Character.isHighSurrogate(c) && pos < src.length() && Character.isLowSurrogate(src.charAt(pos))) {
+                    cp = Character.toCodePoint(c, src.charAt(pos));
+                    pos++;
+                }
+                return literalAtom(cp); // java folds identity escapes via single()
             }
         }
     }

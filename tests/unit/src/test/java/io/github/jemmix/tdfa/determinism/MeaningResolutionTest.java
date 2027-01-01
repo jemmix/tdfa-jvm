@@ -187,12 +187,14 @@ class MeaningResolutionTest {
         reading("re2 (?i)s folds \u017F", "(?i)s", RE2, "\u017F", true);
         reading("re2 (?i)k folds the Kelvin sign", "(?i)k", RE2, "\u212A", true);
         reading("jur bare CI stays at the ASCII pairs", "(?i)k", JUR, "\u212A", false);
-        // A supplementary orbit (Deseret): full universe only — via the RAW
-        // literal path (the hex/backslash-u escapes stay fold-inert, a
-        // pinned pre-existing reading the resolver preserves).
+        // A supplementary orbit (Deseret): full universe only, raw literal
+        // and escape alike — an escaped literal folds as the raw one does
+        // (java's escapes go through newSingle; re2j folds them too).
         reading("re2 folds the raw supplementary pair", "(?i)\uD801\uDC00", RE2, "\uD801\uDC28", true);
+        reading("re2 folds the hex-escaped supplementary", "(?i)\\x{10400}", RE2, "\uD801\uDC28", true);
+        reading("re2 folds the backslash-u-escaped BMP letter", "(?i)\\u0073", RE2, "\u017F", true);
         reading("jur bare CI never folds a supplementary", "(?i)\uD801\uDC00", JUR, "\uD801\uDC28", false);
-        reading("\\x{} escapes stay fold-inert (pre-existing reading)", "(?i)\\x{10400}", RE2, "\uD801\uDC28", false);
+        reading("jur bare CI never folds an escaped supplementary", "(?i)\\x{10400}", JUR, "\uD801\uDC28", false);
         // A literal with no counterparts demotes to the plain literal.
         pin("(?i)5", JUR, "5", true);
         // The quoted-literal fold path takes the same reading.

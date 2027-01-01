@@ -20,7 +20,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Truncated \X exits differ: 13 cells, kernel-merge wall ([status](docs/fuzz-jur-2026-11-25.md#status-2026-12-15-what-still-differs-from-the-jdk))
 - [ ] Possessive exit-accept race: 56 cells differ ([boundary](docs/atomic-groups.md#the-boundary-the-exits-accept-can-precede-the-iterations-completion))
 - [ ] Atomic invocations need a kernel split; shapes refuse ([record](docs/fuzz-jur-2026-11-25.md#the-overnight-soak-2026-122324-what-it-found-what-landed-what-refuses))
-- [ ] `(?i)` escaped literals, titlecase class: 5884 cells ([triage](docs/jdk-suite-triage.md))
+- [ ] `(?iu)` single-member class misses titlecase partner ([triage](docs/jdk-suite-triage.md))
 - [ ] `find()` after failed `find()` succeeds again ([triage](docs/jdk-suite-triage.md))
 - [ ] `CANON_EQ` class of composed chars throws ([triage](docs/jdk-suite-triage.md))
 - [ ] `\X` truncates ZWJ sequences with emoji modifiers ([triage](docs/jdk-suite-triage.md))

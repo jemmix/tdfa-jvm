@@ -37,8 +37,9 @@ RegExTest#octalTest | engine-bug | expected [true] but found [false] | G5
 # G6 lenient parser: JDK-invalid syntax compiles
 RegExTest#badIntersectionSyntax | engine-bug | Expected PatternSyntaxException to be thrown, but nothing was thrown | G6
 RegExTest#illegalRepetitionRange | engine-bug | Expected PatternSyntaxException to be thrown, but nothing was thrown | G6
-# G7 + G8 (?iu): escaped literals do not fold; a single-member class misses titlecase
-CaseFoldingTest#testUnicodeCaseInsensitiveMatch | engine-bug | expected: <5884> but was: <0> | G7 G8
+# G7 fixed 2027-01-01 (5 880 of the 5 884 errors). G8: a single-member class
+# misses the titlecase partner — [ǆ] on ǅ, [ǈ] [ǌ] [ǲ].
+CaseFoldingTest#testUnicodeCaseInsensitiveMatch | engine-bug | expected: <4> but was: <0> | G8
 
 # ---- API gaps: the surface the tests bind to is missing or shaped differently ----
 # A1 \p{...} names: POSIX family, Is/In prefixes, javaXxx classes rejected
