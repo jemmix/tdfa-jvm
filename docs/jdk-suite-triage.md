@@ -29,7 +29,8 @@ it found.
 > - **G9 + G10 fixed** — `hitEnd`/`requireEnd` answer for the last executed
 >   search across `reset()`/`reset(input)`/`region()` (which used to
 >   throw). `FindProtocolTest` 76 cells; the random-sequence probe is at
->   0 divergences over 4 seeds x both backends apart from G11's message.
+>   0 divergences over 4 seeds x both backends once G11's message landed.
+> - **G11 fixed** — the matcher's exception texts are java's verbatim.
 > - **G8 fixed** — a contiguous fold orbit is read as ranges.
 >   `CaseFoldingTest`: 4 → 0, green. Pinned by `ClassMemberOrbitTest`, 144
 >   cells on both tiers against the live JDK; 37 056 cells (every cased
@@ -192,10 +193,14 @@ It does not: for `$` over "ab\n" java answers `true/true` across a
 > `StringIndexOutOfBoundsException: Index -1 out of bounds for length 4`
 > (java: true). G9's kept inputs close it.
 
-### G11 — `find(n)` out-of-range message
+### G11 — `find(n)` out-of-range message — FIXED
 
-java: "Illegal start index"; ours: "start index out of bounds: N". Open,
-with A3's message family.
+> Fixed 2027-01-01. The matcher's exception texts are java's verbatim:
+> `find(n)`'s "Illegal start index", `region()`'s "start"/"end"/"start >
+> end", "No match found" before a match (was "perhaps no match
+> attempted"), "No group N" for a group the pattern does not have, "No
+> group with name<x>". Pinned by `MatcherMessagesTest` against the live
+> JDK. (A3, the PatternSyntaxException texts, is the rest of the family.)
 
 ### G3 — `CANON_EQ` over a class holding composed characters throws
 
@@ -409,8 +414,8 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
    far.~~ Fixed: on the JDK grammar only, so the re2j reading is untouched.
 2. ~~**G7** (one atom kind) and **G8** (one class fold) — `(?i)`
    correctness, 5 884 errors between them.~~ Both fixed.
-3. ~~**G2, G9, G10**~~ fixed; **G3** — a state bug with a one-line
-   reproducer; **G11**, a message.
+3. ~~**G2, G9, G10, G11**~~ fixed; **G3** — a state bug with a one-line
+   reproducer.
 4. **A1** — a table of names onto predicates the provider already has.
 5. **G6, A3, A4, A5** — error-surface parity.
 6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a
