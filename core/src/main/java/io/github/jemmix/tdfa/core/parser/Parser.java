@@ -228,6 +228,9 @@ public final class Parser {
     /** The frozen {@link #rootBeginState} verdict (see there): the root's
      *  first part was the bare begin anchor, no body-bearing group before
      *  it, no root alternation. */
+    /** Set by the group parser for a flags-only group ((?i), (?x)), consumed
+     *  by the quantifier tail of THAT atom. */
+    private boolean flagsOnlyGroup;
     private boolean rootBeginAnchor;
 
     /** A '|' arrived at the root level — the root alternation heads the
@@ -728,7 +731,23 @@ public final class Parser {
 
     /** repeat := atom quantifier? */
     private Ast parseRepeat() {
-        return applyQuantifier(parseAtom());
+        Ast atom = applyQuantifier(parseAtom());
+        // java's stacked quantifier (live-JDK probed): a counted closure
+        // after a quantified atom quantifies an EMPTY atom, not the
+        // quantified one — a{2}{3} is a{2}(?:){3}, which matches "aa";
+        // (ab){2}{2} matches "abab". re2j rejects the shape as nested
+        // repetition.
+        while (options.escapes() == EscapeAlphabet.JDK && pos < src.length() && peek() == '{') {
+            int at = pos;
+            boolean quantifier = parseBraces() != null;
+            pos = at;
+            if (!quantifier) {
+                break; // the error is the next atom's to give
+            }
+            flagsOnlyGroup = false;
+            atom = cat(atom, applyQuantifier(new Ast.Empty()));
+        }
+        return atom;
     }
 
     /** Quantifier tail of {@code repeat := atom quantifier?} — shared by
@@ -742,6 +761,10 @@ public final class Parser {
             return atom;
         }
         char c = peek();
+        if (flagsOnlyGroup && options.escapes() == EscapeAlphabet.JDK && (c == '*' || c == '+' || c == '?')) {
+            throw fail(this, "dangling meta character '" + c + "'");
+        }
+        flagsOnlyGroup = false;
         int min, max;
         if (c == '*') {
             pos++;
@@ -758,6 +781,11 @@ public final class Parser {
         } else if (c == '{') {
             int[] bounds = parseBraces();
             if (bounds == null) {
+                if (options.escapes() == EscapeAlphabet.JDK) {
+                    // java: a '{' after an atom is a quantifier or an error
+                    // (.{}, .{x}, .{,}, .{-1}, a{^InGreek} all reject)
+                    throw fail(this, "illegal repetition");
+                }
                 return atom;
             }
             min = bounds[0];
@@ -769,16 +797,20 @@ public final class Parser {
         // Greedy by default; re2j's U flag inverts the default (a trailing ?
         // then selects the OTHER mode, per RE2 ungreedy semantics).
         boolean greedy = !ungreedy;
+        boolean lazy = false;
         if (pos < src.length() && peek() == '?') {
             pos++;
             greedy = ungreedy;
+            lazy = true;
         }
         // Possessive suffix (the JUR reading only — re2j's alphabet has no
         // possessive quantifiers): maximal munch, never give back. Parsed
         // BEFORE the nested-repetition guard so a++ is the possessive plus
         // and a+++ / a++? still reject as nested (java's own shape).
         boolean possessive = false;
-        if (pos < src.length() && peek() == '+' && options.escapes() == EscapeAlphabet.JDK) {
+        // Only straight after the quantifier: a{2}?+ and a*?+ are java's
+        // "Dangling meta character", not a lazy possessive.
+        if (pos < src.length() && peek() == '+' && options.escapes() == EscapeAlphabet.JDK && !lazy) {
             pos++;
             possessive = true;
         }
@@ -794,7 +826,10 @@ public final class Parser {
             if (n == '*' || n == '+' || n == '?') {
                 throw fail(this, "invalid nested repetition operator");
             }
-            if (n == '{' && parseBraces() != null) {
+            // java allows a counted closure after any quantifier (a*{2},
+            // a{2}{3}, a{2}?{2}); re2j does not — and there the {..} that
+            // IS a quantifier was already consumed as one above.
+            if (n == '{' && options.escapes() != EscapeAlphabet.JDK && parseBraces() != null) {
                 throw fail(this, "invalid nested repetition operator");
             }
         }
@@ -859,6 +894,7 @@ public final class Parser {
 
     /** atom := class | dot | anchor | escape | literal — groups are handled
      *  by the caller ({@link #parseAlt()}'s loop) so nesting never recurses. */
+
     private Ast parseAtom() {
         literalKind = 0; // the literal branches below raise it (run detector)
         char c = cur();
@@ -902,15 +938,37 @@ public final class Parser {
         }
         // A quantifier at atom position (start of pattern, after '(' or '|')
         // has nothing to repeat: re2j fails "missing argument to repetition
-        // operator". An INVALID brace form ({,2}) is still a literal '{'.
+        // operator". An INVALID brace form ({,2}) is still a literal '{' —
+        // except on the JDK grammar: there a '{' at atom position is a
+        // literal only when a digit follows and a '}' closes it somewhere
+        // later ({2,3} is the text "{2,3}"); anything else is java's
+        // "Illegal repetition" ({a}, {,2}, { }) or "Unclosed counted closure"
+        // ({2).
         if (c == '*' || c == '+' || c == '?') {
             throw fail(this, "missing argument to repetition operator");
         }
         if (c == '{') {
-            if (parseBraces() != null) {
+            if (options.escapes() == EscapeAlphabet.JDK) {
+                // ... and only when the body is a well-formed quantifier's:
+                // {2,3} is the text "{2,3}", {2&} and {2x} are java's
+                // "Unclosed counted closure".
+                boolean digit = pos + 1 < src.length() && src.charAt(pos + 1) >= '0' && src.charAt(pos + 1) <= '9';
+                if (!digit) {
+                    throw fail(this, "illegal repetition");
+                }
+                int atBrace = pos;
+                if (parseBraces() == null) {
+                    throw fail(this, "unclosed counted closure");
+                }
+                pos = atBrace; // a probe
+                // java: a quantifier with nothing to repeat quantifies the
+                // empty atom — {2} and {2,3} match the empty string
+                // (live-JDK probed). The tail below applies it.
+                return new Ast.Empty();
+            } else if (parseBraces() != null) {
                 throw fail(this, "missing argument to repetition operator");
             }
-            // not a quantifier: fall through, '{' is a literal
+            // fall through, '{' is a literal
         }
         int cp = Alphabet.decode(src, pos, src.length());
         pos += Alphabet.width(cp);
@@ -1045,6 +1103,7 @@ public final class Parser {
                     for (Map.Entry<FlagAction, Boolean> e : pending.entrySet()) {
                         applyFlagAction(e.getKey(), e.getValue());
                     }
+                    flagsOnlyGroup = true; // java: (?i)* is "Dangling meta character"; (?i){2} is fine
                     return new Ast.Empty(); // flag-only group, continue — no frame, no restore
                 }
             }
@@ -1200,13 +1259,29 @@ public final class Parser {
         // `&&` (or before the first / after the last — java lets them be
         // empty). Null until the class has one.
         List<List<Ast.ClassExpr.Item>> intersect = null;
+        // An odd ampersand run occurred: from there on java rejects every
+        // empty operand and every further odd run (see the run handling).
+        boolean ampersandUnion = false;
         // POSIX/RE2: a `]` as the FIRST char in the class (after an optional `^`)
         // is a literal class member, not the terminator. So `[]]` matches a single `]`,
         // `[]a]` matches `]` or `a`, etc.
         if (peek() == ']') {
-            items.add(new Ast.ClassExpr.Member(']', ']', false));
-            memberFlip(']');
             pos++;
+            int lo = ']';
+            int hi = lo;
+            // The leading `]` is a member like any other: it can open a
+            // range ([]-x] is ']' through 'x'), and a dash can end in it.
+            if (pos + 1 < src.length() && peek() == '-' && src.charAt(pos + 1) != ']') {
+                pos++;
+                hi = parseClassChar();
+                if (hi < lo) {
+                    throw fail(this, "inverted range in class");
+                }
+                rangeFlip(lo, hi);
+            } else {
+                memberFlip(lo);
+            }
+            items.add(new Ast.ClassExpr.Member(lo, hi, hi != lo));
         }
         // The JDK class grammar nests: a `[` inside a class opens a class
         // (never a literal — `\[` spells the character), and `&&`
@@ -1228,12 +1303,51 @@ public final class Parser {
                 items.add(new Ast.ClassExpr.Nested(parseClass()));
                 continue;
             }
-            if (jdkGrammar && peek() == '&' && peekAhead() == '&') {
-                pos += 2;
+            if (jdkGrammar && peek() == '&') {
+                // A run of ampersands (live-JDK probed). One, or an odd
+                // number of three or more: a literal '&' joins the current
+                // operand, no operator ([a&b]; [a&&&b] is {a, &, b}). An
+                // even number: '&&' operators back to back — empty operands
+                // in between ([a&&&&b] is a ∩ ∅ ∩ b, empty). Only [&&a] may
+                // lead with ampersands, and after a dropped intersection
+                // java rejects every empty operand and further odd run
+                // ([A&&&b&&], [A&&&b&&&c]).
+                int run = 0;
+                while (pos + run < src.length() && src.charAt(pos + run) == '&') {
+                    run++;
+                }
+                if (run >= 3 && items.isEmpty() && intersect == null) {
+                    throw fail(this, "bad class syntax");
+                }
+                if ((run & 1) == 1) {
+                    if (run >= 3 && ampersandUnion) {
+                        throw fail(this, "bad intersection syntax");
+                    }
+                    pos += run;
+                    items.add(new Ast.ClassExpr.Member('&', '&', false));
+                    memberFlip('&');
+                    if (run >= 3) {
+                        ampersandUnion = true;
+                    }
+                    continue;
+                }
+                // an empty operand after an operand that mixes wider members
+                // with single characters: java's "Bad intersection syntax"
+                if (ampersandUnion && run >= 4 || run >= 4 && endsInBitsAfterWider(items) || run >= 2 && items.isEmpty()
+                    && intersect != null && endsInBitsAfterWider(intersect.get(intersect.size() - 1))) {
+                    throw fail(this, "bad intersection syntax");
+                }
+                pos += run;
                 if (intersect == null) {
                     intersect = new ArrayList<>(2);
                 }
-                intersect.add(items);
+                if (!items.isEmpty()) {
+                    intersect.add(items);
+                    run -= 2;
+                }
+                for (; run >= 2; run -= 2) {
+                    intersect.add(new ArrayList<>()); // the empty operands between the operators
+                }
                 items = new ArrayList<>();
                 continue;
             }
@@ -1309,9 +1423,14 @@ public final class Parser {
             items.add(new Ast.ClassExpr.Member(lo, hi, dashed));
         }
         expect(']');
-        if (intersect != null && items.isEmpty() && intersect.stream().allMatch(List::isEmpty)) {
-            // `[&&]`: nothing on either side (java's "Bad class syntax").
-            throw fail(this, "bad class syntax: '&&' with no class content");
+        if (intersect != null && items.isEmpty()) {
+            if (intersect.stream().allMatch(List::isEmpty)) {
+                // `[&&]`: nothing on either side (java's "Bad class syntax").
+                throw fail(this, "bad class syntax: '&&' with no class content");
+            }
+            if (ampersandUnion || endsInBitsAfterWider(intersect.get(intersect.size() - 1))) {
+                throw fail(this, "bad intersection syntax"); // [A&&&b&&], [\w a&&]
+            }
         }
         return new Ast.ClassExpr(items, negated, caseInsensitive, unicodeCase || unicodeShorthand,
             intersect == null ? null : intersect.subList(0, intersect.size()));
@@ -1337,6 +1456,21 @@ public final class Parser {
             default :
                 return null;
         }
+    }
+
+    /** java's "Bad intersection syntax" shape (live-JDK probed): the
+     *  operand ends in single-character members below U+0100 — the ones its
+     *  bit class holds — while an earlier member is something wider (a
+     *  property, a nested class, a range, a character above U+00FF). */
+    private static boolean endsInBitsAfterWider(List<Ast.ClassExpr.Item> operand) {
+        boolean wider = false, lastIsBit = false;
+        for (Ast.ClassExpr.Item item : operand) {
+            boolean bit = item instanceof Ast.ClassExpr.Member && ((Ast.ClassExpr.Member) item).lo < 0x100
+                && !((Ast.ClassExpr.Member) item).written;
+            wider |= !bit;
+            lastIsBit = bit;
+        }
+        return wider && lastIsBit;
     }
 
     /** The shorthand letters both alphabets share, in and out of a class. */
@@ -2371,8 +2505,12 @@ public final class Parser {
         } // not a quantifier; treat as literal '{'
         int min = parseRepeatCount(src, start, pos);
         int max = min;
+        // (?x): whitespace may surround the comma — nowhere else (java:
+        // a{2 , 3} is a quantifier, a{ 2 } and a{2, 3 } are errors)
+        skipComments();
         if (peek() == ',') {
             pos++;
+            skipComments();
             int mStart = pos;
             while (pos < src.length() && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') {
                 pos++;

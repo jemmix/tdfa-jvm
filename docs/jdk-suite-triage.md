@@ -23,6 +23,9 @@ it found.
 > - **G7 fixed** — escaped literals fold under `(?i)`. `CaseFoldingTest`:
 >   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
 >   on both tiers against the live JDK.
+> - **G6 fixed** — the lenient parser (braces, stacked quantifiers,
+>   ampersand runs, the leading `]` range). `BraceGrammarTest` 1 626 cells.
+>   Its probe filed G14.
 > - **A1 fixed** — the `\p{…}` names, resolved as java resolves them
 >   (236 spellings, whole-space sweep, 0 divergences). Five tests pass; it
 >   filed A13.
@@ -239,7 +242,51 @@ the other 680 rows agree. Ledger: `grapheme`.
 `\0007` on `"\u0007"`: jdk true, tdfa false. (`\007`, `\07`, `\040` agree.)
 Ledger: `octalTest`.
 
-### G6 — the lenient parser: what the JDK rejects compiles
+### G6 — the lenient parser: what the JDK rejects compiles — FIXED
+
+> Fixed 2026-01-02. On the JDK grammar the parser now reads braces,
+> quantifiers and ampersands the way java does, every rule live-JDK probed:
+>
+> - **braces.** A `{` after an atom is a quantifier or an error
+>   (`.{}`, `.{x}`, `.{,}`, `.{,3}`, `.{2,1}`, `a{^InGreek}` reject). A
+>   quantifier-shaped `{` with nothing to repeat quantifies the EMPTY atom
+>   (`{2}` and `{2,3}` match the empty string; `{2,3}}` is the text
+>   `{2,3}`); any other brace there is an error (`{a}`, `{2x}`, `{2&}`,
+>   `{2`). Under `(?x)` whitespace may surround the comma, nowhere else.
+> - **stacked quantifiers.** A counted closure after a quantified atom
+>   quantifies an EMPTY atom, not the quantified one: `a{2}{3}` is
+>   `a{2}(?:){3}` and matches `"aa"`, `(ab){2}{2}` matches `"abab"`.
+> - **`(?i)*`** is an error (a quantifier after a flags-only group);
+>   `(?s){2}` is not. A possessive `+` follows the quantifier only:
+>   `a{2}?+`, `a*?+` reject (the parser used to read them as lazy
+>   possessives).
+> - **`\p{^X}`** is not java's spelling (it has no inner negation;
+>   `\P{X}` is its). Kept as the engine's extension — the re2j lineage's
+>   spelling, like `\p{Any}` and bare script names, and already pinned as
+>   an accept-divergence by `CharClassParityTest`.
+> - **the leading `]` of a class opens a range**: `[]-x]` is `]`–`x` (it
+>   used to be the four characters `]`, `-`, `x`).
+> - **ampersands.** One, or an odd number of three or more, is a literal
+>   `&` and no operator (`[a&&&b]` is `{a, &, b}`); an even number is `&&`
+>   operators back to back, empty operands in between. Only `[&&a]` may
+>   lead with ampersands. An empty operand is an error after an operand
+>   that mixes wider members with single characters below U+0100
+>   (`[\w a&&]`, `[a-cd&&]`, the JDK's own `[˜\H +F&&]`), and after a
+>   dropped intersection every empty operand and further odd run is
+>   (`[A&&&b&&]`, `[A&&&b&&&c]`).
+>
+> Evidence: `BraceGrammarTest` — 1 626 cells against the live JDK, both
+> tiers; the exhaustive `&`-alphabet table over single-character members
+> (20 000 classes), 0 divergences; a random fuzz over brace/quantifier/
+> ampersand tokens, 320 000 patterns, 0 acceptance and 0 match divergences
+> on both backends. The re2j lane keeps its readings (an invalid brace is a
+> literal there; a stacked closure is a nested repetition).
+>
+> **Residual, filed as G14:** the same fuzz with property, range and
+> nested-class members mixed into empty operands. `[[:alpha:]]` was fixed
+> with G1.
+
+Before the fix:
 
 ```
 [˜\H +F&&]   jdk: PatternSyntaxException (Bad intersection)   tdfa: compiles, matches "x"
@@ -247,9 +294,24 @@ Ledger: `octalTest`.
 a{^InGreek}  corpus expects `error`                             tdfa: compiles, no match
 ```
 
-Related, same family: `[[:alpha:]]` is read as a POSIX class (matches `b`);
-the JDK has no POSIX bracket expressions and reads the characters. Ledger:
-`badIntersectionSyntax`, `illegalRepetitionRange`.
+The ledger's `badIntersectionSyntax` and `illegalRepetitionRange` reject
+as java does now and stop on the message texts (A3's family).
+
+### G14 — `&&` with an empty operand beside property, range or nested members
+
+java's answer depends on its internal node types, not on a rule I could
+state: over classes built from `a b & && \w [c] x-y &&&` (length ≤ 5,
+20 000 random), **894 diverge** — 145 of them without any empty operand.
+Reproducers:
+
+```
+[\w\W&&]     java: empty        ours: everything
+[\H\w&&]     java: keeps \w     ours: \H ∪ \w
+[&&\w&&]     java: \w           ours: \w ∪ &  …  [\w&&&&a] java: error
+```
+
+The single-character slice is exact (G6). Open; the generator is the
+alphabet above with the `a`,`b` membership probe.
 
 ### G7 — under `(?i)`, an escaped literal does not fold — FIXED
 
@@ -476,7 +538,10 @@ short patterns pays it.
 
 `process*TestCases` stop at the first mismatch. A scratch run that collects
 instead, before any fix: **266 of the corpus's 866 cases diverge** on this
-lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
+lane — 31%. After G1: 137 (3 wrong answers, 134 rejections). After G6 and
+A1 (2026-01-02): **0 wrong answers, 52 rejections** — 47 of them the
+by-design backreference and lookaround refusals, 5 the `\Q…\E` in a class
+(A12).
 
 | | count | cause |
 |---|---|---|
@@ -496,6 +561,7 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
 3. ~~**G2, G9, G10, G11**~~ fixed; **G3** fixed too — its probe filed
    **G12**, `CANON_EQ` class normalization (feature-sized).
 4. ~~**A1**~~ fixed; **A13** — java's bare-`(?i)` reading of a category.
-5. **G6, A3, A4, A5** — error-surface parity.
+5. ~~**G6**~~ fixed (residual **G14**); **A3, A4, A5** — error-surface
+   parity.
 6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a
    caller's `catch`.
