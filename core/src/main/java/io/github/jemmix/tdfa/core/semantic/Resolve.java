@@ -539,14 +539,18 @@ public final class Resolve {
     }
 
     /** Every codepoint of [lo, hi] that has a fold counterpart under the
-     *  universe contributes its orbit as singletons. */
+     *  universe contributes its orbit. The universe answers flattened lo/hi
+     *  RANGES ({@link UnicodeDataProvider#foldCounterparts(int)}), which are
+     *  taken pair by pair: read as singletons, a contiguous orbit keeps only
+     *  its two ends — the digraph triples Ǆ-ǅ-ǆ lost their titlecase letter
+     *  in every single-member class under (?iu). */
     private void addOrbit(List<int[]> ivs, int lo, int hi, boolean uni) {
         for (int cp = lo; cp <= hi; cp++) {
             meter.tick(BudgetWeights.FOLD_SCAN_CODEPOINT_TICKS);
             int[] fr = CaseFoldTable.universeFold(cp, uni, provider);
             if (fr != null) {
-                for (int v : fr) {
-                    ivs.add(new int[]{v, v});
+                for (int i = 0; i + 1 < fr.length; i += 2) {
+                    ivs.add(new int[]{fr[i], fr[i + 1]});
                 }
             }
         }
