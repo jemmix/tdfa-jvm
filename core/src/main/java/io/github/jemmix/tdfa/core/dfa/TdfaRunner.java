@@ -937,7 +937,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             } else if (op == Tdfa.OP_SET_NIL) {
                 regs[dst] = -1;
             } else if (op == Tdfa.OP_APPEND_POS) {
-                // multi-valued artifacts only (validated at construction);
+                // multi-valued artifacts only (the artifact checks in the unit suite);
                 // tree is non-null exactly for those walks
                 regs[dst] = tree.append(regs[ops[j + 2]], pos);
             } else {
