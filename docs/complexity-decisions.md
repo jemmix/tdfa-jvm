@@ -27,7 +27,7 @@ link.
   that one family (`qodana-ci.yaml`); the rest classified — 50 would make
   the code worse. Evidence: [qodana-analysis.md](qodana-analysis.md).
   Left open there: baseline mode vs javadoc-only until the beauty batch.
-- [ ] **6. PikeSim — product or test tool** ([C34](complexity-review.md#c34--libpikesim-placement-sm-simplify)).
+- [x] **6. PikeSim — product or test tool** ([C34](complexity-review.md#c34--libpikesim-placement-sm-simplify)).
   Our tiny reference matcher is built like a shipped module though only
   tests use it. Decide before the first release: ship it or move it to
   the test area.

@@ -31,8 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * laziness; both match-time memos were deleted after pricing
  * (docs/search-dfa-memo-tradeoffs.md).</li>
  * <li>Non-final <b>static</b> fields must sit on the static allowlist
- * with a justification line (test/debug instruments: {@code TRACE},
- * {@code anyForced}).</li>
+ * with a justification line (the one test instrument left: the runner's
+ * {@code SEAM} hook).</li>
  * <li>Per-call carriers (contractually single-threaded, per-{@code Matcher})
  * and compile-time-only builders are named exemptions — never caches.</li>
  * <li>{@link MemoCache} exists as the sanctioned route for a FUTURE lazy
@@ -70,9 +70,8 @@ final class RunnerFinalityGateTest {
 
     static {
         Map<String, String> runner = new HashMap<>();
-        runner.put("TRACE",
-            "strategy-trace conformance instrument; runtime-toggleable by the test hook, " + "off the answer path");
-        runner.put("anyForced", "forced-rung fuzz hook fast path; set-only latch, read never resets");
+        runner.put("SEAM", "test-only strategy-trace / forced-rung seam (RunnerSeam, testlib); null in production, "
+            + "one volatile load + never-taken branch when unset");
         STATIC_ALLOWLIST.put("io.github.jemmix.tdfa.core.dfa.TdfaRunner", runner);
     }
 

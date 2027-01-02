@@ -8,11 +8,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Construction-time validate() hardening: the four review-named gaps —
- * per-state array lengths unchecked, target ≤ -2 passing, missing OP_END
- * terminator crashing with a bare AIOOBE inside the validator, and a short
- * entryHiPrefix — must surface as precise IllegalStateExceptions at
- * construction, not as corruption downstream.
+ * Artifact-check hardening (TdfaArtifactVerifier — the structural checks
+ * that used to ride the Tdfa constructor, now test-only): the four
+ * review-named gaps — per-state array lengths unchecked, target ≤ -2
+ * passing, missing OP_END terminator crashing with a bare AIOOBE inside
+ * the checks, and a short entryHiPrefix — must surface as precise
+ * IllegalStateExceptions, not as corruption downstream. Every case runs
+ * the checks first, then (when they pass) builds the artifact for real.
  */
 class TdfaValidateHardeningTest {
 
@@ -35,8 +37,17 @@ class TdfaValidateHardeningTest {
         return build(a, null);
     }
 
+    /** The artifact checks over the hand-built arrays, in the constructor's
+     *  order (the same arguments {@link #build} passes on). */
+    private static void verify(Object[] a, int[] gateOrder, int cyclicGates) {
+        TdfaArtifactVerifier.validate(0, (Integer) a[0], (int[]) a[1], (int[]) a[2], (int[]) a[3], (int[]) a[4],
+            (int[]) a[5], (int[]) a[7], (int[]) a[6], (int[]) a[8], (int[]) a[9], 0, 0, 0, false, 64);
+        TdfaArtifactVerifier.validateGateOrder(gateOrder, cyclicGates, 64);
+    }
+
     private static Tdfa buildWithCyclic(int[] gateOrder, int cyclicGates) {
         // The fullest constructor, constants spelled (see build).
+        verify(validArrays(), gateOrder, cyclicGates);
         return new Tdfa(0, 0, null, 0, 0, 0, 1, new int[]{0}, new int[]{0}, new int[]{0}, null, null, new int[0],
             new int[0], new int[0], new int[]{0}, new int[]{0}, false, null, null, false, false, null, null, null, null,
             false, null, null, null, null, false, false, Semantics.of(), 64, false, false, gateOrder, cyclicGates, null,
@@ -44,6 +55,7 @@ class TdfaValidateHardeningTest {
     }
 
     private static Tdfa build(Object[] a, int[] gateOrder) {
+        verify(a, gateOrder, 0);
         // The fullest constructor, constants spelled: no side table, no
         // multi-valued tags, the java.util.regex-parity lane (semantics is
         // inert to the validation under test), the 64-cell flag table.

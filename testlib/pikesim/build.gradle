@@ -17,14 +17,9 @@ dependencies {
     api project(':core')
 }
 
-jar {
-    manifest {
-        attributes 'Automatic-Module-Name': 'io.github.jemmix.tdfa.sim'
-    }
-}
-
-// Floor policy: this module SHIPS as Java 25 bytecode (latest LTS) —
-// --release 25 enforces language level AND API surface.
+// Test tooling, never shipped: the reference NFA simulation the parity
+// columns and fuzzers compare against. Built at Java 25 (latest LTS) like
+// the rest of testlib — --release 25 enforces language level and API.
 tasks.withType(JavaCompile).configureEach {
     it.options.release = 25
 }

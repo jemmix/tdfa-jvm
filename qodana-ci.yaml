@@ -25,5 +25,4 @@ profile:
         - tests/**
         - vendor/**
         - unicode/**
-        - lib/**
         - testlib/**

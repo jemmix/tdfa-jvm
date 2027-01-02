@@ -2,7 +2,6 @@ package io.github.jemmix.tdfa;
 
 import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
-import io.github.jemmix.tdfa.sim.PikeSim;
 import io.github.jemmix.tdfa.unicode.v17_0.Unicode17_0;
 import io.github.jemmix.tdfa.unicode.v6_0.Unicode6_0;
 import org.junit.jupiter.api.Test;
@@ -28,8 +27,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Bytecode floor per shipped module: core,
  * asm, the facade, and the re2j surface must be class-file major version 52
  * or lower —
- * loadable by a Java 8 runtime — while pikesim and the unicode data
- * modules ship as Java 25 bytecode (latest LTS, major 69).
+ * loadable by a Java 8 runtime — while the unicode data modules ship as
+ * Java 25 bytecode (latest LTS, major 69). (testlib/pikesim is not shipped
+ * and has no anchor.)
  *
  * <p>The {@code --release} flags (and the real-javac-8 toolchain mode) in
  * the build.gradle files are the primary enforcement; this test is the
@@ -55,7 +55,6 @@ class BytecodeFloorTest {
         {Tdfa.class, MAJOR_JAVA_8}, // core
         {TdfaAsmBackend.class, MAJOR_JAVA_8}, // asm
         {io.github.jemmix.tdfa.re2j.Pattern.class, MAJOR_JAVA_8}, // re2j surface
-        {PikeSim.class, MAJOR_JAVA_25}, // lib:pikesim
         {Unicode6_0.class, MAJOR_JAVA_25}, // unicode:v6_0
         {Unicode17_0.class, MAJOR_JAVA_25}, // unicode:v17_0
     };

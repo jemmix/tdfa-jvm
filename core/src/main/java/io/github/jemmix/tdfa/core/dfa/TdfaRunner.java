@@ -68,14 +68,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      */
     public static final int LSS_BUDGET = -2;
     /**
-     * Runtime walk tracing ({@code -Dtdfa.trace}). Frozen at class init
-     * ON PURPOSE: it is read in the per-character walk loop, where a
-     * volatile/property read would pollute the hot path — set it before
-     * first use. (Compile knobs, by contrast, are read once per compile;
-     * see the policy note in {@link Tdfa}.)
-     */
-    private static final boolean WTRACE = Boolean.getBoolean("tdfa.trace");
-    /**
      * DFAs at or below this state count get 256-entry (Latin-1) lookup tables; larger stay 128.
      */
     private static final int LATIN1_MAX_STATES = 8192;
@@ -90,7 +82,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      */
     private static final int ASCII_TABLE_MAX_STATES = 16_384;
 
-    private static final ThreadLocal<ArrayList<Strategy>> TRACE_BUF = ThreadLocal.withInitial(ArrayList::new);
     // The search-DFA memo that used to live here was DELETED (see
     // docs/search-dfa-memo-tradeoffs.md): on the measured regime it bought
     // 2-7x only for codepoint-lane wide-class scans of multi-KB inputs,
@@ -99,28 +90,27 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     // was already competitive with re2j everywhere on the board. The
     // trigger rung now serves every scan via that raw simulation.
     /**
-     * Origin-sim budget before falling back to the trigger/restart ladder
-     * below it.
-     */
-    private static final int LSS_BUDGET_CHARS = 4096;
-    /**
      * Inputs at or below this length use the first-char-set candidate scan
      * (bit test per char + exact walk per candidate) instead of the
      * multi-state simulation. Worst case is O(len²) walk steps (dense
      * candidates, long failing walks) — 64² = 4K steps bounds it while the
      * sim stays the better shape for haystack-scale inputs.
      */
+    /**
+     * Origin-sim budget before falling back to the trigger/restart ladder
+    * below it.
+    */
+    private static final int LSS_BUDGET_CHARS = 4096;
+
     private static final int CAND_SCAN_MAX = 64;
     /**
-     * Enabled by -Dtdfa.trace.strategy=true at startup, or at runtime via
-     * {@link #setTracing(boolean)} (the strategy-conformance test). Volatile
-     * load + never-taken branch is ~free on the hot paths.
+     * The test seam ({@link Seam}): null in production. When set, the
+     * strategy-trace and forced-rung instruments of the test suites are
+     * armed; the buffers and the forced ladder live in the seam object,
+     * never here. Cost while unset: one volatile load and a never-taken
+     * branch per entry call.
      */
-    private static volatile boolean TRACE = Boolean.getBoolean("tdfa.trace.strategy");
-    /** Forced-strategy hook state (fuzz cross-rung differential; see
-     *  {@link #setForcedStrategy}). */
-    private static volatile boolean anyForced;
-    private static final ThreadLocal<Strategy> FORCED = new ThreadLocal<>();
+    static volatile Seam SEAM;
     // Streaming-driver outcomes (see the streaming section below).
     private static final int SW_CONFIRMED = 0;
     private static final int SW_DIED = 1;
@@ -269,7 +259,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      */
     private final int latinLimit;
 
-    private final boolean fastPath;
+    final boolean fastPath;
     /** Multi-valued artifact (BT22 §3.1): walks carry a TagTree for append ops. */
     private final boolean multi; // true = no masks + disjoint + not multiline
     /**
@@ -311,7 +301,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * always tried as-is (java's StartS tries the first candidate even
      * interior) — this gates only the start-position enumeration after it.
      */
-    private final boolean scanSkipsPairs;
+    final boolean scanSkipsPairs;
     /**
      * Whether any mask / stop-table cell consults FINAL_END (the
      * plain-{@code $} predicate, the END_OF_TEXT_ONLY-unset reading) —
@@ -334,7 +324,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * {@code .*}-anchor restart quadratic; subsumes the old
      * start-state-gated collapse).
      */
-    private final boolean absBeginBound;
+    final boolean absBeginBound;
     /** java's {@code matchRoot instanceof Begin} shape (frozen from the
      * parse — see {@link Tdfa#rootBeginAnchor()}): java compiles these
      * without the {@code Start} wrapper, so the failed-search probe never
@@ -471,9 +461,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     // backends produce identical sequences over a shape x length sweep — the
     // structural guard against the two ladders drifting (identical results
     // can hide a different algorithm).
-    // Zero cost when disabled: TRACE is static final, branches prune.
-    // TODO: revisit as first-class internals access (observer/event API) —
-    // see TODO.md "internals access".
+    // The recording buffer is the test seam's (see {@link #SEAM}); with no
+    // seam set this is one volatile load per decision point.
     /**
      * Exact-literal needle when the whole regex is a plain literal string
      * (single char-chain DFA, no captures/ops/masks): find()/leftmost-start
@@ -727,9 +716,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         final int[] rowCnt = this.gateRowCount;
         final byte[] done = this.gateDone;
         int node = (meta >>> 21) & 0x7FF;
-        if (WTRACE) {
-            System.err.println("[gate] consult pos=" + pos + " to=" + to + " node=" + node);
-        }
         int steps = done.length + 1; // belt: acyclic by construction
         while (steps-- > 0) {
             if (done[node] != 0) {
@@ -758,8 +744,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         return false; // unreachable on a well-formed table
     }
 
-    /** Extract single-start walk for the scan loops, mode-selected. */
-    private MatchHolder extractWalkAt(String input, int start, int to, MatchScratch sc) {
+    /** Extract single-start walk for the scan loops, mode-selected. Package-private:
+     *  the test seam's forced ladder is its third caller. */
+    MatchHolder extractWalkAt(String input, int start, int to, MatchScratch sc) {
         return fastPath ? tryStartFast(input, start, to, sc) : extractFrom(input, start, to, sc);
     }
 
@@ -863,61 +850,16 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /**
-     * Record a strategy decision point (no-op unless tracing). Public: the
-     * ASM backend's emitted ladder calls it from generated classes.
+     * Record a strategy decision point (no-op unless a {@link Seam} is set).
+     * Public: the ASM backend's emitted ladder calls it from generated
+     * classes.
      */
     @EmittedSurface
     public static void trace(Strategy s) {
-        if (TRACE) {
-            TRACE_BUF.get().add(s);
+        Seam seam = SEAM;
+        if (seam != null) {
+            seam.trace(s);
         }
-    }
-
-    /**
-     * Enable/disable strategy tracing at runtime (conformance-test hook).
-     */
-    public static void setTracing(boolean on) {
-        TRACE = on;
-    }
-
-    /**
-     * Snapshot and clear this thread's recorded strategy sequence.
-     */
-    public static List<Strategy> traceSnapshot() {
-        ArrayList<Strategy> buf = TRACE_BUF.get();
-        List<Strategy> out = Collections.unmodifiableList(new ArrayList<>(buf));
-        buf.clear();
-        return out;
-    }
-
-    // ===== forced-strategy hook (fuzz cross-rung differential) =====
-    //
-    // Test-only: starts the VM search ladder AT a given rung instead of at
-    // the top — every rung at or above the forced one is skipped, rungs
-    // below it still run (their natural fall-through, budgets included).
-    // Only the three complete-search rungs are forceable: any of them can
-    // answer any find() alone, so a forced run must return exactly what the
-    // natural ladder returns — the invariant the fuzzer checks per case.
-    // ORIGIN_SIM is valid only on fastPath DFAs (mask-free simulation) and
-    // degrades to the trigger scan otherwise. The ASM tier ignores the hook
-    // entirely: its emitted ladder is frozen at compile time, and parity is
-    // preserved because both ladders must agree with the oracle anyway.
-    // Zero cost when unused: one volatile read per entry call.
-    /**
-     * Force this thread's VM search entries to start at {@code s} (null =
-     * natural ladder). Not consulted by the ASM backend or the anchored
-     * entries ({@code matches()}/{@code lookingAt()}); callers must clear
-     * it in a {@code finally}.
-     */
-    public static void setForcedStrategy(Strategy s) {
-        if (s != null) {
-            anyForced = true;
-        }
-        FORCED.set(s);
-    }
-
-    static Strategy forcedStrategy() {
-        return anyForced ? FORCED.get() : null;
     }
 
     /**
@@ -995,7 +937,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             } else if (op == Tdfa.OP_SET_NIL) {
                 regs[dst] = -1;
             } else if (op == Tdfa.OP_APPEND_POS) {
-                // multi-valued artifacts only (validated at construction);
+                // multi-valued artifacts only (the artifact checks in the unit suite);
                 // tree is non-null exactly for those walks
                 regs[dst] = tree.append(regs[ops[j + 2]], pos);
             } else {
@@ -1208,9 +1150,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     public boolean find(CharSequence input) {
         if (input instanceof String) {
             String s = (String) input;
-            Strategy force = forcedStrategy();
-            if (force != null) {
-                return forcedSearch(s, 0, s.length(), new MatchScratch(), force) != null;
+            Seam seam = SEAM;
+            if (seam != null && seam.forced() != null) {
+                return seam.search(this, s, 0, s.length(), new MatchScratch()) != null;
             }
             int len = s.length();
             if (literalNeedle != null) {
@@ -1337,8 +1279,8 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             h = runStringExtract(sg, from, sg.length(), sc);
         } else if (input instanceof String) {
             String s = (String) input;
-            Strategy force = forcedStrategy();
-            h = force != null ? forcedSearch(s, from, s.length(), sc, force)
+            Seam seam = SEAM;
+            h = seam != null && seam.forced() != null ? seam.search(this, s, from, s.length(), sc)
                 : fastPath ? runStringExtractFast(s, from, s.length(), sc) : runStringExtract(s, from, s.length(), sc);
         } else {
             trace(Strategy.GENERIC);
@@ -1540,9 +1482,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
             if (scanSkipsPairs && Alphabet.pairInterior(input, startSearch)) {
                 continue;
             }
-            if (WTRACE) {
-                System.err.println("[walk] === start " + startSearch);
-            }
             MatchHolder h = extractFrom(input, startSearch, to, sc);
             if (h != null) {
                 return h;
@@ -1552,116 +1491,9 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     }
 
     /**
-     * Forced-strategy search (fuzz cross-rung differential, see
-     * {@link #setForcedStrategy}): answers the same question as the two
-     * ladders above but ENTERS at the forced rung, keeping the natural
-     * fall-through below it. Every path must return exactly what the
-     * natural ladder returns — that equivalence is the invariant the fuzzer
-     * asserts per case.
-     */
-    private MatchHolder forcedSearch(String input, int from, int to, MatchScratch sc, Strategy force) {
-        if (sc == null) {
-            sc = new MatchScratch();
-        }
-        switch (force) {
-            case ORIGIN_SIM :
-                if (fastPath && scanSkipsPairs) {
-                    // Verbatim rung 2 of runStringExtractFast: budgeted sim
-                    // with the live-set handoff to the trigger on exhaustion
-                    // (one pass, see originSimRungTop), exact walk, defensive
-                    // restart. (The prefix/candidate scans above it are
-                    // skipped — the sim is a complete search on its own.)
-                    trace(Strategy.ORIGIN_SIM);
-                    int leftmost = originSimRungTop(input, from, to, LSS_BUDGET_CHARS, sc);
-                    if (leftmost < 0) {
-                        return null;
-                    }
-                    MatchHolder h = tryStartFast(input, leftmost, to, sc);
-                    if (h != null) {
-                        return h;
-                    }
-                    trace(Strategy.WALK_RESTART);
-                    return restartExtract(input, leftmost + 1, to, from, sc);
-                }
-                // The mask-free sim is fastPath-only; degrade to the trigger
-                // scan (the generic ladder's complete search).
-                // fall through
-            case RAW_SCAN : {
-                // The lane's own trigger rung: the codepoint memo under
-                // CODEPOINT_BOUNDARIES, the unit raw scan (interior seeds,
-                // see unitTrigger) under unit semantics — both bound the
-                // restart loop to the kill-point window below, mirroring
-                // the natural ladder's routing.
-                int w = scanSkipsPairs ? triggerScan(input, from, to, sc) : unitTrigger(input, from, to, sc);
-                if (w < 0) {
-                    return null;
-                }
-                // The caller's `from` gets the same unguarded exact walk the
-                // natural ladders give it first (mid-pair starts included —
-                // find(int) can land there); the restart loop then resumes at
-                // max(from+1, w), mirroring the generic ladder's
-                // `from = w-1; loop from from+1` — which never walks w-1
-                // itself, a potential pair interior.
-                trace(Strategy.EXACT_FROM);
-                MatchHolder h = fastPath ? tryStartFast(input, from, to, sc) : extractFrom(input, from, to, sc);
-                if (h != null) {
-                    return h;
-                }
-                trace(Strategy.WALK_RESTART);
-                return windowedRestarts(input, from, w, absBeginBound ? from : to, to, sc);
-            }
-            case WALK_RESTART :
-            default :
-                return forcedRestart(input, from, to, sc);
-        }
-    }
-
-    /**
-     * The restart floor under a forced entry: an exact walk at every viable
-     * start. {@code from} itself is walked even when it sits inside a
-     * surrogate pair, mirroring the EXACT_FROM-at-from call every natural
-     * ladder makes; later starts keep the pair-interior guard. Viable is
-     * decided by the kill-point window — the same scan every natural
-     * restart site consults ({@link #triggerScan}/{@link #unitTrigger},
-     * the #76/#77 bound): no accept live anywhere proves no match at all,
-     * and every surviving configuration started at or after {@code W}, so
-     * starts below {@code W} are provably dead walks. Without it the floor
-     * is n restarts x O(n) walks — the campaign 2026-10-24 finding-4
-     * family ($/\B/^ gates after unbounded class-plus on stretched
-     * no-match inputs) spent 20–36 s here per find, tripping the 10 s
-     * watchdog as HANG_ENGINE; the windowed floor answers in one scan
-     * plus the surviving window's walks.
-     */
-    private MatchHolder forcedRestart(String input, int from, int to, MatchScratch sc) {
-        trace(Strategy.WALK_RESTART);
-        MatchHolder h = fastPath ? tryStartFast(input, from, to, sc) : extractFrom(input, from, to, sc);
-        int maxStart = absBeginBound ? from : to;
-        if (h != null || maxStart == from) {
-            return h;
-        }
-        int w = scanSkipsPairs ? triggerScan(input, from, to, sc) : unitTrigger(input, from, to, sc);
-        return w < 0 ? null : windowedRestarts(input, from, w, maxStart, to, sc);
-    }
-
-    /** Exact walks from every viable start of the kill-point window —
-     *  {@code [max(from + 1, w), maxStart]}, the pair-interior guard kept
-     *  (the forced entries' restart loop). */
-    private MatchHolder windowedRestarts(String input, int from, int w, int maxStart, int to, MatchScratch sc) {
-        for (int s = Math.max(from + 1, w); s <= maxStart; s++) {
-            if (!scanSkipsPairs || !Alphabet.pairInterior(input, s)) {
-                MatchHolder h = extractWalkAt(input, s, to, sc);
-                if (h != null) {
-                    return h;
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
      * One exact single-start walk; null = no match starting at startSearch.
      */
-    private MatchHolder extractFrom(String input, int startSearch, int to, MatchScratch sc) {
+    MatchHolder extractFrom(String input, int startSearch, int to, MatchScratch sc) {
         final int[] sm = this.stateMeta;
         final int[] rg = this.ranges;
         final int[] op = this.ops;
@@ -1694,9 +1526,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         int gbPrev = startSearch;
         for (;; pos++) {
             int meta = sm[state];
-            if (WTRACE) {
-                System.err.println("[walk] pos=" + pos + " state=" + state + " accept=" + ((meta & 1) != 0));
-            }
             if ((meta & 1) != 0) {
                 // E7 (the region walk's twin, quoted there): an accept on
                 // the atom's own tail state (bits 17 AND 19 — bit 17 alone
@@ -1748,9 +1577,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                             posFlags = positionFlags(input, pos, to, sc);
                         }
                         int cell = fm[state * posCells + posFlags];
-                        if (WTRACE) {
-                            System.err.println("[walk]   fmCell=" + cell + " M=" + Integer.toBinaryString(posFlags));
-                        }
                         if (cell >= 0) {
                             lastAcceptPos = pos;
                             haveAccept = true;
@@ -1785,10 +1611,6 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
                                 posFlags = positionFlags(input, pos, to, sc);
                             }
                             if ((posFlags & acceptMask) == acceptMask) {
-                                if (WTRACE) {
-                                    System.err.println("[walk]   sam accept M=" + Integer.toBinaryString(posFlags)
-                                        + " stop=" + stopNow(state, posFlags));
-                                }
                                 lastAcceptPos = pos;
                                 haveAccept = true;
                                 if (regs != null) {
@@ -1937,7 +1759,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * RAW_SCAN like the codepoint lane's raw fallback. Same contract as
      * {@link #triggerScan}: kill-point window start or -1 = no match.
      */
-    private int unitTrigger(String input, int from, int to, MatchScratch sc) {
+    int unitTrigger(String input, int from, int to, MatchScratch sc) {
         trace(Strategy.RAW_SCAN);
         return unitRawScan(input, from, to, from, null, sc);
     }
@@ -1952,7 +1774,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * no match at all. If the memo is ever restored the trigger rung
      * re-diverges from RAW_SCAN — a two-line revert.
      */
-    private int triggerScan(String input, int from, int to, MatchScratch sc) {
+    int triggerScan(String input, int from, int to, MatchScratch sc) {
         trace(Strategy.RAW_SCAN);
         return rawScan(input, from, to, from, null, sc);
     }
@@ -2706,7 +2528,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
      * from the SAME start (single-start semantics — callers treat null as
      * "no match here", not "no match anywhere").
      */
-    private MatchHolder tryStartFast(String input, int start, int to, MatchScratch sc) {
+    MatchHolder tryStartFast(String input, int start, int to, MatchScratch sc) {
         final int[] sm = this.stateMeta;
         final int[] arf = this.asciiRangeFlat;
         final int[] rg = this.ranges;
@@ -4890,6 +4712,30 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
         GENERIC // CharSequence (non-String) fallback
     }
 
+    /**
+     * The runner's test seam — the two instruments the test suites fit
+     * into the shipped runner without the runner carrying them:
+     * {@link #trace} forwards every decision point to {@link #trace(Strategy)},
+     * and {@link #find(CharSequence)}/{@link #match} on a String input enter
+     * the ladder through {@link #search} when {@link #forced()} names a rung
+     * for the calling thread. Implemented by test code only (the package
+     * grants it the runner's walk and scan rungs); never set in production.
+     */
+    interface Seam {
+        /** Record a strategy decision point. */
+        void trace(Strategy s);
+
+        /** This thread's forced entry rung, or null for the natural ladder. */
+        Strategy forced();
+
+        /**
+         * The search entered AT the forced rung — every rung at or above it
+         * is skipped, rungs below it still run — answering exactly what the
+         * natural ladder answers for {@code runner} on {@code [from, to)}.
+         */
+        MatchHolder search(TdfaRunner runner, String input, int from, int to, MatchScratch sc);
+    }
+
     // ===== streaming input (docs/streaming-input.md) =====
     //
     // The streaming driver: leftmost-first search over a chunk-fed
@@ -5492,8 +5338,7 @@ public final class TdfaRunner implements RegexEngine, WholeEngine, StreamEngine 
     // (tryStartFast → extractFrom on a non-ASCII char) returns the callee's
     // result immediately, and every taker refills [0, n) before use.
     //
-    // The one remaining static, TRACE_BUF (strategy tracing), is only
-    // populated when -Dtdfa.trace.strategy is enabled (a test instrument):
-    // its ThreadLocal entry allocates on the first traced call, never on
-    // normal matching paths.
+    // The one remaining mutable static, SEAM, is null in production (the
+    // test suites' strategy-trace / forced-rung instrument): nothing is
+    // retained on normal matching paths.
 }

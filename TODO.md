@@ -57,7 +57,6 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] Dispatch-engine spin-off covering tdfa weak points ([design](docs/dispatch-engine.md))
 - [ ] japicmp baselines ×4
 - [ ] License headers
-- [ ] TdfaRunner trace → per-engine (test-only)
 - [ ] JPMS module-info
 - [ ] JavaDoc all public API
 - [ ] Glossary: prune mannered/unnecessary terms, keep load-bearing ones

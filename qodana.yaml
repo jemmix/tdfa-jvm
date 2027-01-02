@@ -6,7 +6,7 @@ profile:
   inspections:
     # Own code only: the four shipped modules (facade src/, core, asm,
     # re2j). Everything else — build output, benchmarks, tests, vendored
-    # jars, generated unicode tables, lib/pikesim, testlib — stays out of
+    # jars, generated unicode tables, testlib — stays out of
     # scope. (The legacy top-level include:/exclude: blocks this file
     # used before are silently ignored by Qodana 2026.x; path scoping
     # lives under profile.inspections[].ignore now.)
@@ -17,7 +17,6 @@ profile:
         - tests/**
         - vendor/**
         - unicode/**
-        - lib/**
         - testlib/**
 
     # ------------------------------------------------------------------

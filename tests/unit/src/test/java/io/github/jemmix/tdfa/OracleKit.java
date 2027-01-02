@@ -8,6 +8,7 @@ import io.github.jemmix.tdfa.core.compile.PatternMatcher;
 import io.github.jemmix.tdfa.core.compile.RegexEngineFactory;
 import io.github.jemmix.tdfa.core.compile.TDFAPattern;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
+import io.github.jemmix.tdfa.core.dfa.RunnerSeam;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.dialect.ClassTable;
@@ -98,10 +99,10 @@ public final class OracleKit {
     /** Runs {@code body} with the VM tier's search rung forced, restoring the natural ladder after. */
     public static <T> T forced(TdfaRunner.Strategy rung, Supplier<T> body) {
         try {
-            TdfaRunner.setForcedStrategy(rung);
+            RunnerSeam.setForcedStrategy(rung);
             return body.get();
         } finally {
-            TdfaRunner.setForcedStrategy(null);
+            RunnerSeam.setForcedStrategy(null);
         }
     }
 
@@ -132,12 +133,12 @@ public final class OracleKit {
 
     private static <T> List<TdfaRunner.Strategy> traced(String what, String ctx, Supplier<T> vmCall,
         Supplier<T> asmCall, BiConsumer<T, T> same) {
-        TdfaRunner.traceSnapshot();
+        RunnerSeam.traceSnapshot();
         T vmAnswer = vmCall.get();
-        List<TdfaRunner.Strategy> vmTrace = TdfaRunner.traceSnapshot();
-        TdfaRunner.traceSnapshot();
+        List<TdfaRunner.Strategy> vmTrace = RunnerSeam.traceSnapshot();
+        RunnerSeam.traceSnapshot();
         T asmAnswer = asmCall.get();
-        List<TdfaRunner.Strategy> asmTrace = TdfaRunner.traceSnapshot();
+        List<TdfaRunner.Strategy> asmTrace = RunnerSeam.traceSnapshot();
         same.accept(vmAnswer, asmAnswer);
         assertThat(asmTrace).as("%s: %s strategy trace (vm=%s)", ctx, what, vmTrace).isEqualTo(vmTrace);
         return vmTrace;

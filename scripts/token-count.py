@@ -39,7 +39,7 @@ LEXEME = re.compile(
     re.VERBOSE | re.DOTALL,
 )
 
-PRODUCTION = ("core/src/main", "asm/src/main", "src/main", "re2j/src/main", "lib/pikesim/src/main")
+PRODUCTION = ("core/src/main", "asm/src/main", "src/main", "re2j/src/main")
 GENERATED = ("unicode/", "vendor/")
 FILE_RE = re.compile(r"\.java$")
 

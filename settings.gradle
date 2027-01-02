@@ -8,7 +8,6 @@ pluginManagement {
 rootProject.name = 'tdfa'
 
 include ':core', ':asm', ':re2j',
-        ':lib:pikesim',
         ':unicode:v6_0', ':unicode:v17_0',
         ':tests:unit',
         ':tests:parity:re2j',
@@ -16,4 +15,4 @@ include ':core', ':asm', ':re2j',
         ':tests:parity:rebar',
         ':tests:parity:jdk-suite',
         ':benchmarks:micro',
-        ':testlib:rebar', ':testlib:parity'
+        ':testlib:rebar', ':testlib:parity', ':testlib:pikesim'

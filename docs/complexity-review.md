@@ -1027,7 +1027,7 @@ table footnote)*
   **Verdict: simplify** (cluster H review — verified: **no published
   artifact can include it** — there is no maven-publish block anywhere and
   "First Maven publish" is still open; README's module story never
-  mentions PikeSim. Target: `git mv lib/pikesim testlib/pikesim`, repoint
+  mentions PikeSim. Target: `git mv lib/pikesim testlib/pikesim` (done), repoint
   the two test consumer paths, drop the tests/unit dependency + the
   BytecodeFloorTest anchor (the Java-25 tier keeps the two unicode
   modules), update the "seven shipped jars" comments — six shipped jars.)

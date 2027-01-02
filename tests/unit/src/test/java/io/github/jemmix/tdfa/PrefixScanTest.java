@@ -2,6 +2,7 @@ package io.github.jemmix.tdfa;
 
 import io.github.jemmix.tdfa.asm.TdfaAsmBackend;
 import io.github.jemmix.tdfa.core.determinize.Determinizer;
+import io.github.jemmix.tdfa.core.dfa.RunnerSeam;
 import io.github.jemmix.tdfa.core.dfa.Tdfa;
 import io.github.jemmix.tdfa.core.dfa.TdfaRunner;
 import io.github.jemmix.tdfa.core.engine.MatchResult;
@@ -31,12 +32,12 @@ class PrefixScanTest {
 
     @BeforeAll
     static void enableTracing() {
-        TdfaRunner.setTracing(true);
+        RunnerSeam.setTracing(true);
     }
 
     @AfterAll
     static void disableTracing() {
-        TdfaRunner.setTracing(false);
+        RunnerSeam.setTracing(false);
     }
 
     private static Tdfa tdfa(String pattern) {
@@ -91,9 +92,9 @@ class PrefixScanTest {
     @Test
     void literalNeedleTakesPriorityOverPrefix() {
         RegexEngine vm = OracleKit.vm(tdfa("ip="));
-        TdfaRunner.traceSnapshot();
+        RunnerSeam.traceSnapshot();
         assertThat(vm.find("xx ip= yy")).isTrue();
-        List<TdfaRunner.Strategy> t = TdfaRunner.traceSnapshot();
+        List<TdfaRunner.Strategy> t = RunnerSeam.traceSnapshot();
         assertThat(t).containsExactly(TdfaRunner.Strategy.LITERAL);
     }
 
