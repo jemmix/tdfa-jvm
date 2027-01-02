@@ -34,8 +34,7 @@ RegExTest#processSupplementaryTestCases | by-design | Pattern = 𐁡\p{^InGreek}
 RegExTest#ceTest | engine-bug | expected [true] but found [false] | G12
 # G4 \X truncates a ZWJ sequence that carries emoji modifiers
 RegExTest#grapheme | engine-bug | Failed pattern \X | G4
-# G5 \0007 (octal escape followed by a digit)
-RegExTest#octalTest | engine-bug | expected [true] but found [false] | G5
+# (G5 fixed 2026-01-02: java's \0 octal escape. octalTest passes.)
 # (G6 fixed 2026-01-02: the lenient parser. Its two tests now reject as java
 # does and stop on the MESSAGE texts — A3's family:)
 RegExTest#badIntersectionSyntax | api-gap | expected [true] but found [false] | A3
