@@ -55,9 +55,9 @@ RegExTest#embeddedFlags | api-gap | invalid or unsupported Perl syntax | A2
 RegExTest#errorMessageCaretIndentation | api-gap | expected [true] but found [false] | A3
 RegExTest#invalidGroupName | api-gap | expected [true] but found [false] | A3
 RegExTest#unescapedBackslash | api-gap | expected [true] but found [false] | A3
-# A4 appendReplacement with an unknown group name in the replacement
-RegExTest#stringBufferCheckAppendException | api-gap | Expected IllegalArgumentException to be thrown, but nothing was thrown | A4
-RegExTest#stringBuilderCheckIllegalArgumentException | api-gap | Expected IllegalArgumentException to be thrown, but nothing was thrown | A4
+# (A4 fixed 2026-01-02: java's replacement grammar.
+# stringBufferCheckAppendException and
+# stringBuilderCheckIllegalArgumentException pass.)
 # A5 a snapshot taken after a failed find() answers instead of throwing
 RegExTest#toMatchResultTest2 | api-gap | Expected IllegalStateException to be thrown, but nothing was thrown | A5
 # A6 Matcher.namedGroups() / MatchResult.namedGroups() (JDK 20)

@@ -1,5 +1,6 @@
 package io.github.jemmix.tdfa.core.compile;
 
+import io.github.jemmix.tdfa.core.dialect.EscapeAlphabet;
 import io.github.jemmix.tdfa.core.emit.EmittedSurface;
 import io.github.jemmix.tdfa.core.engine.MatchResult;
 import io.github.jemmix.tdfa.core.engine.Matcher;
@@ -47,6 +48,9 @@ public class PatternMatcher extends Matcher {
         this.pattern = pattern;
         // The lane's find() resume rule (Semantics.findRestartsFromBeginning)
         findRestartsFromBeginning = pattern.semantics().isFindRestartsFromBeginning();
+        // the JDK escape alphabet is the jur lane's grammar marker: java's
+        // replacement grammar rejects a stray '$'; re2j reads it literally
+        strictReplacement = pattern.semantics().escapes() == EscapeAlphabet.JDK;
     }
 
     /**
