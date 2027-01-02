@@ -21,13 +21,13 @@
 
 # ---- engine bugs: the answer is wrong, or invalid syntax is accepted ----
 # G1 nested character classes and class-group operands in &&: fixed 2027-01-01.
-# The corpus runners still stop on their first divergence — now the
-# rejected \p{...} names (A1), and the rejected \Q...\E in a class (A12).
-# (A1 fixed 2027-01-01: the \p{...} names. The corpus runners stop now on
-# G6's lenient {^InGreek}.)
-RegExTest#processTestCases | engine-bug | Pattern = a{^InGreek} | G6
-RegExTest#processBMPTestCases | engine-bug | Pattern = あ{^InGreek} | G6
-RegExTest#processSupplementaryTestCases | engine-bug | Pattern = 𐁡{^InGreek} | G6
+# (G1, A1 and G6 fixed: the corpus is at 0 wrong answers. Its runners stop
+# now on a\p{^InGreek}, which the corpus expects to be an error: java rejects
+# every \p{^X}; this engine keeps it as the re2j-lineage extension that
+# CharClassParityTest pins.)
+RegExTest#processTestCases | by-design | Pattern = a\p{^InGreek} | \p{^X} extension
+RegExTest#processBMPTestCases | by-design | Pattern = あ\p{^InGreek} | \p{^X} extension
+RegExTest#processSupplementaryTestCases | by-design | Pattern = 𐁡\p{^InGreek} | \p{^X} extension
 # (G2 fixed 2027-01-01: findFromTest passes.)
 # G3 fixed 2027-01-01 (the class crash). ceTest now stops further on, at a
 # cell of G12: java's CANON_EQ class-content normalization.
@@ -36,9 +36,10 @@ RegExTest#ceTest | engine-bug | expected [true] but found [false] | G12
 RegExTest#grapheme | engine-bug | Failed pattern \X | G4
 # G5 \0007 (octal escape followed by a digit)
 RegExTest#octalTest | engine-bug | expected [true] but found [false] | G5
-# G6 lenient parser: JDK-invalid syntax compiles
-RegExTest#badIntersectionSyntax | engine-bug | Expected PatternSyntaxException to be thrown, but nothing was thrown | G6
-RegExTest#illegalRepetitionRange | engine-bug | Expected PatternSyntaxException to be thrown, but nothing was thrown | G6
+# (G6 fixed 2026-01-02: the lenient parser. Its two tests now reject as java
+# does and stop on the MESSAGE texts — A3's family:)
+RegExTest#badIntersectionSyntax | api-gap | expected [true] but found [false] | A3
+RegExTest#illegalRepetitionRange | api-gap | expected [true] but found [false] | A3
 # (G7 and G8 fixed 2027-01-01: CaseFoldingTest passes, 5 884 errors -> 0.)
 
 # ---- API gaps: the surface the tests bind to is missing or shaped differently ----

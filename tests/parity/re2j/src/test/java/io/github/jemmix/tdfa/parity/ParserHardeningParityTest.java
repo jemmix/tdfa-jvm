@@ -141,16 +141,31 @@ class ParserHardeningParityTest {
         JurOracle.assertSameCompileReject("?a", factory);
         JurOracle.assertSameCompileReject("(+a)", factory);
         JurOracle.assertSameCompileReject("a|*b", factory);
-        JurOracle.assertDivergentReject("{2}a", factory); // JDK 26 reads the leading brace literally; we reject
-        JurOracle.assertDivergentAccept("a{", factory); // we read the lone brace literally; JDK 26 rejects it
+        // java's brace grammar: a quantifier-shaped brace with nothing to
+        // repeat quantifies the empty atom, and any other brace is an error
+        JurOracle.assertSameFind("{2}a", "a", factory);
+        JurOracle.assertSameCompileReject("a{", factory);
+        JurOracle.assertSameCompileReject(".{}", factory);
+        JurOracle.assertSameCompileReject(".{x}", factory);
+        JurOracle.assertSameCompileReject("a{^InGreek}", factory);
+        JurOracle.assertSameCompileReject("(?x)+", factory); // a quantifier after a flags-only group
+        JurOracle.assertSameCompileReject("a{2}?+", factory); // lazy, then a dangling '+'
         JurOracle.assertSameFind("()*", "", factory);
         JurOracle.assertSameFind("(?:)*", "", factory);
         // nested repetition: shared rejections + the JDK-side chains
         JurOracle.assertSameCompileReject("a**", factory);
         JurOracle.assertSameCompileReject("a???", factory);
         JurOracle.assertSameCompileReject("a?*", factory);
-        JurOracle.assertDivergentReject("a*{2}", factory); // JDK compiles the chain; we reject
-        JurOracle.assertDivergentReject("a{2}{3}", factory);
+        // java's stacked quantifier: the second closure quantifies an EMPTY
+        // atom (a{2}{3} is a{2}(?:){3}, which matches "aa")
+        JurOracle.assertSameFind("a*{2}", "aa", factory);
+        JurOracle.assertSameFind("a{2}{3}", "aa", factory);
+        JurOracle.assertSameFind("a{2}{3}", "aaaaaa", factory);
+        JurOracle.assertSameCompileReject("a{2}{x}", factory);
+        JurOracle.assertSameCompileReject("{2&}", factory);
+        JurOracle.assertSameCompileReject("[˜\\H +F&&]", factory); // java's bad-intersection shape
+        JurOracle.assertSameFind("[a&&b]", "b", factory);
+        JurOracle.assertSameFind("[]-x]", "a", factory); // the leading ']' opens a range
         JurOracle.assertSameFind("ab??", "ab", factory);
         JurOracle.assertSameFind("a{2,4}?", "aaaa", factory);
         // repeat-cap: our 1000 budget vs the JDK's none
@@ -159,7 +174,7 @@ class ParserHardeningParityTest {
         JurOracle.assertDivergentReject("a{1001}", factory); // budget cap: JDK compiles
         JurOracle.assertDivergentReject("a{0,1001}", factory);
         JurOracle.assertSameCompileReject("a{2147483648}", factory); // int overflow: both reject
-        JurOracle.assertDivergentAccept("a{٥}", factory); // non-ASCII digits: we literal, JDK 26 rejects
+        JurOracle.assertSameCompileReject("a{٥}", factory); // non-ASCII digits: not a quantifier, an error
         // group-name validity: shared rejections + our digit-first extension
         JurOracle.assertSameCompileReject("(?<a b>x)", factory);
         JurOracle.assertSameCompileReject("(?<a-b>x)", factory);

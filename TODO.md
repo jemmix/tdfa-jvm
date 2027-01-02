@@ -23,7 +23,7 @@ Format — enforced by `scripts/check-todo.sh`, which rides
 - [ ] `find(n)`, `region()` messages differ from java's ([triage](docs/jdk-suite-triage.md))
 - [ ] `CANON_EQ` class content normalization: 725+ cells differ ([triage](docs/jdk-suite-triage.md))
 - [ ] `\X` truncates ZWJ sequences with emoji modifiers ([triage](docs/jdk-suite-triage.md))
-- [ ] Lenient parser: JDK-invalid syntax compiles ([triage](docs/jdk-suite-triage.md))
+- [ ] `&&` empty operand beside property, nested members ([triage](docs/jdk-suite-triage.md))
 - [ ] Bare `(?i)` on a letter-category property ([triage](docs/jdk-suite-triage.md))
 - [ ] API: exception type, messages, `namedGroups()`, `usePattern` ([triage](docs/jdk-suite-triage.md))
 
