@@ -23,6 +23,7 @@ it found.
 > - **G7 fixed** — escaped literals fold under `(?i)`. `CaseFoldingTest`:
 >   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
 >   on both tiers against the live JDK.
+> - **G5 fixed** — java's `\0` octal escape (`octalTest` passes).
 > - **G6 fixed** — the lenient parser (braces, stacked quantifiers,
 >   ampersand runs, the leading `]` range). `BraceGrammarTest` 1 626 cells.
 >   Its probe filed G14.
@@ -237,10 +238,19 @@ It does not: for `$` over "ab\n" java answers `true/true` across a
 One row of `GraphemeBreakTest.txt` (the family with skin-tone modifiers);
 the other 680 rows agree. Ledger: `grapheme`.
 
-### G5 — octal escape followed by a digit
+### G5 — octal escape followed by a digit — FIXED
 
-`\0007` on `"\u0007"`: jdk true, tdfa false. (`\007`, `\07`, `\040` agree.)
-Ledger: `octalTest`.
+> Fixed 2026-01-02. java's `\0` is the escape's marker, then one to three
+> octal digits taken greedily while the value stays ≤ 0xFF: `\0007` is 7,
+> `\0077` is 63, `\0777` is `\077` then a literal `7`, `\00007` is `\0000`
+> then `7`. The engine took the digits the C way (`\0007` was `\000` then
+> `7`). 60 000 random `\0` escapes, 0 divergences on both backends;
+> `OctalEscapeTest` 2 782 cells. The re2j lane keeps re2j's reading.
+
+Before the fix:
+
+`\0007` on `"\u0007"`: jdk true, tdfa false. (`\007`, `\07`, `\040` agreed.)
+Was the ledger's `octalTest`.
 
 ### G6 — the lenient parser: what the JDK rejects compiles — FIXED
 

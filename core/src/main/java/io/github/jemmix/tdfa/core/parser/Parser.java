@@ -1795,6 +1795,17 @@ public final class Parser {
      *  the caller's. */
     private int octalValue(char first) {
         int val = first - '0';
+        if (first == '0' && options.escapes() == EscapeAlphabet.JDK) {
+            // java's \0: the escape's marker, then one to three octal digits
+            // taken greedily while the value stays <= 0xFF (live-JDK probed:
+            // \0007 is 7, \0077 is 63, \0777 is \077 then a '7'). The
+            // caller already rejected a bare \0.
+            for (int taken = 0; taken < 3 && val <= 31 && octalDigitAt(pos); taken++) {
+                val = val * 8 + (src.charAt(pos) - '0');
+                pos++;
+            }
+            return val;
+        }
         if (!octalDigitAt(pos)) {
             if (first != '0') {
                 throw fail(this, "invalid escape sequence: \\" + first);
