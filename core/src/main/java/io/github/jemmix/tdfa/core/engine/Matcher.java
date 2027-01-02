@@ -174,6 +174,12 @@ public class Matcher implements java.util.regex.MatchResult {
     @EmittedSurface // emitted find() reads the field
     protected boolean findRestartsFromBeginning;
 
+    /** The lane's replacement grammar ({@link PatternMatcher} reads it off
+     *  the pattern): java's rejects a stray {@code '$'} and a trailing
+     *  {@code '\\'}; the re2j lineage reads both literally. */
+    @EmittedSurface // set by PatternMatcher's constructor, read at replacement time
+    protected boolean strictReplacement;
+
     /** The {@code \G} base — java's {@code oldLast} protocol, source-pinned
      *  (vendored Matcher.search/match): a match operation has executed
      *  since the last reset ({@code reset()}, and {@code region()}/
@@ -1026,68 +1032,98 @@ public class Matcher implements java.util.regex.MatchResult {
         return idx;
     }
 
+    /**
+     * java.util.regex's replacement grammar (live-JDK probed): {@code $n} and
+     * {@code ${n}} are numbered groups, {@code ${name}} a named one, {@code \\}
+     * escapes the next character. A bare {@code $name} is NOT a reference —
+     * every {@code '$'} that starts neither a numbered nor a braced reference
+     * is "Illegal group reference", as is a trailing one; a trailing
+     * {@code '\\'} is "character to be escaped is missing". Nothing is
+     * appended when the replacement is rejected. The messages are java's.
+     */
     private void appendReplacementInternal(StringBuilder sb, String replacement) {
         int gc = groupCount();
         int last = 0;
         int i = 0;
         int m = replacement.length();
-        for (; i < m - 1; i++) {
+        StringBuilder checked = new StringBuilder(m);
+        for (; i < m; i++) {
             char c = replacement.charAt(i);
             if (c == '\\') {
-                if (last < i) {
-                    sb.append(replacement, last, i);
+                if (i + 1 >= m) {
+                    if (strictReplacement) {
+                        throw new IllegalArgumentException("character to be escaped is missing");
+                    }
+                    break; // a trailing backslash is itself, on the re2j reading
                 }
+                checked.append(replacement, last, i);
                 i++;
-                last = i;
+                checked.append(replacement.charAt(i));
+                last = i + 1;
                 continue;
             }
-            if (c == '$') {
-                char c2 = replacement.charAt(i + 1);
-                if (c2 >= '0' && c2 <= '9') {
-                    int n = c2 - '0';
-                    if (last < i) {
-                        sb.append(replacement, last, i);
-                    }
-                    for (i += 2; i < m; i++) {
-                        c2 = replacement.charAt(i);
-                        if (c2 < '0' || c2 > '9' || n * 10 + c2 - '0' > gc) {
-                            break;
-                        }
-                        n = n * 10 + c2 - '0';
-                    }
-                    if (n > gc) {
-                        throw new IndexOutOfBoundsException("n > number of groups: " + n);
-                    }
-                    String g = group(n);
-                    if (g != null) {
-                        sb.append(g);
-                    }
-                    last = i;
-                    i--;
-                } else if (c2 == '{') {
-                    if (last < i) {
-                        sb.append(replacement, last, i);
-                    }
-                    i += 2;
-                    int j = i;
-                    while (j < m && replacement.charAt(j) != '}' && replacement.charAt(j) != ' ') {
-                        j++;
-                    }
-                    if (j >= m || replacement.charAt(j) != '}') {
-                        throw new IllegalArgumentException("named capture group is missing trailing '}'");
-                    }
-                    String gName = replacement.substring(i, j);
-                    String gVal = group(gName);
-                    if (gVal != null) {
-                        sb.append(gVal);
-                    }
-                    last = j + 1;
-                    i = j;
-                }
+            if (c != '$') {
+                continue;
             }
+            char c2 = i + 1 < m ? replacement.charAt(i + 1) : 0;
+            if (c2 == '{') {
+                checked.append(replacement, last, i);
+                i += 2;
+                int j = i;
+                while (j < m && replacement.charAt(j) != '}' && replacement.charAt(j) != ' ') {
+                    j++;
+                }
+                String name = replacement.substring(i, j);
+                if (name.isEmpty() || j >= m || replacement.charAt(j) != '}') {
+                    throw new IllegalArgumentException(strictReplacement
+                        ? (name.isEmpty() ? "named capturing group has 0 length name"
+                            : "named capturing group is missing trailing '}'")
+                        : "named capture group is missing trailing '}'");
+                }
+                if (strictReplacement && name.charAt(0) >= '0' && name.charAt(0) <= '9') {
+                    throw new IllegalArgumentException(
+                        "capturing group name {" + name + "} starts with digit character");
+                }
+                Integer idx = engine.namedGroups().get(name);
+                if (idx == null) {
+                    throw new IllegalArgumentException(
+                        strictReplacement ? "No group with name {" + name + "}" : "No group with name <" + name + ">"); // java's replacement text, then the API's
+                }
+                String g = group(idx);
+                if (g != null) {
+                    checked.append(g);
+                }
+                last = j + 1;
+                i = j;
+                continue;
+            }
+            if (c2 < '0' || c2 > '9') {
+                if (!strictReplacement) {
+                    continue; // the re2j reading: a '$' that starts no reference is itself
+                }
+                throw new IllegalArgumentException(
+                    i + 1 >= m ? "Illegal group reference: group index is missing" : "Illegal group reference");
+            }
+            checked.append(replacement, last, i);
+            int n = c2 - '0';
+            for (i += 2; i < m; i++) {
+                c2 = replacement.charAt(i);
+                if (c2 < '0' || c2 > '9' || n * 10 + c2 - '0' > gc) {
+                    break;
+                }
+                n = n * 10 + c2 - '0';
+            }
+            if (n > gc) {
+                throw new IndexOutOfBoundsException("No group " + n);
+            }
+            String g = group(n);
+            if (g != null) { // a non-participating group contributes nothing
+                checked.append(g);
+            }
+            last = i;
+            i--;
         }
-        if (last < m) {
-            sb.append(replacement, last, m);
-        }
+        checked.append(replacement, last, m);
+        sb.append(checked);
     }
 }

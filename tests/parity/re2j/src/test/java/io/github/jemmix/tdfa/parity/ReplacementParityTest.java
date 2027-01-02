@@ -11,10 +11,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Replacement API parity: replaceAll, replaceFirst, appendReplacement,
  * appendTail, quoteReplacement with $N backreferences.
  *
- * <p>Jur twin below — the replacement grammar translates except the
- * lenient-dangling-{@code $} cells: the JDK THROWS on a trailing or
- * non-digit {@code $} where the re2j lineage passes it through literally
- * (documented divergence, pinned both ways).
+ * <p>Jur twin below — the replacement grammar translates, the dangling
+ * {@code $} cells included: on the jur facade a {@code '$'} that starts no
+ * reference and a trailing {@code '\'} are errors, as in the JDK; the re2j
+ * facade passes both through literally, as its oracle does (pinned both
+ * ways below).
  */
 class ReplacementParityTest {
 
@@ -74,6 +75,12 @@ class ReplacementParityTest {
     @MethodSource("io.github.jemmix.tdfa.parity.Re2jOracle#engineFactories")
     void replaceAllCells(RegexEngineFactory factory) {
         for (String[] c : REPLACE_ALL) {
+            if (c[0].startsWith("replaceAllDollar")) {
+                // the re2j lineage's cells: its FACADE keeps the literal reading
+                assertThat(io.github.jemmix.tdfa.re2j.Pattern.compile(c[1]).matcher(c[2]).replaceAll(c[3])).as(c[0])
+                    .isEqualTo(re2jReplaceAll(c[1], c[2], c[3]));
+                continue;
+            }
             assertThat(tdfaReplaceAll(c[1], c[2], c[3], factory)).as(c[0]).isEqualTo(re2jReplaceAll(c[1], c[2], c[3]));
         }
     }
@@ -150,7 +157,7 @@ class ReplacementParityTest {
     void jurTwin(RegexEngineFactory factory) {
         for (String[] c : REPLACE_ALL) {
             if (c[0].startsWith("replaceAllDollar")) {
-                continue; // the lenient dangling-$ divergence, pinned below
+                continue; // re2j-lineage cells: both java and the jur facade throw (pinned below)
             }
             assertThat(facadeReplaceAll(c[1], c[2], c[3], factory)).as(c[0]).isEqualTo(jurReplaceAll(c[1], c[2], c[3]));
         }
@@ -179,11 +186,21 @@ class ReplacementParityTest {
         assertThatThrownBy(() -> facadeReplaceAll("(a)", "a", "$2", factory))
             .isInstanceOf(IndexOutOfBoundsException.class);
         assertThatThrownBy(() -> jurReplaceAll("(a)", "a", "$2")).isInstanceOf(IndexOutOfBoundsException.class);
-        // the lenient dangling-$ divergence: we pass it through (re2j
-        // lineage), the JDK throws IllegalArgumentException
-        assertThat(facadeReplaceAll("a", "banana", "x$", factory)).isEqualTo("bx$nx$nx$");
-        assertThatThrownBy(() -> jurReplaceAll("a", "banana", "x$")).isInstanceOf(IllegalArgumentException.class);
-        assertThat(facadeReplaceAll("a", "banana", "x$y", factory)).isEqualTo("bx$ynx$ynx$y");
-        assertThatThrownBy(() -> jurReplaceAll("a", "banana", "x$y")).isInstanceOf(IllegalArgumentException.class);
+        // a '$' that starts no reference, a trailing '\', a bare $name (only
+        // ${name} names a group): errors on the jur facade as in the JDK
+        for (String bad : new String[]{"x$", "x$y", "x\\", "xyz$g"}) {
+            assertThatThrownBy(() -> facadeReplaceAll("a", "banana", bad, factory))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> jurReplaceAll("a", "banana", bad)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> facadeReplaceAll("(abc)", "abcd", "xyz$g", factory))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("Illegal group reference");
+        assertThatThrownBy(() -> facadeReplaceAll("(?<w>a)", "a", "${nope}", factory))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("No group with name {nope}");
+        // the re2j facade keeps its oracle's literal reading
+        assertThat(io.github.jemmix.tdfa.re2j.Pattern.compile("a").matcher("banana").replaceAll("x$"))
+            .isEqualTo("bx$nx$nx$");
+        assertThat(io.github.jemmix.tdfa.re2j.Pattern.compile("a").matcher("banana").replaceAll("x$y"))
+            .isEqualTo("bx$ynx$ynx$y");
     }
 }
