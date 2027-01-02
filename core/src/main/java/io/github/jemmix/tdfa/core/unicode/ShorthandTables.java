@@ -30,14 +30,14 @@ public final class ShorthandTables {
      *            stock providers)
      */
     public static int[] wordRanges(UnicodeDataProvider provider, int[] wordFallback) {
-        int[] merged = null;
-        for (String prop : new String[]{"Alpha", "M", "Nd", "Pc", "Join_Control"}) {
+        int[] merged = provider.alphabeticTable();
+        if (merged == null) {
+            int[] l = provider.tableFor("L");
+            int[] nl = provider.tableFor("Nl");
+            merged = (l == null) ? nl : (nl == null) ? l : mergeRanges(l, nl);
+        }
+        for (String prop : new String[]{"M", "Nd", "Pc", "Join_Control"}) {
             int[] t = provider.tableFor(prop);
-            if (t == null && "Alpha".equals(prop)) {
-                int[] l = provider.tableFor("L");
-                int[] nl = provider.tableFor("Nl");
-                t = (l == null) ? nl : (nl == null) ? l : mergeRanges(l, nl);
-            }
             if (t != null) {
                 merged = (merged == null) ? t : mergeRanges(merged, t);
             }

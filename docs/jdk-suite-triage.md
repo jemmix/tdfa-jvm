@@ -23,6 +23,9 @@ it found.
 > - **G7 fixed** — escaped literals fold under `(?i)`. `CaseFoldingTest`:
 >   5 884 errors → 4 (G8's). Pinned by `EscapedLiteralFoldTest`, 270 cells
 >   on both tiers against the live JDK.
+> - **A1 fixed** — the `\p{…}` names, resolved as java resolves them
+>   (236 spellings, whole-space sweep, 0 divergences). Five tests pass; it
+>   filed A13.
 > - **G2 fixed** — the find() protocol (resume origin, bump-out state).
 >   `findFromTest` passes; `FindProtocolTest` pins the scripts. Its probe
 >   filed G9–G11.
@@ -318,23 +321,65 @@ gap, open; the ledger's `ceTest` is pinned on its first G12 cell.
 
 The surface the tests bind to is missing or shaped differently.
 
-### A1 — `\p{…}` names
+### A1 — `\p{…}` names — FIXED
 
-`JdkUnicodeDataProvider.tableFor` resolves general categories, scripts,
-`Any`, `Alpha` and `Join_Control`. Missing:
+> Fixed 2027-01-01. The JDK-reading provider now resolves the names the way
+> java does (every rule live-JDK probed):
+>
+> - **bare**: the POSIX family (exact-case, ASCII tables), the category
+>   codes and containers (incl. `LC`), `L1` (= `[\x00-\xFF]`), the
+>   `prop=value` forms (`gc=`/`general_category=`, `sc=`/`Script=`,
+>   `blk=`/`Block=`; property names any case, values exact), the eighteen
+>   `javaXxx` classes;
+> - **`Is`**: the POSIX family read by java's predicates — Unicode where
+>   java has one (`IsLower` is Unicode lowercase, `IsAlpha` alphabetic,
+>   `IsAlnum` alphabetic ∪ Nd, `IsPunct` the P categories, `IsDigit` Nd,
+>   `IsSpace` the White_Space list, `IsCntrl` Cc, `IsXDigit` ASCII hex plus
+>   the fullwidth hex digits…), ASCII otherwise — plus the category codes,
+>   scripts (name or four-letter code) and the binary properties, all
+>   matched with separators squeezed out and in any case (`IsSPACE`,
+>   `IsWhiteSpace`, `IsNoncharacterCodePoint` resolve);
+> - **`In`**: a block, any case and separators (`InGreek` is the Greek
+>   block);
+> - under `(?u)`/`UNICODE_CHARACTER_CLASS` the bare POSIX family takes the
+>   same Unicode readings.
+>
+> Evidence: **236 spellings java accepts, swept over the whole code point
+> space (every 4th plus the boundaries), 0 divergences on both backends**;
+> `PropertyNamesTest` pins 112 names and 23 rejections against the live
+> JDK. Ledger: five tests pass, the corpus's 82 rejections are gone.
+>
+> **A behaviour change to note:** bare `\p{Alpha}` was this engine's
+> *Unicode Alphabetic* table; it is now java's ASCII `[A-Za-z]` (the
+> word set's Alphabetic moved to a key no pattern spells).
+>
+> **Two extensions kept, pinned as such:** `\p{Any}` and bare script names
+> (`\p{Greek}` — the re2j, Go, PCRE and ICU spelling; exact-case). java
+> rejects both.
+>
+> **Filed from it, A13:** java's bare `(?i)` reading of a letter-category
+> property.
 
-- the POSIX family — `\p{Lower}`, `Upper`, `ASCII`, `Alnum`, `Alpha`,
-  `Digit`, `Punct`, `Graph`, `Blank`, `Print`, `Cntrl`, `XDigit`, `Space`;
-- the `Is`/`In` prefixes over categories, scripts and binary properties —
-  `\p{IsLu}`, `\p{InGreek}`, `\p{IsAlphabetic}`, `\P{IsControl}`;
-- the block and category aliases `\p{InDeseret}`, `\p{InHIGH_SURROGATES}`,
-  `\p{L1}`, `\p{LC}`;
-- the `javaXxx` classes — `\p{javaLowerCase}` … (JDK 21+).
+Before the fix: `JdkUnicodeDataProvider.tableFor` resolved general
+categories, scripts, `Any`, `Alpha` and `Join_Control`, and rejected
+everything else with "unknown character class name" — **82 rejections in
+the corpus sweep**. The missing families were the POSIX names, the
+`Is`/`In` prefixes, the `javaXxx` classes, `L1`/`LC`, and the
+`prop=value` forms.
 
-Each rejects with "unknown character class name". In the corpus sweep this
-is **82 rejections**. Ledger: `caseInsensitivePMatch`, `expoBacktracking`,
-`groupCurlyNotFoundSuppTest`, `javaCharClassTest`,
-`nonBmpClassComplementTest`, `unicodeClassesTest`, `unicodePropertiesTest`.
+### A13 — under bare `(?i)`, a letter-category property becomes the union of the cased categories
+
+```
+(?i)\p{Lt}{4}  on "abcd"      jdk: matches
+(?i)\p{Lu}     on "é", U+01C5 jdk: matches
+(?i)[a&&\p{Lt}] on "A"         jdk: matches (inside an intersection too)
+```
+
+With `CASE_INSENSITIVE` alone (no `UNICODE_CASE`) java reads
+`\p{Lu}`/`\p{Ll}`/`\p{Lt}` as the union of the cased letter categories —
+`\p{Nd}`, `\p{Punct}`, `\p{Cn}` are unaffected. Ours keeps the plain
+category. Found when A1's pins came off (`caseInsensitivePMatch`).
+Open.
 
 ### A2 — the `(?c)` flag
 
@@ -450,7 +495,7 @@ lane — 31%. After G1: 137 (3 wrong answers, 134 rejections).
    correctness, 5 884 errors between them.~~ Both fixed.
 3. ~~**G2, G9, G10, G11**~~ fixed; **G3** fixed too — its probe filed
    **G12**, `CANON_EQ` class normalization (feature-sized).
-4. **A1** — a table of names onto predicates the provider already has.
+4. ~~**A1**~~ fixed; **A13** — java's bare-`(?i)` reading of a category.
 5. **G6, A3, A4, A5** — error-surface parity.
 6. **A6, A8–A11** — surface shape; A8 is the one that can silently skip a
    caller's `catch`.

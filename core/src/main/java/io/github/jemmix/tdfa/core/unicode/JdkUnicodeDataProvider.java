@@ -1,10 +1,17 @@
 package io.github.jemmix.tdfa.core.unicode;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntPredicate;
 import java.util.regex.Pattern;
 
 /**
@@ -86,6 +93,75 @@ final class JdkUnicodeDataProvider implements UnicodeDataProvider {
         CONTAINERS.put("S", new String[]{"Sm", "Sc", "Sk", "So"});
         CONTAINERS.put("C", new String[]{"Cc", "Cf", "Co", "Cs", "Cn"});
         CONTAINERS.put("Z", new String[]{"Zs", "Zl", "Zp"});
+        CONTAINERS.put("LC", new String[]{"Lu", "Ll", "Lt"}); // the cased-letter container
+    }
+
+    /** The {@code (?u)} word set's Alphabetic, by a key no pattern spells:
+     *  {@code \p{Alpha}} is java's ASCII family. */
+    private static final String ALPHABETIC_KEY = "#alphabetic"; // no pattern can spell it
+
+    /** java.util.regex's ASCII family behind {@code \p{Lower}} and friends:
+     *  the exact-case names, bare or behind {@code Is} (live-JDK probed: every
+     *  other spelling rejects). */
+    private static final Map<String, int[]> POSIX = new HashMap<>();
+
+    /** java's {@code L1}: {@code [\x00-\xFF]}, the whole Latin-1 range
+     *  (live-JDK probed — not the Latin_1_Supplement block, which starts at
+     *  U+0080). */
+    private static final int[] L1 = {0, 0xFF};
+
+    /** java's {@code IsWhitespace} = its {@code IsWhite_Space} (live-JDK
+     *  probed): U+0009-000D, U+0020, U+0085, U+00A0, U+1680, U+2000-200A,
+     *  U+2028, U+2029, U+202F, U+205F, U+3000 — the Unicode property, which
+     *  is neither {@link Character#isWhitespace} nor
+     *  {@link Character#isSpaceChar} (those admit U+001C-001F, or miss
+     *  U+0085). */
+    private static final int[] JAVA_WHITESPACE = {0x09, 0x0D, 0x20, 0x20, 0x85, 0x85, 0xA0, 0xA0, 0x1680, 0x1680,
+        0x2000, 0x200A, 0x2028, 0x2029, 0x202F, 0x202F, 0x205F, 0x205F, 0x3000, 0x3000};
+
+    private static final Map<String, int[]> DERIVED_TABLES = new ConcurrentHashMap<>();
+    /** The {@code javaXxx} classes: java's own {@link Character} predicates,
+     *  exact names (the rest of {@code Character}'s {@code isXxx} methods are
+     *  not property names there). Derived from this JVM's {@link Character}
+     *  by reflection — the same methods java's own classes consult. */
+    private static final Map<String, String> JAVA_CLASSES = new HashMap<>();
+
+    private static final Map<String, Method> CHARACTER_IS_METHODS = new ConcurrentHashMap<>();
+
+    static {
+        POSIX.put("Lower", new int[]{'a', 'z'});
+        POSIX.put("Upper", new int[]{'A', 'Z'});
+        POSIX.put("ASCII", new int[]{0, 0x7F});
+        POSIX.put("Alnum", new int[]{'0', '9', 'A', 'Z', 'a', 'z'});
+        POSIX.put("Alpha", new int[]{'A', 'Z', 'a', 'z'});
+        POSIX.put("Digit", new int[]{'0', '9'});
+        POSIX.put("Graph", new int[]{0x21, 0x7E});
+        POSIX.put("Blank", new int[]{'\t', '\t', ' ', ' '});
+        POSIX.put("Print", new int[]{0x20, 0x7E});
+        POSIX.put("Cntrl", new int[]{0, 0x1F, 0x7F, 0x7F});
+        POSIX.put("XDigit", new int[]{'0', '9', 'A', 'F', 'a', 'f'});
+        POSIX.put("Space", new int[]{'\t', '\r', ' ', ' '}); // \t\n\u000B\f\r and the space
+        // java's PUNCT: the ASCII punctuation and symbols
+        StringBuilder punct = new StringBuilder();
+        for (int c = 0x21; c < 0x7F; c++) {
+            if (!Character.isLetterOrDigit(c)) {
+                punct.append((char) c);
+            }
+        }
+        int[] pr = new int[punct.length() * 2];
+        for (int i = 0; i < punct.length(); i++) {
+            pr[2 * i] = pr[2 * i + 1] = punct.charAt(i);
+        }
+        POSIX.put("Punct", pr);
+    }
+
+    static {
+        for (String suffix : new String[]{"LowerCase", "UpperCase", "TitleCase", "Digit", "Defined", "Letter",
+            "LetterOrDigit", "JavaIdentifierStart", "JavaIdentifierPart", "UnicodeIdentifierStart",
+            "UnicodeIdentifierPart", "IdentifierIgnorable", "SpaceChar", "Whitespace", "Mirrored", "ISOControl",
+            "Alphabetic", "Ideographic"}) {
+            JAVA_CLASSES.put("java" + suffix, suffix);
+        }
     }
 
     private volatile Map<String, int[]> scripts;
@@ -97,6 +173,8 @@ final class JdkUnicodeDataProvider implements UnicodeDataProvider {
      *  parallel. Lazy one-time discovery. */
     private volatile int[] closingSrcs;
     private volatile int[][] closingExtras;
+    private final Map<Character.UnicodeBlock, int[]> blocks = new ConcurrentHashMap<>();
+    private volatile List<Character.UnicodeBlock> allBlocks;
 
     /** JDK 26's regex added the member-side image clause to CI ranges
      *  ({@code i} matching {@code [İ-İ9]}); older regexen test the input's
@@ -131,6 +209,11 @@ final class JdkUnicodeDataProvider implements UnicodeDataProvider {
     }
 
     @Override
+    public int[] alphabeticTable() {
+        return alphabetic();
+    }
+
+    @Override
     public int[] tableFor(String name) {
         if ("Any".equals(name)) {
             return ANY_TABLE;
@@ -138,7 +221,10 @@ final class JdkUnicodeDataProvider implements UnicodeDataProvider {
         if ("Join_Control".equals(name)) {
             return JOIN_CONTROL_TABLE;
         }
-        if ("Alpha".equals(name)) {
+        // The (?u) word set's Alphabetic (a derived property, no spelling in
+        // java): an internal key, so that the bare \p{Alpha} below can be
+        // java's ASCII family.
+        if (ALPHABETIC_KEY.equals(name)) {
             return alphabetic();
         }
         // The grapheme-break inputs (UAX #29). The break CLASSES are the
@@ -153,13 +239,320 @@ final class JdkUnicodeDataProvider implements UnicodeDataProvider {
         if (name.startsWith("incb.")) {
             return GraphemeBreakTables.tableFor(name);
         }
+        int[] posix = POSIX.get(name);
+        if (posix != null) {
+            return posix;
+        }
+        // Everything below is derived by sweeping the code point space
+        // (Character predicates, blocks, scripts): computed once per name.
+        int[] derived = DERIVED_TABLES.get(name);
+        if (derived != null) {
+            return derived;
+        }
+        derived = deriveTable(name);
+        if (derived == null) {
+            return null;
+        }
+        int[] computed = derived;
+        return DERIVED_TABLES.computeIfAbsent(name, k -> computed); // the first writer's instance wins
+    }
+
+    private int[] deriveTable(String name) {
         Map<String, int[]> cats = categories();
         int[] t = cats.get(name);
         if (t != null) {
             return t;
         }
-        Map<String, int[]> scr = scripts();
-        return scr.get(name);
+        // property = value: general_category / gc, Script / sc, Block / blk
+        int eq = name.indexOf('=');
+        if (eq > 0) {
+            String prop = name.substring(0, eq), value = name.substring(eq + 1);
+            // the property names are case-insensitive; the values are not
+            switch (prop.toLowerCase(Locale.ROOT)) {
+                case "general_category" :
+                case "gc" :
+                    return categories().get(value); // the two-letter codes, exact case
+                case "script" :
+                case "sc" :
+                    return scriptFor(value);
+                case "block" :
+                case "blk" :
+                    return blockFor(value);
+                default :
+                    return null;
+            }
+        }
+        // \p{javaXxx}: java's own sixteen Character predicates, exact name
+        String javaClass = JAVA_CLASSES.get(name);
+        if (javaClass != null) {
+            return javaPredicate(javaClass);
+        }
+        if (name.equals("L1")) {
+            return L1;
+        }
+        if (name.length() <= 2) {
+            return null;
+        }
+        // In<name>: a block. Is<name>: a POSIX-family name
+        // (the Unicode reading where java has one), a category code, a script
+        // or a binary property.
+        String rest = name.substring(2);
+        if (name.startsWith("In")) {
+            return blockFor(rest); // blocks only (InGreek is the Greek block; InLatin is no name)
+        }
+        if (name.startsWith("Is")) {
+            return isNamed(rest);
+        }
+        // The engine's own extension, kept from the re2j lineage (Go, PCRE
+        // and ICU spell it so too): a bare script name, exact-case. java has
+        // no such spelling — \p{Greek} rejects there.
+        return scripts().get(name);
+    }
+
+    /** A script by name or four-letter code, any case and either separator
+     *  spelling ({@link Character.UnicodeScript#forName}); null when there is
+     *  no such script. */
+    private int[] scriptFor(String value) {
+        Character.UnicodeScript script;
+        try {
+            script = Character.UnicodeScript.forName(value.replace(' ', '_').replace('-', '_'));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        int[] t = scripts().get(toScriptName(script.name()));
+        return t != null ? t : new int[0]; // a script with no code point assigned
+    }
+
+    /** Every block this JVM assigns a code point to, in code point order. */
+    private List<Character.UnicodeBlock> allBlocks() {
+        List<Character.UnicodeBlock> out = allBlocks;
+        if (out == null) {
+            synchronized (this) {
+                out = allBlocks;
+                if (out == null) {
+                    Map<Character.UnicodeBlock, Boolean> seen = new LinkedHashMap<>();
+                    for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
+                        Character.UnicodeBlock b = Character.UnicodeBlock.of(cp);
+                        if (b != null) {
+                            seen.putIfAbsent(b, Boolean.TRUE);
+                        }
+                    }
+                    out = new ArrayList<>(seen.keySet());
+                    allBlocks = out;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** A block by name, any case and either separator spelling; null when no
+     *  block of that name exists. */
+    private int[] blockFor(String value) {
+        Character.UnicodeBlock block = null;
+        try {
+            block = Character.UnicodeBlock.forName(value); // throws on no such block
+        } catch (IllegalArgumentException e) {
+            block = null;
+        }
+        if (block == null) {
+            // forName is case-sensitive on the enum name: match the name
+            // with its separators squeezed out, over the blocks this JVM has
+            String wanted = squeeze(value);
+            for (Character.UnicodeBlock b : allBlocks()) {
+                if (squeeze(b.toString()).equals(wanted)) {
+                    block = b;
+                    break;
+                }
+            }
+        }
+        return block == null ? null : blockOf(block);
+    }
+
+    /** A name with its separators gone, lowercased. */
+    private static String squeeze(String name) {
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c != '_' && c != '-' && c != ' ') {
+                sb.append(Character.toLowerCase(c));
+            }
+        }
+        return sb.toString();
+    }
+
+    /** {@code Is<name>}: the names java answers, live-JDK probed. Where java
+     *  has a Unicode reading of a POSIX name it is this one ({@code IsLower}
+     *  is Unicode lowercase, {@code IsAlpha} Unicode alphabetic); the others
+     *  stay the ASCII tables. */
+    private int[] isNamed(String rest) {
+        // Names behind Is are matched with their separators squeezed out and
+        // in any case (live-JDK probed: IsSPACE, IsWhiteSpace and
+        // IsNoncharacterCodePoint all resolve); the category codes keep
+        // their case.
+        switch (squeeze(rest)) {
+            case "lower" :
+            case "lowercase" :
+                return rangesOf(Character::isLowerCase);
+            case "upper" :
+            case "uppercase" :
+                return rangesOf(Character::isUpperCase);
+            case "titlecase" :
+                return categories().get("Lt");
+            case "alnum" :
+                return rangesOf(cp -> Character.isAlphabetic(cp) || Character.isDigit(cp));
+            case "alpha" :
+                return alphabetic();
+            case "punct" :
+                return rangesOf(JdkUnicodeDataProvider::isPunctuation);
+            case "print" :
+                return rangesOf(JdkUnicodeDataProvider::isPrint);
+            case "graph" :
+                return rangesOf(cp -> isPrint(cp) && Character.getType(cp) != Character.SPACE_SEPARATOR);
+            case "cntrl" :
+            case "control" :
+                return categories().get("Cc");
+            case "digit" :
+                return rangesOf(Character::isDigit);
+            case "xdigit" :
+            case "hexdigit" :
+                return rangesOf(JdkUnicodeDataProvider::isJavaHexDigit);
+            case "space" :
+            case "whitespace" :
+                return JAVA_WHITESPACE;
+            case "blank" :
+                return rangesOf(cp -> Character.getType(cp) == Character.SPACE_SEPARATOR || cp == '\t');
+            case "l1" :
+                return L1;
+            default :
+                break;
+        }
+        int[] t = POSIX.get(rest); // ASCII: the exact-case name java kept ASCII-only
+        if (t != null) {
+            return t;
+        }
+        t = categories().get(rest);
+        if (t != null) {
+            return t;
+        }
+        t = scriptFor(rest);
+        return t != null ? t : binaryProperty(rest);
+    }
+
+    private int[] blockOf(Character.UnicodeBlock block) {
+        // of() is null off the assigned ranges: the block is the receiver.
+        return blocks.computeIfAbsent(block, b -> rangesOf(cp -> b.equals(Character.UnicodeBlock.of(cp))));
+    }
+
+    /** {@link Character}'s static boolean {@code isXxx(int)} predicates,
+     *  called by reflection (some postdate the Java 8 floor this module
+     *  compiles at): the word set, the binary properties and the javaXxx
+     *  classes all read them. */
+    private int[] javaPredicate(String suffix) {
+        return rangesOf(cp -> {
+            try {
+                return (boolean) CHARACTER_IS_METHODS.computeIfAbsent(suffix, key -> {
+                    try {
+                        Method m = Character.class.getMethod("is" + key, int.class);
+                        if (m.getReturnType() != boolean.class || !Modifier.isStatic(m.getModifiers())) {
+                            throw new IllegalStateException(
+                                "Character.is" + key + " is not a static boolean predicate");
+                        }
+                        return m;
+                    } catch (NoSuchMethodException e) {
+                        throw new IllegalStateException("no Character.is" + key + "(int)", e);
+                    }
+                }).invoke(null, cp);
+            } catch (InvocationTargetException | IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    /** The binary properties java names behind {@code Is} (live-JDK probed:
+     *  the UCD names it accepts, plus Letter, Cntrl and Control). */
+    private int[] binaryProperty(String name) {
+        switch (squeeze(name)) { // java spells these with or without underscores
+            case "alphabetic" :
+                return alphabetic();
+            case "letter" :
+                return categories().get("L");
+            case "cntrl" :
+            case "control" :
+                return categories().get("Cc");
+            case "assigned" :
+                return rangesOf(cp -> Character.getType(cp) != Character.UNASSIGNED);
+            case "lowercase" :
+                return rangesOf(Character::isLowerCase);
+            case "uppercase" :
+                return rangesOf(Character::isUpperCase);
+            case "whitespace" :
+                return JAVA_WHITESPACE;
+            case "hexdigit" :
+                return rangesOf(JdkUnicodeDataProvider::isJavaHexDigit);
+            case "ideographic" :
+                return rangesOf(Character::isIdeographic);
+            case "joincontrol" :
+                return JOIN_CONTROL_TABLE;
+            case "noncharactercodepoint" :
+                return rangesOf(cp -> (cp >= 0xFDD0 && cp <= 0xFDEF) || (cp & 0xFFFE) == 0xFFFE);
+            case "emoji" :
+                return javaPredicate("Emoji");
+            case "emojipresentation" :
+                return javaPredicate("EmojiPresentation");
+            case "emojimodifier" :
+                return javaPredicate("EmojiModifier");
+            case "emojimodifierbase" :
+                return javaPredicate("EmojiModifierBase");
+            case "emojicomponent" :
+                return javaPredicate("EmojiComponent");
+            case "extendedpictographic" :
+                return javaPredicate("ExtendedPictographic");
+            default :
+                return null;
+        }
+    }
+
+    /** The general category P: DASH (20) through OTHER_PUNCTUATION (24), plus
+     *  the two quote categories (29, 30), which sit outside that run. */
+    private static boolean isPunctuation(int cp) {
+        int type = Character.getType(cp);
+        return (type >= Character.DASH_PUNCTUATION && type <= Character.OTHER_PUNCTUATION)
+            || type == Character.INITIAL_QUOTE_PUNCTUATION || type == Character.FINAL_QUOTE_PUNCTUATION;
+    }
+
+    /** java's {@code IsPrint} (live-JDK probed): an assigned code point that
+     *  is not a control, a surrogate, or a line/paragraph separator. */
+    private static boolean isPrint(int cp) {
+        int type = Character.getType(cp);
+        return type != Character.CONTROL && type != Character.SURROGATE && type != Character.UNASSIGNED
+            && type != Character.LINE_SEPARATOR && type != Character.PARAGRAPH_SEPARATOR;
+    }
+
+    /** java's {@code IsXDigit} / {@code IsHex_Digit} (live-JDK probed): the
+     *  ASCII hex digits, the fullwidth digits and the fullwidth A-F/a-f. */
+    private static boolean isJavaHexDigit(int cp) {
+        return Character.isDigit(cp) || (cp >= 'A' && cp <= 'F') || (cp >= 'a' && cp <= 'f')
+            || (cp >= 0xFF21 && cp <= 0xFF26) || (cp >= 0xFF41 && cp <= 0xFF46);
+    }
+
+    /** The runs of code points a predicate holds for, over the whole space. */
+    private static int[] rangesOf(IntPredicate holds) {
+        ArrayList<int[]> ranges = new ArrayList<>();
+        int start = -1;
+        for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
+            if (holds.test(cp)) {
+                if (start < 0) {
+                    start = cp;
+                }
+            } else if (start >= 0) {
+                ranges.add(new int[]{start, cp - 1});
+                start = -1;
+            }
+        }
+        if (start >= 0) {
+            ranges.add(new int[]{start, Character.MAX_CODE_POINT});
+        }
+        return flatten(ranges);
     }
 
     // ---- Alphabetic (derived property, not a general category) ----
